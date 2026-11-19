@@ -35,7 +35,7 @@ fn make_src() -> TempDir {
 static PLUGIN_REGISTRY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Acquire [`PLUGIN_REGISTRY_LOCK`], returning a guard that must be held
-/// for the duration of any test touching the `docutilsrs_plugins` registry.
+/// for the duration of any test touching the plugin registries.
 fn locked_plugin_registry() -> std::sync::MutexGuard<'static, ()> {
     PLUGIN_REGISTRY_LOCK
         .lock()
@@ -54,13 +54,10 @@ fn core_event_emission_order() {
 
     let mgr = app.events.borrow();
     let log = mgr.emitted();
-
-    // Fixed-position events.
     assert_eq!(log[0], "config-inited");
     assert_eq!(log[1], "builder-inited");
     assert_eq!(log.last().unwrap(), "build-finished");
 
-    // Every core event fired at least once, in upstream relative order.
     let expected_order = [
         "config-inited",
         "builder-inited",
@@ -321,6 +318,22 @@ fn load_extension_unknown_module_errors() {
     ));
 }
 
+#[test]
+fn load_extension_accepts_upstream_bibtex_name_as_native_alias() {
+    let src = make_src();
+    let out = TempDir::new().unwrap();
+    let dt = TempDir::new().unwrap();
+    let mut app =
+        SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+
+    app.load_extension("sphinxcontrib.bibtex").unwrap();
+
+    assert_eq!(
+        app.extension_sources.get("sphinxcontrib.bibtex"),
+        Some(&"rust")
+    );
+}
+
 /// **ADR 0005** round trip: when a Rust equivalent is registered for the
 /// extension name being loaded, `load_extension` must call the
 /// equivalent's `factory()` result instead of ever importing the Python
@@ -328,7 +341,6 @@ fn load_extension_unknown_module_errors() {
 #[test]
 fn load_extension_prefers_rust_equivalent_when_registered() {
     let _registry = locked_plugin_registry();
-
     let pydir = TempDir::new().unwrap();
     // The Rust-equivalent implementation: `factory()` returns `rust_setup`
     // without calling it, matching `docutilsrs_plugins.Equivalent.factory`'s
@@ -424,6 +436,77 @@ def setup(app):
 
         // Don't leak this registration into other tests in the same process.
         py.import("docutilsrs_plugins")
+            .unwrap()
+            .call_method0("clear_registry")
+            .unwrap();
+    });
+}
+
+#[test]
+fn load_extension_discovers_sphinxdocrs_equivalent_group() {
+    let _registry = locked_plugin_registry();
+    let pydir = TempDir::new().unwrap();
+    std::fs::write(
+        pydir.path().join("h4_sphinx_equiv_impl.py"),
+        r#"
+called = []
+
+def rust_setup(app):
+    called.append(True)
+    app.add_config_value("sphinxdocrs_equiv_loaded", True, "env")
+    return {"version": "rust-0.1"}
+
+def factory():
+    return rust_setup
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pydir.path().join("h4_sphinx_equiv_real.py"),
+        "def setup(app): raise AssertionError('Python extension should not be loaded')\n",
+    )
+    .unwrap();
+
+    let src = make_src();
+    let out = TempDir::new().unwrap();
+    let dt = TempDir::new().unwrap();
+    let mut app =
+        SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+    let resolver_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("python");
+
+    pyo3::Python::attach(|py| {
+        let sys = py.import("sys").unwrap();
+        let path = sys.getattr("path").unwrap();
+        path.call_method1("insert", (0, pydir.path().to_str().unwrap()))
+            .unwrap();
+        path.call_method1("insert", (0, resolver_dir.to_str().unwrap()))
+            .unwrap();
+        let resolver = py.import("sphinxdocrs.plugins").unwrap();
+        let implementation = py.import("h4_sphinx_equiv_impl").unwrap();
+        resolver
+            .call_method1(
+                "register",
+                (
+                    "h4_sphinx_equiv_real",
+                    implementation.getattr("factory").unwrap(),
+                ),
+            )
+            .unwrap();
+    });
+
+    app.load_extension("h4_sphinx_equiv_real").unwrap();
+    assert_eq!(
+        app.extension_sources.get("h4_sphinx_equiv_real"),
+        Some(&"rust")
+    );
+
+    pyo3::Python::attach(|py| {
+        let implementation = py.import("h4_sphinx_equiv_impl").unwrap();
+        let called: Vec<bool> = implementation.getattr("called").unwrap().extract().unwrap();
+        assert_eq!(called, vec![true]);
+        let modules = py.import("sys").unwrap().getattr("modules").unwrap();
+        assert!(!modules.contains("h4_sphinx_equiv_real").unwrap());
+        py.import("sphinxdocrs.plugins")
             .unwrap()
             .call_method0("clear_registry")
             .unwrap();

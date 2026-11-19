@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-pub const ARTIFACT_SCHEMA_VERSION: u32 = 1;
+pub const ARTIFACT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +21,7 @@ pub enum DocumentType {
     SphinxMd,
     SphinxNb,
     SphinxHtml,
+    BibliographyEntry,
     Docling,
     Json,
 }
@@ -45,6 +46,16 @@ pub struct DocumentMetadata {
     pub breadcrumb: Option<Vec<String>>,
     pub last_built: Option<String>,
     pub sphinx_role: Option<String>,
+    #[serde(default)]
+    pub identifiers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub relationships: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub source_provenance: BTreeMap<String, String>,
+    #[serde(default)]
+    pub bibliography_authors: Vec<String>,
+    #[serde(default)]
+    pub bibliography_year: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,7 +353,7 @@ impl IndexArtifact for InMemoryIndex {
     fn import_json(bytes: &[u8]) -> Result<Self, DocIndexError> {
         let artifact: Artifact = serde_json::from_slice(bytes)
             .map_err(|error| DocIndexError::InvalidArtifact(error.to_string()))?;
-        if artifact.schema_version != ARTIFACT_SCHEMA_VERSION {
+        if artifact.schema_version == 0 || artifact.schema_version > ARTIFACT_SCHEMA_VERSION {
             return Err(DocIndexError::UnsupportedSchema(artifact.schema_version));
         }
         Ok(Self {
@@ -576,6 +587,36 @@ mod tests {
             .export_json()
             .unwrap();
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn schema_v1_artifacts_import_with_defaulted_bibliography_metadata() {
+        let mut legacy_document =
+            serde_json::to_value(document("legacy", "Old", "content")).unwrap();
+        let metadata = legacy_document["metadata"].as_object_mut().unwrap();
+        for field in [
+            "identifiers",
+            "relationships",
+            "source_provenance",
+            "bibliography_authors",
+            "bibliography_year",
+        ] {
+            metadata.remove(field);
+        }
+        let legacy_artifact = serde_json::json!({
+            "schema_version": 1,
+            "settings": IndexSettings::default(),
+            "documents": { "legacy": legacy_document },
+        });
+
+        let imported =
+            InMemoryIndex::import_json(&serde_json::to_vec(&legacy_artifact).unwrap()).unwrap();
+        let imported_document = imported.get("legacy").unwrap();
+        assert!(imported_document.metadata.identifiers.is_empty());
+        assert!(imported_document.metadata.relationships.is_empty());
+        assert!(imported_document.metadata.source_provenance.is_empty());
+        assert!(imported_document.metadata.bibliography_authors.is_empty());
+        assert_eq!(imported_document.metadata.bibliography_year, None);
     }
 
     #[test]

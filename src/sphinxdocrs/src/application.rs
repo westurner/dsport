@@ -216,6 +216,7 @@ pub struct SphinxApp {
     py_env_attributes: SharedEnvAttributes,
     py_event_listeners: SharedPythonEventListeners,
     pub assets: SharedAssets,
+    docindex_contributions: std::cell::RefCell<Vec<docindexrs_native::Document>>,
     freshenv: bool,
     force_all: bool,
 }
@@ -363,6 +364,7 @@ impl SphinxApp {
             py_env_attributes,
             py_event_listeners,
             assets,
+            docindex_contributions: std::cell::RefCell::new(Vec::new()),
             freshenv: false,
             force_all: false,
         };
@@ -988,6 +990,26 @@ impl SphinxApp {
     pub fn supports_native(&self) -> bool {
         is_native_builder(&self.buildername)
     }
+
+    pub fn contribute_docindex_document(&self, document: docindexrs_native::Document) {
+        self.docindex_contributions.borrow_mut().push(document);
+    }
+
+    pub fn docindex_contributions(&self) -> Vec<docindexrs_native::Document> {
+        self.docindex_contributions.borrow().clone()
+    }
+
+    pub fn docindex_document_id(&self, docname: &str) -> String {
+        let flat = format!("{docname}.html");
+        if self.outdir.join(&flat).is_file() {
+            return flat;
+        }
+        let directory = Path::new(docname).join("index.html");
+        if self.outdir.join(&directory).is_file() {
+            return directory.to_string_lossy().replace('\\', "/");
+        }
+        "index.html".into()
+    }
 }
 
 // ── config helper ─────────────────────────────────────────────────────────────
@@ -1058,36 +1080,43 @@ enum EquivalentLookup<'py> {
     Found(Bound<'py, PyAny>),
 }
 
-/// Check whether a Rust equivalent is registered for `name` in the
-/// `docutilsrs_plugins` resolver (entry-point group `docutilsrs.equivalents`,
-/// as decided in [ADR 0005](../../../docs/adr/0005-plugin-discovery.md)),
-/// and its upstream-version guard passes.
+/// Check whether a Rust equivalent is registered for `name` in either the
+/// shared `docutilsrs.equivalents` group or this crate's
+/// `sphinxdocrs.equivalents` group, and its upstream-version guard passes.
 ///
 /// Never a hard error: any resolver-side problem (module not importable,
 /// no registered equivalent, or a version-guard rejection) comes back as
 /// [`EquivalentLookup::None`] or [`EquivalentLookup::Incompatible`], both
 /// of which mean "fall back to the plain Python extension".
 fn resolve_rust_equivalent<'py>(py: Python<'py>, name: &str) -> PyResult<EquivalentLookup<'py>> {
-    let resolver = match py.import("docutilsrs_plugins") {
-        Ok(m) => m,
-        Err(_) => return Ok(EquivalentLookup::None),
-    };
+    let mut incompatible = false;
+    for resolver_name in ["docutilsrs_plugins", "sphinxdocrs.plugins"] {
+        let resolver = match py.import(resolver_name) {
+            Ok(module) => module,
+            Err(_) => continue,
+        };
+        let discovered = resolver.call_method0("discover")?;
+        let equivalent = discovered.call_method1("get", (name,))?;
+        if equivalent.is_none() {
+            continue;
+        }
 
-    let discovered = resolver.call_method0("discover")?;
-    let eq = discovered.call_method1("get", (name,))?;
-    if eq.is_none() {
-        return Ok(EquivalentLookup::None);
+        let compatible: bool = resolver
+            .call_method1("upstream_compatible", (&equivalent,))?
+            .extract()?;
+        if !compatible {
+            incompatible = true;
+            continue;
+        }
+
+        let factory = equivalent.getattr("factory")?;
+        return Ok(EquivalentLookup::Found(factory.call0()?));
     }
-
-    let compatible: bool = resolver
-        .call_method1("upstream_compatible", (&eq,))?
-        .extract()?;
-    if !compatible {
-        return Ok(EquivalentLookup::Incompatible);
-    }
-
-    let factory = eq.getattr("factory")?;
-    Ok(EquivalentLookup::Found(factory.call0()?))
+    Ok(if incompatible {
+        EquivalentLookup::Incompatible
+    } else {
+        EquivalentLookup::None
+    })
 }
 
 // ── inline tests ──────────────────────────────────────────────────────────────

@@ -87,6 +87,91 @@ fn citation_years(
         .collect()
 }
 
+#[cfg(feature = "csl-citeproc")]
+fn citation_author_names(record: &crate::extensions::bibtex::CitationRecord) -> String {
+    let names = if record.authors.is_empty() {
+        &record.editors
+    } else {
+        &record.authors
+    };
+    let rendered: Vec<_> = names
+        .iter()
+        .filter_map(|name| {
+            let parts = [&name.prefix, &name.family, &name.suffix];
+            let value = parts
+                .into_iter()
+                .map(String::as_str)
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            (!value.is_empty()).then_some(value)
+        })
+        .collect();
+    match rendered.as_slice() {
+        [] => String::new(),
+        [only] => only.clone(),
+        [.., last] => format!("{} and {last}", rendered[..rendered.len() - 1].join(", ")),
+    }
+}
+
+#[cfg(feature = "csl-citeproc")]
+fn full_author_citation(
+    bibliography: &crate::extensions::bibtex::Bibliography,
+    targets: &[crate::extensions::csl::CitationItem],
+    role: &str,
+) -> String {
+    let textual = matches!(
+        role,
+        "cite:ts" | "cite:cts" | "footcite:ts" | "footcite:cts"
+    );
+    let parenthetical = matches!(role, "cite:ps" | "footcite:ps");
+    let values = targets
+        .iter()
+        .filter_map(|target| {
+            let record = bibliography.get(&target.key)?;
+            let authors = citation_author_names(record);
+            if authors.is_empty() {
+                return None;
+            }
+            let year = citation_years(bibliography, std::slice::from_ref(&target.key))
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            let mut value = if role.starts_with("footcite") {
+                String::new()
+            } else {
+                target.prefix.clone().unwrap_or_default()
+            };
+            value.push_str(&authors);
+            if !year.is_empty() {
+                if textual {
+                    value.push_str(&format!(" ({year})"));
+                } else {
+                    value.push_str(&format!(", {year}"));
+                }
+            }
+            if !role.starts_with("footcite") {
+                value.push_str(target.suffix.as_deref().unwrap_or_default());
+            }
+            Some(value)
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let mut value = if parenthetical && !values.is_empty() {
+        format!("({values})")
+    } else {
+        values
+    };
+    if matches!(role, "cite:cts" | "footcite:cts")
+        && let Some(first) = value.chars().next()
+    {
+        let end = first.len_utf8();
+        value.replace_range(..end, &first.to_uppercase().to_string());
+    }
+    value
+}
+
 fn node_attribute<'a>(
     attrs: &'a BTreeMap<String, NodeAttributeValue>,
     key: &str,
@@ -901,6 +986,7 @@ impl BuildEnvironment {
         let mut current_cluster_ids = HashMap::new();
         let mut current_citation_roles = HashMap::new();
         let mut current_citation_keys = HashMap::new();
+        let mut current_citation_targets = HashMap::new();
         let mut current_footcite_refs = HashMap::new();
         let mut bibliography_nodes = Vec::new();
         let mut footbibliography_nodes = Vec::new();
@@ -957,11 +1043,14 @@ impl BuildEnvironment {
                     .map(|target| {
                         let mut citation = target.clone();
                         citation.mode = match role.as_str() {
-                            "cite:t" | "cite:ct" | "footcite:t" | "footcite:ct" | "cite:author"
-                            | "cite:authorpar" | "cite:cauthor" | "cite:cauthorpar" => {
-                                Some(CitationMode::AuthorOnly)
-                            }
-                            "cite" | "cite:p" | "footcite" | "footcite:p" => None,
+                            "cite:t" | "cite:ts" | "cite:ct" | "cite:cts" | "footcite:t"
+                            | "footcite:ts" | "footcite:ct" | "footcite:cts" | "cite:author"
+                            | "cite:authors" | "cite:authorpar" | "cite:authorpars"
+                            | "cite:cauthor" | "cite:cauthors" | "cite:cauthorpar"
+                            | "cite:cauthorpars" => Some(CitationMode::AuthorOnly),
+                            "cite" | "cite:p" | "cite:ps" | "cite:alp" | "cite:alps"
+                            | "cite:label" | "cite:labelpar" | "footcite" | "footcite:p"
+                            | "footcite:ps" => None,
                             _ => None,
                         };
                         if footcite {
@@ -1002,6 +1091,7 @@ impl BuildEnvironment {
                     current_cluster_ids.insert(node_id, cluster_id.clone());
                     current_citation_roles.insert(node_id, role);
                     current_citation_keys.insert(node_id, keys);
+                    current_citation_targets.insert(node_id, targets.clone());
                     if footcite {
                         current_footcite_refs.insert(node_id, footcite_refs);
                     }
@@ -1058,9 +1148,46 @@ impl BuildEnvironment {
                 .get(&node_id)
                 .map(String::as_str)
                 .unwrap_or("cite");
+            let keys = current_citation_keys
+                .get(&node_id)
+                .cloned()
+                .unwrap_or_default();
+            let targets = current_citation_targets
+                .remove(&node_id)
+                .unwrap_or_default();
             if role == "cite:empty" {
                 tree.set_kind(node_id, NodeKind::Text(String::new()));
                 continue;
+            }
+            if matches!(role, "cite:label" | "cite:labelpar") {
+                value = keys.join(", ");
+                if role == "cite:labelpar" && !value.is_empty() {
+                    value = format!("({value})");
+                }
+            }
+            if matches!(
+                role,
+                "cite:ps"
+                    | "cite:ts"
+                    | "cite:cts"
+                    | "cite:alps"
+                    | "footcite:ps"
+                    | "footcite:ts"
+                    | "footcite:cts"
+            ) {
+                value = full_author_citation(&bibliography, &targets, role);
+            }
+            if matches!(
+                role,
+                "cite:authors" | "cite:authorpars" | "cite:cauthors" | "cite:cauthorpars"
+            ) {
+                value = keys
+                    .iter()
+                    .filter_map(|key| bibliography.get(key))
+                    .map(citation_author_names)
+                    .filter(|authors| !authors.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("; ");
             }
             if matches!(role, "cite:year" | "cite:yearpar") {
                 let keys = current_citation_keys.remove(&node_id).unwrap_or_default();
@@ -1078,7 +1205,14 @@ impl BuildEnvironment {
             }
             if matches!(
                 role,
-                "cite:ct" | "footcite:ct" | "cite:cauthor" | "cite:cauthorpar"
+                "cite:ct"
+                    | "cite:cts"
+                    | "footcite:ct"
+                    | "footcite:cts"
+                    | "cite:cauthor"
+                    | "cite:cauthors"
+                    | "cite:cauthorpar"
+                    | "cite:cauthorpars"
             ) {
                 if let Some(first_char) = value.chars().next() {
                     let first_len = first_char.len_utf8();
@@ -1086,13 +1220,19 @@ impl BuildEnvironment {
                     value.replace_range(..first_len, &capitalized);
                 }
             }
-            if matches!(role, "cite:alp" | "cite:author" | "cite:cauthor")
-                && value.starts_with('(')
+            if matches!(
+                role,
+                "cite:alp" | "cite:alps" | "cite:author" | "cite:cauthor"
+            ) && value.starts_with('(')
                 && value.ends_with(')')
             {
                 value = value[1..value.len() - 1].to_string();
             }
-            if matches!(role, "cite:authorpar" | "cite:cauthorpar") && !value.is_empty() {
+            if matches!(
+                role,
+                "cite:authorpar" | "cite:authorpars" | "cite:cauthorpar" | "cite:cauthorpars"
+            ) && !value.is_empty()
+            {
                 value = format!("({value})");
             }
             if role == "footcite" || role.starts_with("footcite:") {
@@ -1102,7 +1242,10 @@ impl BuildEnvironment {
                         classes: "footcite".into(),
                     },
                 );
-                if role == "footcite:t" || role == "footcite:ct" {
+                if matches!(
+                    role,
+                    "footcite:t" | "footcite:ts" | "footcite:ct" | "footcite:cts"
+                ) {
                     tree.append(node_id, NodeKind::Text(value));
                 }
                 for (number, footnote_id, reference_id) in
@@ -1174,7 +1317,7 @@ impl BuildEnvironment {
             .get("bibtex_bibfiles")
             .and_then(|value| value.as_list().map(|values| values.to_vec()))
             .unwrap_or_default();
-        let mut source = String::new();
+        let mut sources = Vec::new();
         for value in paths {
             let Some(path) = value.as_str() else {
                 continue;
@@ -1192,11 +1335,17 @@ impl BuildEnvironment {
                         path.display()
                     ))
                 })?;
-            source.push_str(&content);
-            source.push('\n');
+            sources.push((path.display().to_string(), content));
         }
-        crate::extensions::bibtex::Bibliography::parse(&source)
-            .map_err(|error| BuildError::Other(error.to_string()))
+        let mut bibliography = crate::extensions::bibtex::Bibliography::parse_files(sources)
+            .map_err(|error| BuildError::Other(error.to_string()))?;
+        crate::extensions::linked_data::enrich_bibliography(
+            &mut bibliography,
+            &self.config,
+            &self.srcdir,
+        )
+        .map_err(|error| BuildError::Other(error.to_string()))?;
+        Ok(bibliography)
     }
 
     #[cfg(feature = "csl-citeproc")]
@@ -1411,8 +1560,7 @@ impl BuildEnvironment {
         let yaml_source = expand_yaml_toctree_directives(source, &self.srcdir)?;
         let included_source = expand_rst_includes(
             &yaml_source,
-            self
-                .doc2path(docname)
+            self.doc2path(docname)
                 .parent()
                 .unwrap_or(self.srcdir.as_path()),
             &self.config.source_encoding(),

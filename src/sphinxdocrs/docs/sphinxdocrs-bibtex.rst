@@ -1,15 +1,23 @@
 sphinxdocrs::extensions::bibtex BibTeX and CSL citations
 ==========================================================
 
-``sphinxdocrs`` includes a native BibTeX extension for citation processing.
-It is available in the Rust build path and is separate from the Python
-``sphinxcontrib-bibtex`` package.
+``sphinxdocrs`` includes a native BibTeX extension for citation processing and
+a co-installable Python Sphinx adapter. The Python module is named
+``sphinxdocrs.bibtex`` to avoid a module collision with
+``sphinxcontrib-bibtex``.
 
 Enable the extension in ``conf.py`` and list one or more BibTeX files:
 
 .. code-block:: python
 
    extensions = ["sphinxdocrs::extensions::bibtex"]
+   bibtex_bibfiles = ["references.bib"]
+
+For Python Sphinx, use the packaged adapter:
+
+.. code-block:: python
+
+   extensions = ["sphinxdocrs.bibtex"]
    bibtex_bibfiles = ["references.bib"]
 
 Bibliography paths are resolved relative to the documentation source
@@ -28,6 +36,12 @@ The extension's citation formatting and bibliography exports require building
 
 Configuration
 -------------
+
+The Python adapter uses the Rust BibTeX parser and registers the citation roles
+and bibliography directives, but currently renders a basic author/year/key
+label rather than citeproc CSL output. Python footcite roles are inline
+references, not native footnotes. Full Python/native CSL and footnote parity is
+still tracked by H15g.
 
 ``bibtex_bibfiles``
    A list of BibTeX source paths. The default is an empty list.
@@ -54,15 +68,18 @@ Separate multiple keys with commas:
 
    The result is consistent with earlier work :cite:p:`smith2024,jones2025`.
 
-The ``:footcite:``, ``:footcite:p:``, and ``:footcite:t:`` roles provide the
-corresponding footnote citations. Add a ``footbibliography`` directive to the
-document to render their notes:
+In the native Rust build, the ``:footcite:``, ``:footcite:p:``, and
+``:footcite:t:`` roles create footnote references. Add a
+``footbibliography`` directive to render their notes:
 
 .. code-block:: rst
 
    See :footcite:t:`smith2024` for an overview.
 
    .. footbibliography::
+
+In the Python adapter, ``footcite`` role names currently render inline
+references; native footnote semantics are not implemented on that path yet.
 
 In MyST Markdown, write roles with ``{role}`content`` syntax and directives
 as fenced blocks:

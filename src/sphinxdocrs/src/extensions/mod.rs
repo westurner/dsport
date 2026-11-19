@@ -10,6 +10,7 @@ pub mod bibtex;
 #[cfg(feature = "csl-citeproc")]
 pub mod csl;
 pub mod docindex;
+pub mod linked_data;
 pub mod webmcp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,9 +23,9 @@ pub struct BuiltinMetadata {
 
 pub fn metadata(name: &str) -> Option<BuiltinMetadata> {
     match name {
-        "sphinxdocrs::extensions::bibtex" | "sphinxdocrs.extensions.bibtex" => {
-            Some(bibtex::METADATA)
-        }
+        "sphinxdocrs::extensions::bibtex"
+        | "sphinxdocrs.extensions.bibtex"
+        | "sphinxcontrib.bibtex" => Some(bibtex::METADATA),
         "sphinxdocrs::extensions::docindex" | "sphinxdocrs.extensions.docindex" => {
             Some(docindex::METADATA)
         }
@@ -37,7 +38,9 @@ pub fn metadata(name: &str) -> Option<BuiltinMetadata> {
 
 pub fn setup(name: &str, app: &mut SphinxApp) -> Result<bool, AppError> {
     match name {
-        "sphinxdocrs::extensions::bibtex" | "sphinxdocrs.extensions.bibtex" => {
+        "sphinxdocrs::extensions::bibtex"
+        | "sphinxdocrs.extensions.bibtex"
+        | "sphinxcontrib.bibtex" => {
             bibtex::setup(app)?;
             Ok(true)
         }

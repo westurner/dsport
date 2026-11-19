@@ -6,9 +6,10 @@ pub mod docling;
 use std::path::Path;
 use std::time::Instant;
 
+pub use docindexrs_core::{Document, DocumentMetadata, DocumentType};
 use docindexrs_core::{
-    Document, DocumentIndexer, DocumentSearcher, DocumentType, InMemoryIndex, IndexArtifact,
-    IndexingStats, SearchQuery, SearchResult, parse_chat_document, parse_html_document,
+    DocumentIndexer, DocumentSearcher, InMemoryIndex, IndexArtifact, IndexingStats, SearchQuery,
+    SearchResult, parse_chat_document, parse_html_document,
 };
 use nbconvertrs::{TransformOptions, markdown_to_notebook, notebook_to_markdown};
 use nbformat::v4::Cell;
@@ -50,6 +51,9 @@ impl NativeDocIndex {
     }
     pub fn index_mut(&mut self) -> &mut InMemoryIndex {
         &mut self.index
+    }
+    pub fn add_documents(&mut self, documents: &[Document]) -> IndexingStats {
+        self.index.add_documents(documents)
     }
 
     pub fn index_directory(
@@ -127,6 +131,51 @@ impl NativeDocIndex {
                 "{subject} <urn:docindex:type> {} .\n",
                 literal(&format!("{:?}", document.document_type).to_ascii_lowercase())
             ));
+            if document.document_type == DocumentType::BibliographyEntry {
+                nt.push_str(&format!(
+                    "{subject} <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://schema.org/CreativeWork> .\n"
+                ));
+                nt.push_str(&format!(
+                    "{subject} <https://schema.org/name> {} .\n",
+                    literal(&document.title)
+                ));
+                for author in &document.metadata.bibliography_authors {
+                    nt.push_str(&format!(
+                        "{subject} <https://schema.org/author> {} .\n",
+                        literal(author)
+                    ));
+                }
+                if let Some(year) = &document.metadata.bibliography_year {
+                    nt.push_str(&format!(
+                        "{subject} <https://schema.org/datePublished> {} .\n",
+                        literal(year)
+                    ));
+                }
+                for (scheme, value) in &document.metadata.identifiers {
+                    nt.push_str(&format!(
+                        "{subject} <https://schema.org/identifier> {} .\n",
+                        literal(&format!("{scheme}:{value}"))
+                    ));
+                }
+                for source in document.metadata.source_provenance.values() {
+                    nt.push_str(&format!(
+                        "{subject} <http://www.w3.org/ns/prov#wasDerivedFrom> {} .\n",
+                        literal(source)
+                    ));
+                }
+                for cited_by in document
+                    .metadata
+                    .relationships
+                    .get("cited_by")
+                    .into_iter()
+                    .flatten()
+                {
+                    let citing_document = format!("<urn:docindex:{}>", escape_iri(cited_by));
+                    nt.push_str(&format!(
+                        "{citing_document} <https://purl.org/spar/cito/cites> {subject} .\n"
+                    ));
+                }
+            }
         }
         let mut input = std::io::Cursor::new(nt.as_bytes());
         let mut output = std::fs::File::create(path)?;

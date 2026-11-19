@@ -37,7 +37,7 @@ exclude = [
 [workspace.package]
 edition = "2024"
 license = "BSD-2-Clause"
-rust-version = "1.85"
+rust-version = "1.87"
 
 [workspace.dependencies]
 pyo3 = "0.29"

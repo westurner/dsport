@@ -1,10 +1,11 @@
 //! BibTeX parsing and normalized bibliography records.
-//! 
+//!
 //! References:
 //! - https://sphinxcontrib-bibtex.readthedocs.io/en/latest/index.html
 //! - https://sphinxcontrib-bibtex.readthedocs.io/en/latest/usage.html
 //! - https://jupyterbook.org/v1/content/citations.html
 
+use super::linked_data::FieldProvenance;
 use std::collections::{BTreeMap, HashMap};
 #[cfg(feature = "csl-citeproc")]
 use std::fs;
@@ -32,7 +33,12 @@ pub struct CitationRecord {
     pub fields: BTreeMap<String, String>,
     pub authors: Vec<CitationName>,
     pub editors: Vec<CitationName>,
+    pub source_file: Option<String>,
+    pub source_iri: Option<String>,
+    pub field_provenance: BTreeMap<String, FieldProvenance>,
 }
+
+pub type ReferenceRecord = CitationRecord;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BibliographyError {
@@ -64,19 +70,32 @@ pub fn register_parser_components() {
         "cite",
         "cite:p",
         "cite:t",
+        "cite:ps",
+        "cite:ts",
         "cite:ct",
+        "cite:cts",
         "cite:alp",
+        "cite:alps",
+        "cite:label",
+        "cite:labelpar",
         "cite:author",
+        "cite:authors",
         "cite:authorpar",
+        "cite:authorpars",
         "cite:cauthor",
+        "cite:cauthors",
         "cite:cauthorpar",
+        "cite:cauthorpars",
         "cite:empty",
         "cite:year",
         "cite:yearpar",
         "footcite",
         "footcite:p",
         "footcite:t",
+        "footcite:ps",
+        "footcite:ts",
         "footcite:ct",
+        "footcite:cts",
     ] {
         docutilsrs::roles::register_canonical_role(role);
         docutilsrs::plugins::register_native_role(role, |role_name, content| {
@@ -150,6 +169,17 @@ pub fn build_finished(
 
     fs::write(app.outdir.join("bibliography.tex"), tex)?;
     fs::write(app.outdir.join("bibliography.jsonld"), jsonld)?;
+    if app
+        .config
+        .get("bibtex_docindex_enabled")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+    {
+        let cited_by = cited_by_docindex_ids(app);
+        for record in bibliography.records() {
+            app.contribute_docindex_document(docindex_document(record, &cited_by));
+        }
+    }
     Ok(())
 }
 
@@ -162,7 +192,7 @@ fn load_configured_bibliography(
         .get("bibtex_bibfiles")
         .and_then(|value| value.as_list().map(|values| values.to_vec()))
         .unwrap_or_default();
-    let mut source = String::new();
+    let mut sources = Vec::new();
     for value in paths {
         let Some(configured_path) = value.as_str() else {
             continue;
@@ -180,11 +210,13 @@ fn load_configured_bibliography(
                     path.display()
                 ))
             })?;
-        source.push_str(&content);
-        source.push('\n');
+        sources.push((path.display().to_string(), content));
     }
-    Bibliography::parse(&source)
-        .map_err(|error| crate::application::AppError::Extension(error.to_string()))
+    let mut bibliography = Bibliography::parse_files(sources)
+        .map_err(|error| crate::application::AppError::Extension(error.to_string()))?;
+    super::linked_data::enrich_bibliography(&mut bibliography, &app.config, &app.srcdir)
+        .map_err(|error| crate::application::AppError::Extension(error.to_string()))?;
+    Ok(bibliography)
 }
 
 #[cfg(feature = "csl-citeproc")]
@@ -213,6 +245,151 @@ fn load_configured_style(
                 path.display()
             ))
         })
+}
+
+#[cfg(feature = "csl-citeproc")]
+fn cited_by_docindex_ids(app: &crate::application::SphinxApp) -> HashMap<String, Vec<String>> {
+    let env = app.env.borrow();
+    let mut citations = HashMap::<String, Vec<String>>::new();
+    for docname in env.all_docs.keys() {
+        let Ok(tree) = env.get_doctree(docname) else {
+            continue;
+        };
+        let output_id = app.docindex_document_id(docname);
+        for node_id in 0..tree.nodes_len() {
+            let docutilsrs::doctree::NodeKind::Extension { class_name, attrs } =
+                &tree.node(node_id).kind
+            else {
+                continue;
+            };
+            if class_name != "BibtexCitation" {
+                continue;
+            }
+            let Some(docutilsrs::doctree::NodeAttributeValue::String(raw_targets)) =
+                attrs.get("keys")
+            else {
+                continue;
+            };
+            let Ok(targets) = super::csl::parse_citation_targets(raw_targets) else {
+                continue;
+            };
+            for target in targets {
+                citations
+                    .entry(target.key)
+                    .or_default()
+                    .push(output_id.clone());
+            }
+        }
+    }
+    for docnames in citations.values_mut() {
+        docnames.sort();
+        docnames.dedup();
+    }
+    citations
+}
+
+#[cfg(feature = "csl-citeproc")]
+fn docindex_document(
+    record: &CitationRecord,
+    cited_by: &HashMap<String, Vec<String>>,
+) -> docindexrs_native::Document {
+    let title = record
+        .fields
+        .get("title")
+        .cloned()
+        .unwrap_or_else(|| record.id.clone());
+    let names = if record.authors.is_empty() {
+        &record.editors
+    } else {
+        &record.authors
+    };
+    let authors: Vec<_> = names
+        .iter()
+        .map(|name| {
+            [&name.prefix, &name.family, &name.suffix]
+                .into_iter()
+                .map(String::as_str)
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|name| !name.is_empty())
+        .collect();
+    let year = record.fields.get("year").cloned().or_else(|| {
+        record
+            .fields
+            .get("date")
+            .map(|date| date.split('-').next().unwrap_or(date).into())
+    });
+    let abstract_text = record.fields.get("abstract").cloned();
+    let mut content = vec![title.clone()];
+    if !authors.is_empty() {
+        content.push(authors.join(", "));
+    }
+    if let Some(year) = &year {
+        content.push(year.clone());
+    }
+    if let Some(abstract_text) = &abstract_text {
+        content.push(abstract_text.clone());
+    }
+
+    let mut metadata = docindexrs_native::DocumentMetadata {
+        source_file: record.source_file.clone().unwrap_or_default(),
+        bibliography_authors: authors,
+        bibliography_year: year,
+        ..Default::default()
+    };
+    metadata
+        .identifiers
+        .insert("bibtex_key".into(), record.id.clone());
+    for field in ["doi", "isbn", "issn"] {
+        if let Some(value) = record.fields.get(field) {
+            metadata.identifiers.insert(field.into(), value.clone());
+        }
+    }
+    metadata
+        .source_provenance
+        .insert("record_format".into(), "BibTeX".into());
+    for (field, provenance) in &record.field_provenance {
+        metadata
+            .source_provenance
+            .insert(field.clone(), provenance.provider.clone());
+    }
+    if let Some(source_file) = &record.source_file {
+        metadata
+            .source_provenance
+            .insert("bibtex_file".into(), source_file.clone());
+    }
+    if let Some(docnames) = cited_by.get(&record.id) {
+        metadata
+            .relationships
+            .insert("cited_by".into(), docnames.clone());
+    }
+    let url = record
+        .fields
+        .get("doi")
+        .map(|doi| {
+            if doi.starts_with("http://") || doi.starts_with("https://") {
+                doi.clone()
+            } else {
+                format!("https://doi.org/{doi}")
+            }
+        })
+        .or_else(|| record.fields.get("url").cloned());
+
+    docindexrs_native::Document {
+        id: format!("bibtex:{}", record.id),
+        document_type: docindexrs_native::DocumentType::BibliographyEntry,
+        title,
+        content: content.join("\n"),
+        filename: format!("bibtex:{}", record.id),
+        url,
+        summary: abstract_text,
+        code_snippets: Vec::new(),
+        metadata,
+        build_id: None,
+    }
 }
 
 #[cfg(feature = "csl-citeproc")]
@@ -409,14 +586,13 @@ fn jsonld_type(entry_type: &str) -> &'static str {
         "book" | "booklet" | "collection" | "proceedings" => "Book",
         "inbook" | "incollection" | "inproceedings" => "Chapter",
         "mastersthesis" | "phdthesis" | "thesis" => "Thesis",
-        "techreport" => "Report",  // TODO: or "TechArticle"
+        "techreport" => "Report", // TODO: or "TechArticle"
 
         // "conference" => TODO,
         // "manual" => "TechArticle",  # "Book" ?
         // "unpublished" => TODO,
         //    creativeWorkStatus="Unpublished", dateModified=TODO, dateCreated=TODO,   # or "Preprint"
         // "misc" => "CreativeWork",
-
 
         //// Extended BibTeX Types: BibLaTeX, Modern
         // "online" | "www" | "electronic" => "WebPage",
@@ -430,13 +606,19 @@ fn jsonld_type(entry_type: &str) -> &'static str {
         // "ArtifactDataset"
         // "Presentation" => "PresentationDigitalDocument",
         // "underreview"
-
         _ => "CreativeWork",
     }
 }
 
 impl Bibliography {
     pub fn parse(source: &str) -> Result<Self, BibliographyError> {
+        Self::parse_with_source(source, None)
+    }
+
+    pub fn parse_with_source(
+        source: &str,
+        source_file: Option<&str>,
+    ) -> Result<Self, BibliographyError> {
         let parsed = biblatex::Bibliography::parse(source)
             .map_err(|error| BibliographyError::Parse(error.to_string()))?;
         let mut bibliography = Self::default();
@@ -444,16 +626,43 @@ impl Bibliography {
         for entry in parsed.iter() {
             let authors = parse_people(entry, "author")?;
             let editors = parse_people(entry, "editor")?;
+            let fields: BTreeMap<_, _> = entry
+                .fields
+                .iter()
+                .map(|(key, chunks)| (key.clone(), chunks.format_verbatim()))
+                .collect();
+            let source_iri = fields
+                .get("doi")
+                .map(|doi| {
+                    if doi.starts_with("http://") || doi.starts_with("https://") {
+                        doi.clone()
+                    } else {
+                        format!("https://doi.org/{doi}")
+                    }
+                })
+                .or_else(|| fields.get("url").cloned());
+            let field_provenance = fields
+                .keys()
+                .map(|field| {
+                    (
+                        field.clone(),
+                        FieldProvenance {
+                            provider: "bibtex".into(),
+                            source_iri: source_iri.clone(),
+                            source_file: source_file.map(str::to_owned),
+                        },
+                    )
+                })
+                .collect();
             let record = CitationRecord {
                 id: entry.key.clone(),
                 entry_type: entry.entry_type.to_string(),
-                fields: entry
-                    .fields
-                    .iter()
-                    .map(|(key, chunks)| (key.clone(), chunks.format_verbatim()))
-                    .collect::<BTreeMap<_, _>>(),
+                fields,
                 authors,
                 editors,
+                source_file: source_file.map(str::to_owned),
+                source_iri,
+                field_provenance,
             };
             bibliography
                 .by_id
@@ -461,6 +670,29 @@ impl Bibliography {
             bibliography.records.push(record);
         }
 
+        Ok(bibliography)
+    }
+
+    pub fn parse_files(
+        sources: impl IntoIterator<Item = (String, String)>,
+    ) -> Result<Self, BibliographyError> {
+        let mut bibliography = Self::default();
+        for (source_file, source) in sources {
+            let parsed = Self::parse_with_source(&source, Some(&source_file))
+                .map_err(|error| BibliographyError::Parse(format!("{}: {error}", source_file)))?;
+            for record in parsed.records {
+                if bibliography.by_id.contains_key(&record.id) {
+                    return Err(BibliographyError::Parse(format!(
+                        "{}: duplicate citation key {} across bibliography files",
+                        source_file, record.id,
+                    )));
+                }
+                bibliography
+                    .by_id
+                    .insert(record.id.clone(), bibliography.records.len());
+                bibliography.records.push(record);
+            }
+        }
         Ok(bibliography)
     }
 
@@ -472,6 +704,10 @@ impl Bibliography {
 
     pub fn records(&self) -> &[CitationRecord] {
         &self.records
+    }
+
+    pub fn records_mut(&mut self) -> &mut [CitationRecord] {
+        &mut self.records
     }
 
     pub fn is_empty(&self) -> bool {
@@ -709,6 +945,29 @@ mod tests {
     }
 
     #[test]
+    fn parse_files_retains_source_paths_and_reports_cross_file_duplicates() {
+        let bibliography = Bibliography::parse_files([(
+            "refs/primary.bib".into(),
+            "@book{work, title={Primary}, year={2024}}".into(),
+        )])
+        .unwrap();
+        let record = bibliography.get("work").unwrap();
+        assert_eq!(record.source_file.as_deref(), Some("refs/primary.bib"));
+        assert_eq!(
+            record.field_provenance["title"].source_file.as_deref(),
+            Some("refs/primary.bib")
+        );
+
+        let error = Bibliography::parse_files([
+            ("first.bib".into(), "@book{same, title={First}}".into()),
+            ("second.bib".into(), "@book{same, title={Second}}".into()),
+        ])
+        .unwrap_err();
+        assert!(error.to_string().contains("second.bib"));
+        assert!(error.to_string().contains("same"));
+    }
+
+    #[test]
     fn resolves_crossref_fields() {
         let bibliography = Bibliography::parse(
             r#"
@@ -803,7 +1062,7 @@ mod tests {
                     doi = {https://doi.org/10.1000/journal}
                 }
                 @book{book,
-                    author = {Author Name},
+                    author = {{Author Name}},
                     title = {Collected Work},
                     booktitle = {Collected Works},
                     url = {https://example.test/book}
@@ -1177,6 +1436,9 @@ mod citeproc_tests {
             ]),
             authors: Vec::new(),
             editors: Vec::new(),
+            source_file: None,
+            source_iri: None,
+            field_provenance: BTreeMap::new(),
         };
         assert!(empty_field.to_csl_reference().ordinary.is_empty());
 
@@ -1455,6 +1717,134 @@ mod citeproc_tests {
     }
 
     #[test]
+    fn docindex_contribution_is_opt_in_and_exports_citation_edges() {
+        use crate::application::SphinxApp;
+
+        let src = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let doctrees = tempfile::tempdir().unwrap();
+        std::fs::write(
+            src.path().join("refs.bib"),
+            "@article{work, author={Ada Lovelace}, title={Computing}, year={1843}, doi={10.1000/work}, abstract={A study of computing.}}",
+        )
+        .unwrap();
+        std::fs::write(
+            src.path().join("index.rst"),
+            "Index\n=====\n\nSee :cite:p:`work`.\n\n.. bibliography::\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.path().join("conf.py"),
+            format!(
+                "extensions = [{:?}, {:?}]\nbibtex_bibfiles = ['refs.bib']\nbibtex_docindex_enabled = True\n",
+                METADATA.name,
+                crate::extensions::docindex::METADATA.name
+            ),
+        )
+        .unwrap();
+
+        let mut app = SphinxApp::new(
+            src.path(),
+            out.path(),
+            doctrees.path(),
+            "html",
+            HashMap::new(),
+        )
+        .unwrap();
+        app.build().unwrap();
+
+        let artifact = docindexrs_native::NativeDocIndex::read_artifact(
+            out.path().join("_static/docindex.json"),
+        )
+        .unwrap();
+        let record = artifact.index().get("bibtex:work").unwrap();
+        assert_eq!(
+            record.document_type,
+            docindexrs_native::DocumentType::BibliographyEntry
+        );
+        assert_eq!(record.title, "Computing");
+        assert!(record.metadata.source_file.ends_with("refs.bib"));
+        assert_eq!(record.url.as_deref(), Some("https://doi.org/10.1000/work"));
+        assert_eq!(record.metadata.identifiers["doi"], "10.1000/work");
+        assert_eq!(record.metadata.relationships["cited_by"], ["index.html"]);
+
+        let mut ntriples = Vec::new();
+        rdfhdt::hdt_to_ntriples(
+            std::io::BufReader::new(
+                std::fs::File::open(out.path().join("_static/docindex.hdt")).unwrap(),
+            ),
+            &mut ntriples,
+        )
+        .unwrap();
+        let ntriples = String::from_utf8(ntriples).unwrap();
+        assert!(ntriples.contains(
+            "<urn:docindex:index.html> <https://purl.org/spar/cito/cites> <urn:docindex:bibtex:work> ."
+        ));
+    }
+
+    #[test]
+    fn sphinx_build_enriches_bibtex_from_both_local_rdf_backends() {
+        use crate::application::SphinxApp;
+
+        for backend in ["oxigraph", "oxirs"] {
+            let src = tempfile::tempdir().unwrap();
+            let out = tempfile::tempdir().unwrap();
+            let doctrees = tempfile::tempdir().unwrap();
+            std::fs::write(
+                src.path().join("refs.bib"),
+                "@article{work, author={Ada Lovelace}, title={Explicit title}, doi={10.1000/work}}",
+            )
+            .unwrap();
+            std::fs::write(
+                src.path().join("refs.ttl"),
+                "@prefix schema: <https://schema.org/> .\n<https://doi.org/10.1000/work> schema:name \"RDF title must not win\" ; schema:abstract \"Enriched abstract\" .\n",
+            )
+            .unwrap();
+            std::fs::write(
+                src.path().join("index.rst"),
+                "Index\n=====\n\nSee :cite:p:`work`.\n\n.. bibliography::\n",
+            )
+            .unwrap();
+            std::fs::write(
+                src.path().join("conf.py"),
+                format!(
+                    "extensions = [{:?}, {:?}]\nbibtex_bibfiles = ['refs.bib']\nbibtex_linked_data_backend = {:?}\nbibtex_linked_data_sources = ['refs.ttl']\nbibtex_linked_data_identifier_iris = {{'doi': 'https://doi.org/{{value}}'}}\nbibtex_linked_data_field_predicates = {{'title': 'https://schema.org/name', 'abstract': 'https://schema.org/abstract'}}\nbibtex_docindex_enabled = True\n",
+                    METADATA.name,
+                    crate::extensions::docindex::METADATA.name,
+                    backend
+                ),
+            )
+            .unwrap();
+
+            let mut app = SphinxApp::new(
+                src.path(),
+                out.path(),
+                doctrees.path(),
+                "html",
+                HashMap::new(),
+            )
+            .unwrap();
+            app.build().unwrap();
+
+            let jsonld: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(out.path().join("bibliography.jsonld")).unwrap(),
+            )
+            .unwrap();
+            let reference = &jsonld["@graph"][0];
+            assert_eq!(reference["name"], "Explicit title");
+            assert_eq!(reference["abstract"], "Enriched abstract");
+
+            let artifact = docindexrs_native::NativeDocIndex::read_artifact(
+                out.path().join("_static/docindex.json"),
+            )
+            .unwrap();
+            let indexed = artifact.index().get("bibtex:work").unwrap();
+            assert!(indexed.content.contains("Enriched abstract"));
+            assert_eq!(indexed.metadata.source_provenance["abstract"], backend);
+        }
+    }
+
+    #[test]
     fn cite_empty_registers_a_reference_without_inline_output() {
         use crate::application::SphinxApp;
         use docutilsrs::doctree::{NodeAttributeValue, NodeKind};
@@ -1530,7 +1920,8 @@ mod citeproc_tests {
         let doctrees = tempfile::tempdir().unwrap();
         std::fs::write(
             src.path().join("refs.bib"),
-            "@book{1987:nelson, author={nelson, Edward}, title={Internal Set Theory}, year={1987}}",
+            "@book{1987:nelson, author={nelson, Edward}, title={Internal Set Theory}, year={1987}}\n\
+             @book{two, author={ada lovelace and grace hopper}, title={Multiple authors}, year={1988}}",
         )
         .unwrap();
         std::fs::write(
@@ -1563,6 +1954,9 @@ mod citeproc_tests {
             "Index\n=====\n\nSee :cite:t:`1987:nelson` for an introduction.\n\
              See :cite:ct:`1987:nelson` for a capitalized introduction.\n\
              See :cite:alp:`1987:nelson` without brackets.\n\
+             Full-list forms: :cite:ps:`two`; :cite:ts:`two`; :cite:cts:`two`; :cite:alps:`two`.\n\
+             Labels: :cite:label:`two`; :cite:labelpar:`two`.\n\
+             Authors: :cite:authors:`two`; :cite:authorpars:`two`; :cite:cauthors:`two`; :cite:cauthorpars:`two`.\n\
              See :cite:year:`1987:nelson` using year only.\n\
              See :cite:yearpar:`1987:nelson` using parenthetical year only.\n\
              Authors: :cite:author:`1987:nelson`; paren: :cite:authorpar:`1987:nelson`; capital: :cite:cauthor:`1987:nelson`; capital paren: :cite:cauthorpar:`1987:nelson`.\n\
@@ -1570,6 +1964,9 @@ mod citeproc_tests {
              .. bibliography::\n\n\
              See :footcite:t:`1987:nelson` for an introduction.\n\
              See :footcite:ct:`1987:nelson` for a capitalized introduction.\n\
+             See :footcite:ps:`1987:nelson` using the parenthetical full-list form.\n\
+             See :footcite:ts:`1987:nelson` using the textual full-list form.\n\
+             See :footcite:cts:`1987:nelson` using the capitalized full-list form.\n\
              Non-standard analysis is fun\\ :footcite:p:`1987:nelson`.\n\n\
              .. footbibliography::\n",
         )
@@ -1605,7 +2002,7 @@ mod citeproc_tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(roles.len(), 13);
+        assert_eq!(roles.len(), 26);
 
         let resolved = app.env.borrow().get_and_resolve_doctree("index").unwrap();
         let textual = &resolved.node(roles["cite:t"]).kind;
@@ -1614,6 +2011,56 @@ mod citeproc_tests {
         assert!(matches!(capitalized, NodeKind::Text(value) if value == "Nelson (1987)"));
         let unbracketed = &resolved.node(roles["cite:alp"]).kind;
         assert!(matches!(unbracketed, NodeKind::Text(value) if value == "nelson, 1987"));
+        for role in ["cite:ps", "cite:ts", "cite:cts", "cite:alps"] {
+            assert!(
+                matches!(
+                    &resolved.node(roles[role]).kind,
+                    NodeKind::Text(value) if value.to_lowercase().contains("ada lovelace") && value.to_lowercase().contains("grace hopper")
+                ),
+                "{role}: {:?}",
+                resolved.node(roles[role]).kind
+            );
+        }
+        assert!(matches!(
+            &resolved.node(roles["cite:ps"]).kind,
+            NodeKind::Text(value) if value == "(ada lovelace and grace hopper, 1988)"
+        ));
+        assert!(matches!(
+            &resolved.node(roles["cite:ts"]).kind,
+            NodeKind::Text(value) if value == "ada lovelace and grace hopper (1988)"
+        ));
+        assert!(matches!(
+            &resolved.node(roles["cite:cts"]).kind,
+            NodeKind::Text(value) if value == "Ada lovelace and grace hopper (1988)"
+        ));
+        assert!(matches!(
+            &resolved.node(roles["cite:alps"]).kind,
+            NodeKind::Text(value) if value == "ada lovelace and grace hopper, 1988"
+        ));
+        assert!(matches!(
+            &resolved.node(roles["cite:label"]).kind,
+            NodeKind::Text(value) if value == "two"
+        ));
+        assert!(matches!(
+            &resolved.node(roles["cite:labelpar"]).kind,
+            NodeKind::Text(value) if value == "(two)"
+        ));
+        assert!(matches!(
+            &resolved.node(roles["cite:authors"]).kind,
+            NodeKind::Text(value) if value == "ada lovelace and grace hopper"
+        ));
+        assert!(matches!(
+            &resolved.node(roles["cite:authorpars"]).kind,
+            NodeKind::Text(value) if value == "(ada lovelace and grace hopper)"
+        ));
+        assert!(matches!(
+            &resolved.node(roles["cite:cauthors"]).kind,
+            NodeKind::Text(value) if value == "Ada lovelace and grace hopper"
+        ));
+        assert!(matches!(
+            &resolved.node(roles["cite:cauthorpars"]).kind,
+            NodeKind::Text(value) if value == "(Ada lovelace and grace hopper)"
+        ));
         assert!(matches!(
             &resolved.node(roles["cite:year"]).kind,
             NodeKind::Text(value) if value == "1987"
@@ -1689,6 +2136,32 @@ mod citeproc_tests {
             })
             .collect::<String>();
         assert_eq!(footcite_capitalized_text, "Nelson (1987)");
+        for role in ["footcite:ps", "footcite:ts", "footcite:cts"] {
+            assert!(matches!(
+                resolved.node(roles[role]).kind,
+                NodeKind::Inline { .. }
+            ));
+        }
+        let full_textual_footcite = resolved
+            .node(roles["footcite:ts"])
+            .children
+            .iter()
+            .filter_map(|&id| match &resolved.node(id).kind {
+                NodeKind::Text(value) => Some(value.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert_eq!(full_textual_footcite, "nelson (1987)");
+        let full_capitalized_footcite = resolved
+            .node(roles["footcite:cts"])
+            .children
+            .iter()
+            .filter_map(|&id| match &resolved.node(id).kind {
+                NodeKind::Text(value) => Some(value.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert_eq!(full_capitalized_footcite, "Nelson (1987)");
         assert!(matches!(
             resolved.node(roles["footcite:p"]).kind,
             NodeKind::Inline { .. }
@@ -1713,7 +2186,7 @@ mod citeproc_tests {
             (0..resolved.nodes_len())
                 .filter(|&id| matches!(resolved.node(id).kind, NodeKind::FootnoteReference { .. }))
                 .count(),
-            3
+            6
         );
         let reference_ids: HashSet<_> = (0..resolved.nodes_len())
             .filter_map(|id| match &resolved.node(id).kind {
@@ -1721,7 +2194,7 @@ mod citeproc_tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(reference_ids.len(), 3);
+        assert_eq!(reference_ids.len(), 6);
 
         let html = std::fs::read_to_string(out.path().join("index.html")).unwrap();
         assert!(html.contains("href=\"#bibtex-footnote-1\""));

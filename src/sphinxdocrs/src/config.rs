@@ -913,6 +913,36 @@ impl SphinxConfig {
             "Include every configured record in bibliography directives",
         );
         add(
+            "bibtex_docindex_enabled",
+            Bool(false),
+            Env,
+            "Contribute bibliography records to the optional DocIndex extension",
+        );
+        add(
+            "bibtex_linked_data_backend",
+            Str(String::new()),
+            Env,
+            "Optional local RDF backend: oxigraph or oxirs",
+        );
+        add(
+            "bibtex_linked_data_sources",
+            List(Vec::new()),
+            Env,
+            "Local RDF files used to enrich bibliography records",
+        );
+        add(
+            "bibtex_linked_data_identifier_iris",
+            Map(Vec::new()),
+            Env,
+            "Identifier field to local RDF subject IRI templates",
+        );
+        add(
+            "bibtex_linked_data_field_predicates",
+            Map(Vec::new()),
+            Env,
+            "Bibliography field to RDF predicate IRI mappings",
+        );
+        add(
             "project",
             Str("Project name not set".into()),
             Env,
@@ -2454,6 +2484,26 @@ imgmath_dvisvgm = 'dvisvgm-custom'
         let cfg = SphinxConfig::new_defaults();
         assert!(cfg.contains("project"));
         assert!(cfg.contains("language"));
+        assert_eq!(
+            cfg.get("bibtex_docindex_enabled"),
+            Some(ConfigVal::Bool(false))
+        );
+        assert_eq!(
+            cfg.get("bibtex_linked_data_backend"),
+            Some(ConfigVal::Str(String::new()))
+        );
+        assert_eq!(
+            cfg.get("bibtex_linked_data_sources"),
+            Some(ConfigVal::List(Vec::new()))
+        );
+        assert_eq!(
+            cfg.get("bibtex_linked_data_identifier_iris"),
+            Some(ConfigVal::Map(Vec::new()))
+        );
+        assert_eq!(
+            cfg.get("bibtex_linked_data_field_predicates"),
+            Some(ConfigVal::Map(Vec::new()))
+        );
         assert!(!cfg.contains("nonexistent_key"));
     }
 

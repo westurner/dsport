@@ -68,10 +68,14 @@ Homepage = "https://github.com/westurner/dsport"
 "Upstream Issue Tracker" = "https://github.com/sphinx-doc/sphinx/issues"
 "Upstream Changelog" = "https://www.sphinx-doc.org/en/master/changes.html"
 
+[project.entry-points."sphinxdocrs.equivalents"]
+"sphinxcontrib.bibtex" = "sphinxdocrs.bibtex:setup"
+
 [tool.maturin]
-module-name = "sphinxdocrs"
+python-source = "python"
+module-name = "sphinxdocrs.sphinxdocrs"
 manifest-path = "Cargo.toml"
-features = ["extension-module"]
+features = ["extension-module", "csl-citeproc"]
 
 [project.scripts]
 sphinx-build-rs-py = "sphinxdocrs:main"

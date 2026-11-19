@@ -19,7 +19,7 @@ pub fn setup(app: &mut SphinxApp) -> Result<(), AppError> {
 }
 
 pub fn build_finished(app: &SphinxApp) -> Result<(), AppError> {
-    if !matches!(app.buildername.as_str(), "html" | "singlehtml") {
+    if !matches!(app.buildername.as_str(), "html" | "singlehtml" | "dirhtml") {
         return Ok(());
     }
     if !app
@@ -34,6 +34,7 @@ pub fn build_finished(app: &SphinxApp) -> Result<(), AppError> {
     index
         .index_directory(&app.outdir)
         .map_err(|error| AppError::Extension(error.to_string()))?;
+    index.add_documents(&app.docindex_contributions());
     if app
         .config
         .get("docindex_artifact_enabled")
@@ -145,6 +146,42 @@ mod tests {
         build_finished(&app).unwrap();
         assert!(!out.path().join("_static/docindex.json").exists());
         assert!(out.path().join("_static/docindex.hdt").is_file());
+    }
+
+    #[test]
+    fn build_finished_indexes_structured_extension_contributions() {
+        let (_src, out, app) = app("html");
+        let mut metadata = docindexrs_native::DocumentMetadata::default();
+        metadata
+            .identifiers
+            .insert("doi".into(), "10.1000/example".into());
+        metadata
+            .relationships
+            .insert("cited_by".into(), vec!["index.html".into()]);
+        app.contribute_docindex_document(docindexrs_native::Document {
+            id: "bibtex:sample".into(),
+            document_type: docindexrs_native::DocumentType::BibliographyEntry,
+            title: "A Sample Work".into(),
+            content: "A Sample Work\nAda Lovelace\n1843".into(),
+            filename: "bibtex:sample".into(),
+            url: Some("https://doi.org/10.1000/example".into()),
+            summary: None,
+            code_snippets: Vec::new(),
+            metadata,
+            build_id: None,
+        });
+
+        build_finished(&app).unwrap();
+
+        let index =
+            NativeDocIndex::read_artifact(out.path().join("_static/docindex.json")).unwrap();
+        let entry = index.index().get("bibtex:sample").unwrap();
+        assert_eq!(
+            entry.document_type,
+            docindexrs_native::DocumentType::BibliographyEntry
+        );
+        assert_eq!(entry.metadata.identifiers["doi"], "10.1000/example");
+        assert_eq!(entry.metadata.relationships["cited_by"], ["index.html"]);
     }
 
     #[cfg(unix)]

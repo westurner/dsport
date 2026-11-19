@@ -130,11 +130,50 @@ fn py_supports(feature: &str) -> bool {
     features().contains(&feature)
 }
 
+#[pyfunction(name = "parse_bibtex")]
+fn py_parse_bibtex(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    let bibliography = extensions::bibtex::Bibliography::parse(source)
+        .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
+    let entries = pyo3::types::PyList::empty(py);
+    for record in bibliography.records() {
+        let entry = pyo3::types::PyDict::new(py);
+        entry.set_item("id", &record.id)?;
+        entry.set_item("entry_type", &record.entry_type)?;
+        entry.set_item("fields", &record.fields)?;
+        let people = pyo3::types::PyList::empty(py);
+        for person in &record.authors {
+            let name = pyo3::types::PyDict::new(py);
+            name.set_item("family", &person.family)?;
+            name.set_item("given", &person.given)?;
+            name.set_item("prefix", &person.prefix)?;
+            name.set_item("suffix", &person.suffix)?;
+            name.set_item(
+                "name",
+                [
+                    person.given.as_str(),
+                    person.prefix.as_str(),
+                    person.family.as_str(),
+                    person.suffix.as_str(),
+                ]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" "),
+            )?;
+            people.append(name)?;
+        }
+        entry.set_item("authors", people)?;
+        entries.append(entry)?;
+    }
+    Ok(entries.into_any().unbind())
+}
+
 #[pymodule]
 fn sphinxdocrs(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_version, m)?)?;
     m.add_function(wrap_pyfunction!(py_features, m)?)?;
     m.add_function(wrap_pyfunction!(py_supports, m)?)?;
+    m.add_function(wrap_pyfunction!(py_parse_bibtex, m)?)?;
     m.add_class::<events::EventManager>()?;
     m.add_class::<app_facade::PyAppFacade>()?;
     m.add_class::<project::Project>()?;

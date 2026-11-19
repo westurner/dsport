@@ -383,7 +383,7 @@ in the notes column of the relevant row.
 | `ext/autodoc/` | `autodoc` | P3 | **mirrored** ✅ | Python `document_module`/`document_module_auto`/`render_function`/`render_class` with a PyO3 runtime-import bridge and `ruff_python_parser` static fallback, option handling, type hints, decorators, `__all__`, and `autodoc_mock_imports` (**H9**, done). Source-neutral Rust/Lean autodoc renderers and CLI are implemented under **H14**. **Accepted Python deviations:** `:inherited-members:` parsed but not expanded; overload sets render only the last definition; `autodoc_typehints="description"` treated as `"signature"`. **Accepted source deviations:** Lean syntax-only extraction; mismatched rustdoc JSON schemas fail explicitly |
 | `ext/intersphinx/` | `intersphinx` | P3 | **partial** | `fetch_inventories`, `InvCache`, `Inventory` / `InventoryItem` / `InventoryError` (v1 + v2 `loads`, `load_file`), `dumps`. **Gap:** xref fallback — the parsed inventories are not consulted during reference resolution (→ **H5c**) |
 | `highlighting.py` | — | P3 | **partial** | `docutilsrs` code/code-block/sourcecode paths use native `pygmentsrs` with Python fallback; `automodule` output now enters that path; Sphinx aliases (`py`/`py3`/`python3`/`default`/`pycon3`), Python-console detection, and `guess` fallback are covered. Lexer-error logging, relaxed retry, and location-rich diagnostics remain (→ **H10**) |
-| `sphinxcontrib.bibtex` (new port) | `extensions::bibtex` | P3 | **partial** | Native BibTeX parsing, citeproc formatting, citation/footnote resolution, configuration, and standalone TeX/JSON-LD exports are implemented behind `csl-citeproc`; the six common roles and two bibliography directives are registered. **Gaps:** upstream role/directive parity, Python adapter/resolver packaging, RDF enrichment, and DocIndex contribution (**H15g**, **H15c-e**) |
+| `sphinxcontrib.bibtex` (new port) | `extensions::bibtex` + `sphinxdocrs.bibtex` | P3 | **partial** | Native BibTeX parsing, CSL formatting, 29 native cite/footcite roles, local Oxigraph/OxiRS enrichment, standalone exports, and opt-in DocIndex JSON/HDT contribution; packaged Python adapter provides basic parser-backed roles/directives. **Gaps:** shared Python/CSL semantics and remaining upstream role/directive/filter/builder parity (**H15g**) |
 | `pycode/` | — | P3 | **keep-python** | superseded by `autodoc.rs` + `ruff_python_ast` |
 | `ext/*` (other) | — | P3 | **keep-python** | loaded through the `Extension` registry |
 | *(new, no upstream analogue)* | `scan` | — | **done** | `scan_requirements`, `collect_packages`, stdlib detection — probes `conf.py` extension imports |
@@ -505,6 +505,10 @@ manually because minijinja lacks it.
 | `src/source_docs.rs`, `src/source_docs/{lsp_backend,embedded_lsp}.rs` | — (H14 / LSP) | `SourceAnalysisSession`, `LspSnapshotProvider`, MXC/ai-sandbox protected LSP providers, embedded Python/Rust `textDocument/documentSymbol` stdio server, and `LspComparisonReport` |
 | `src/bin/sphinx_source_port.rs` (`sphinx-source-status`) | — (H14 / LSP) | source-documentation status CLI, `--lsp-stdio <python\|rust\|lean>`, and `--compare-tests` API/test report generator |
 | `src/intersphinx.rs` | `sphinx.ext.intersphinx`, `sphinx.util.inventory` | `fetch_inventories`, `InvCache`, `Inventory::loads` / `load_file`, `dumps` |
+| `src/extensions/bibtex.rs`, `src/extensions/csl.rs` | `sphinxcontrib.bibtex` | BibLaTeX parser, canonical `ReferenceRecord`, citeproc cluster rendering, native citation roles/directives, JSON-LD/TeX export (**H15b/H15d**) |
+| `src/extensions/linked_data.rs` | — (H15c) | Provider/provenance contract, local-file Oxigraph/OxiRS adapters, explicit predicate mapping, missing-field-only enrichment |
+| `src/extensions/docindex.rs`, `src/application.rs` | DocIndex extension contribution API | Optional bibliography documents, source-page citation relationships, schema-v2 JSON and Schema.org/PROV-O/CiTO HDT triples (**H15e**) |
+| `python/sphinxdocrs/bibtex.py`, `python/sphinxdocrs/plugins.py` | Python Sphinx adapter | Packaged `setup(app)`, parser-backed roles/directives, co-installable module, and `sphinxdocrs.equivalents` discovery (**H15d**, basic Python output only) |
 | `src/scan.rs` | — | `scan_requirements`, `collect_packages` |
 | `src/assets.rs` | — | SRI hashing + fetch/cache |
 | `assets/quickstart/` | `sphinx/templates/quickstart/` | 4 vendored Jinja templates (`include_str!`) |
@@ -539,6 +543,9 @@ already does.
 | --- | --- |
 | `extension-module` | build as a PyO3 extension module (propagates to `docutilsrs`) |
 | `syntax-highlighting` | syntax highlighting via `docutilsrs` (default) |
+| `csl-citeproc` | CSL bibliography formatting via the pinned citeproc-rs revision |
+| `linked-data-oxigraph` | optional local RDF enrichment via Oxigraph 0.5.13, without RocksDB |
+| `linked-data-oxirs` | optional local RDF enrichment via OxiRS 0.4.1 |
 | `test-parity` | cross-language parity tests (requires Python + upstream sphinx) |
 | `test-parity-jsonbuilder` | full `sphinx-build -b json` parity (memory-intensive) |
 | `test-build-extdocs` | build real external documentation trees |
@@ -3148,24 +3155,56 @@ integration publishes bibliography records for search and RDF/HDT export.
 This is a new extension port, not a general port of Pybtex's formatting/plugin
 API. Track unsupported upstream features as explicit scope or deviations.
 
-**Verified status (2026-11-13):** commits since the previous plan update added
-the pinned citeproc-rs dependency, `biblatex` parsing and CSL conversion,
+**Verified status (2026-11-19):** the native extension is registered as
+`sphinxdocrs::extensions::bibtex`; CSL formatting is opt-in via
+`csl-citeproc`, and citeproc-rs remains pinned to commit
+`2ab195a1e6f84f0ff284813ece61dc62096abbfe`. `biblatex` parsing, CSL conversion,
 cross-document citation-cluster processing, bibliography/footnote doctree
 resolution, `bibtex_include_uncited`, and standalone `bibliography.tex` and
-`bibliography.jsonld` exports. The native extension is enabled as
-`sphinxdocrs::extensions::bibtex` and requires the `csl-citeproc` feature for
-formatting. The parser currently registers sixteen citation roles (`cite`,
-`cite:p`, `cite:t`, `cite:ct`, `cite:alp`, `cite:empty`, `cite:year`,
-`cite:yearpar`, `cite:author`, `cite:authorpar`, `cite:cauthor`,
-`cite:cauthorpar`, `footcite`, `footcite:p`, `footcite:t`, `footcite:ct`) and
-two directives;
-this is a functioning native subset, not `sphinxcontrib-bibtex` parity. There
-is no Python adapter or `sphinxdocrs.equivalents` resolver/package path yet.
-The JSON-LD file is a standalone export, not linked-data enrichment or a
-DocIndex contribution. `cargo test -p sphinxdocrs
-extensions::csl::tests::includes_uncited_references_when_requested --lib
---features csl-citeproc` passed during this review; the broader native
-integration has not been compared against pinned upstream 2.7.0 fixtures.
+`bibliography.jsonld` exports are implemented. The native parser registers 29
+cite/footcite role names, including the plural full-author, label, and
+parenthetical variants; `cite:label`/`cite:labelpar` use the citation key
+rather than a Pybtex-generated style label (accepted deviation). This remains a
+native subset, not full `sphinxcontrib-bibtex` parity.
+
+H15b now retains BibTeX source paths, raw fields, field-level provenance,
+normalized author/editor names, and source-qualified duplicate-key errors.
+H15c provides optional, pinned Oxigraph 0.5.13 and OxiRS 0.4.1 adapters for
+local RDF files, explicit identifier-to-IRI templates, predicate mappings,
+provenance-aware missing-field enrichment, and offline-by-default lookup.
+H15e provides an opt-in `bibtex_docindex_enabled` contribution hook, a
+`BibliographyEntry` document type, DocIndex schema v2 with v1 import support,
+and Schema.org/PROV-O/CiTO HDT triples. The workspace MSRV is now Rust 1.87,
+matching the existing Hdt dependency and the selected Oxigraph release; the
+Oxigraph RocksDB feature remains disabled.
+
+H15d now packages a co-installable Python adapter at `sphinxdocrs.bibtex` and
+registers `sphinxcontrib.bibtex` in `sphinxdocrs.equivalents`. Rust extension
+loading discovers both SphinxDocRS and Docutils equivalent groups; the native
+application also accepts `sphinxcontrib.bibtex` directly. A wheel-build and
+isolated `--target` install pass with all three Python adapter tests, including
+a real Sphinx HTML build; the existing Python bridge suite passes 111 tests.
+The focused H15 Rust extension suite passes 37 tests. The Python adapter
+currently provides basic author/year/key labels and bibliography anchors
+through the Rust parser; it does not yet share citeproc formatting, footnote
+semantics, or native DocIndex enrichment.
+
+The focused H15g.1 role fixture, both provider-contract tests, the
+two-backend Sphinx enrichment build, the DocIndex JSON/HDT edge test, and the
+DocIndex v1 import test pass. H15 is not complete: there is no packaged Python
+upstream 2.7.0 differential matrix, and the remaining H15g.2-H15g.6 citation
+processing, directive/filter/configuration, and builder parity work is pending.
+
+**H15a test limitation:** the cloned citeproc-rs lockfile and the main
+workspace lockfile now select `tendril 0.4.3`, which removes the packed header
+and resolves the Rust 1.96 `E0793` error without a vendored source patch. The
+standalone citeproc test target still stops in its pinned `datatest` git
+dependency (`TDynBenchFn` is unavailable even under nightly); a direct
+standalone `cargo check -p citeproc --lib` also hits two newer
+`dangerous_implicit_autorefs` errors in citeproc-io. As a path dependency in
+this workspace, citeproc compiles and the SphinxDocRS CSL cluster,
+disambiguation, and bibliography integration tests pass. The independent
+upstream test subset remains blocked, so H15a is not claimed complete.
 
 Other recent committed changes added `NO_COLOR`/`FORCE_COLOR` handling and
 normalized Python-versus-Rust build-stderr assertions in the fixture parity
@@ -3220,9 +3259,11 @@ build fixture now verifies an otherwise uncited entry is included only by the
 directive option. Other bibliography directive options and filtering remain
 pending under H15g.3/H15g.4.
 
-**Next scoped slice:** continue H15g.1 with `cite:alps`, plural full-author
-variants, and the remaining label roles, each with a mode-specific output
-fixture. The rest of the H15g matrix remains pending.
+**Next scoped slice:** H15g.2 citation processing: add full-author/editor
+fallback and configured reference/tooltip styles, then pin expected HTML,
+LaTeX, and text outputs against upstream 2.7.0. H15g.3-H15g.6 remain pending;
+the H15g.1 label-key behavior is an explicit accepted deviation until a
+compatible bibliography-label style engine is selected.
 
 #### H15 design boundaries
 
@@ -3332,19 +3373,20 @@ deterministic merge precedence.
 
 #### H15d — Python and native Sphinx adapters
 
-- Package a Python extension with `setup(app)`, config values, role/directive
-  registration, and a thin binding to the Rust core. Keep the Sphinx extension
-  key stable where compatibility requires it.
-- Register the Rust equivalent using the Sphinx entry-point group and version
-  guard from [ADR 0005](adr/0005-plugin-discovery.md), keyed by
-  `sphinxcontrib.bibtex`. The current resolver only discovers
-  `docutilsrs.equivalents`; add explicit `sphinxdocrs.equivalents` discovery
-  (or a generic group-aware resolver) and ensure the resolver is importable
-  from installed wheels, not only the monorepo `PYTHONPATH`.
-- Decide package coexistence before publishing. A drop-in module at
-  `sphinxcontrib.bibtex` preserves existing `extensions` lists but conflicts
-  with the upstream distribution; a co-installable package needs a distinct
-  module/extension name such as `sphinxcontrib.bibtex_rs`.
+- ✅ Package a Python extension with `setup(app)`, config values, role/directive
+  registration, and a thin binding to the Rust parser. The co-installable
+  module is `sphinxdocrs.bibtex`; the native application also accepts the
+  upstream key `sphinxcontrib.bibtex`.
+- ✅ Register the adapter in `sphinxdocrs.equivalents`, keyed by
+  `sphinxcontrib.bibtex`, with the `__upstream_requires__` guard. The Rust
+  resolver checks this group after `docutilsrs.equivalents`, and the resolver
+  helper is packaged in the wheel.
+- ✅ Keep the adapter co-installable rather than shadowing the upstream
+  `sphinxcontrib-bibtex` distribution.
+- **Accepted Python deviation:** role output currently uses basic author/year/key
+  labels, and footcite roles are inline references rather than footnotes; the
+  Python path does not yet share citeproc cluster formatting or native DocIndex
+  enrichment.
 - Implement native parser-time role/directive execution and citation nodes.
   `PyAppFacade.add_directive` and `add_role` are currently no-op stubs, and
   `docutilsrs` structural Directive-class support is incomplete. Therefore

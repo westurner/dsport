@@ -63,6 +63,24 @@ pub fn build_parser() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("don't use a saved environment, always read all files"),
         )
+        .arg(
+            Arg::new("stat")
+                .long("stat")
+                .action(ArgAction::SetTrue)
+                .help("print diffstat for generated output files changed by this build"),
+        )
+        .arg(
+            Arg::new("diff")
+                .long("diff")
+                .action(ArgAction::SetTrue)
+                .help("print unified diffs for generated output files changed by this build"),
+        )
+        .arg(
+            Arg::new("diff_output")
+                .long("diff-output")
+                .value_name("FILE")
+                .help("write the generated output diff to FILE"),
+        )
         // Path opts
         .arg(
             Arg::new("doctreedir")

@@ -117,6 +117,18 @@ include uncited records in that bibliography. Other directive options,
 including filtering and list selection, are not implemented yet. Bibliography
 records are formatted with citeproc and the selected CSL style.
 
+Incremental upserts
+-------------------
+
+BibTeX records are keyed by citation key. Each build reloads the configured
+bibliography files; a changed file invalidates documents through SphinxDocRS's
+environment dependency tracking. DocIndex uses ``bibtex:<key>`` as a stable
+record ID, so a changed record replaces the prior record and a removed key is
+removed from the next artifact. No persistent RDF store is used for these
+records, so named graphs are not required for current upsert behavior. If
+provider stores become persistent later, use one named graph per RDF source
+and replace that source graph atomically.
+
 Generated exports
 -----------------
 

@@ -36,6 +36,12 @@ pub struct BuildArgs {
     pub exception_on_warning: bool,
     /// When `true`, scan `conf.py` for required packages and exit.
     pub scan_requirements: bool,
+    /// Print Git-style diffstat for generated output changes.
+    pub stat: bool,
+    /// Print unified diffs for generated output changes.
+    pub diff: bool,
+    /// Save generated output diffs to this file.
+    pub diff_output: Option<PathBuf>,
 }
 
 /// A config override value: either a string or an int (from `-A name=value`
@@ -141,6 +147,9 @@ pub fn parse_args(argv: &[String]) -> Result<BuildArgs, ParseError> {
         pdb: m.get_flag("pdb"),
         exception_on_warning: m.get_flag("exception_on_warning"),
         scan_requirements: m.get_flag("scan_requirements"),
+        stat: m.get_flag("stat"),
+        diff: m.get_flag("diff"),
+        diff_output: m.get_one::<String>("diff_output").map(PathBuf::from),
     })
 }
 
@@ -413,6 +422,25 @@ mod tests {
     #[test]
     fn color_yes() {
         assert_eq!(parse_color(true, false), "yes");
+    }
+
+    #[test]
+    fn diff_flags_default_off_and_accept_output_path() {
+        let defaults = parse_args(&["docs".into(), "_build".into()]).unwrap();
+        assert!(!defaults.stat);
+        assert!(!defaults.diff);
+        assert_eq!(defaults.diff_output, None);
+
+        let parsed = parse_args(&[
+            "docs".into(),
+            "_build".into(),
+            "--stat".into(),
+            "--diff".into(),
+            "--diff-output=changes.diff".into(),
+        ])
+        .unwrap();
+        assert!(parsed.stat && parsed.diff);
+        assert_eq!(parsed.diff_output, Some(PathBuf::from("changes.diff")));
     }
 
     #[test]

@@ -26,6 +26,9 @@ use std::path::Path;
 
 use crate::application::{SphinxApp, is_native_builder};
 use crate::build::args::parse_args;
+use crate::build::output_diff::{
+    capture_requested, finish_build_diff, render_build_output, snapshot_before_build,
+};
 use crate::cli::io::{Runner, python_main_import_code};
 
 // ── NativeMakeRunner ─────────────────────────────────────────────────────────
@@ -57,6 +60,17 @@ impl Runner for NativeMakeRunner {
     /// Python.
     fn run(&self, _program: &str, args: &[String], _cwd: &Path) -> io::Result<i32> {
         if self.py_fallback {
+            if args.iter().any(|arg| {
+                arg == "--stat"
+                    || arg == "--diff"
+                    || arg == "--diff-output"
+                    || arg.starts_with("--diff-output=")
+            }) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--stat/--diff require a native builder",
+                ));
+            }
             eprintln!(
                 "sphinxdocrs: make mode: py_fallback requested; running python: sphinx.cmd.build"
             );
@@ -72,6 +86,12 @@ impl Runner for NativeMakeRunner {
         };
 
         if !is_native_builder(&parsed.builder) {
+            if capture_requested(&parsed) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--stat/--diff require a native builder",
+                ));
+            }
             eprintln!(
                 "sphinxdocrs: make mode: builder {:?} has no Rust implementation; \
                  running python: sphinx.cmd.build",
@@ -98,6 +118,7 @@ impl Runner for NativeMakeRunner {
             .chain(args.iter().cloned())
             .collect::<Vec<_>>()
             .join(" ");
+        let diff_before = snapshot_before_build(&parsed, &parsed.outputdir)?;
 
         match SphinxApp::new(
             &parsed.sourcedir,
@@ -123,6 +144,14 @@ impl Runner for NativeMakeRunner {
                 // H8a: -E/--fresh-env and -a/--write-all.
                 app.set_incremental_options(parsed.freshenv, parsed.force_all);
                 let build_result = app.build();
+                let output_diff = finish_build_diff(&parsed, &parsed.outputdir, diff_before)?;
+                if let Some(output_diff) = &output_diff {
+                    print!("{}", render_build_output(&parsed, output_diff));
+                    eprintln!(
+                        "sphinxdocrs: {} generated file(s) changed",
+                        output_diff.files.len()
+                    );
+                }
                 let mut info_messages = app.startup_messages().to_vec();
                 info_messages.extend(app.status_messages().iter().cloned());
                 info_messages.extend(app.info_messages().iter().cloned());
@@ -277,6 +306,54 @@ mod tests {
         // SphinxApp was called; it either succeeds (0) or fails building (1),
         // but must not return 2 (arg-parse) or panic.
         assert_ne!(code, 2, "html should not trigger an arg-parse error");
+    }
+
+    #[test]
+    fn native_make_runner_writes_requested_output_diff() {
+        let tmp = TempDir::new().unwrap();
+        let src = setup_src(&tmp);
+        let out = tmp.path().join("_build/html");
+        let doctrees = tmp.path().join("_build/.doctrees");
+        let diff_path = tmp.path().join("reports/build.diff");
+        let mut args = build_args("html", &src, &out, &doctrees);
+        let insert_at = args.len() - 2;
+        args.splice(
+            insert_at..insert_at,
+            [
+                "--stat".to_owned(),
+                "--diff-output".to_owned(),
+                diff_path.to_string_lossy().into_owned(),
+            ],
+        );
+
+        let code = NativeMakeRunner::new(false)
+            .run("sphinx-build", &args, &src)
+            .unwrap();
+
+        assert_eq!(code, 0);
+        let diff = std::fs::read_to_string(diff_path).unwrap();
+        assert!(diff.contains("diff --git a/index.html b/index.html"));
+    }
+
+    #[test]
+    fn diff_options_are_rejected_for_python_fallback_builders() {
+        let tmp = TempDir::new().unwrap();
+        let src = setup_src(&tmp);
+        let out = tmp.path().join("_build/output");
+        let doctrees = tmp.path().join("_build/.doctrees");
+        let mut args = build_args("unknown", &src, &out, &doctrees);
+        let insert_at = args.len() - 2;
+        args.splice(insert_at..insert_at, ["--diff".to_owned()]);
+
+        let unsupported = NativeMakeRunner::new(false)
+            .run("sphinx-build", &args, &src)
+            .unwrap_err();
+        assert_eq!(unsupported.kind(), io::ErrorKind::InvalidInput);
+
+        let forced_python = NativeMakeRunner::new(true)
+            .run("sphinx-build", &args, &src)
+            .unwrap_err();
+        assert_eq!(forced_python.kind(), io::ErrorKind::InvalidInput);
     }
 
     // ── native builder (latex) → SphinxApp ───────────────────────────────────

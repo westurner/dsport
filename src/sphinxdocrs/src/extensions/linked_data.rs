@@ -414,6 +414,7 @@ mod tests {
         FieldProvenance, LinkedDataError, LinkedDataProvider, LinkedDataRecord,
         merge_missing_fields,
     };
+    #[cfg(all(feature = "linked-data-oxigraph", feature = "linked-data-oxirs"))]
     use crate::config::{ConfigVal, SphinxConfig};
     use crate::extensions::bibtex::Bibliography;
 

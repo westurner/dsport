@@ -658,6 +658,42 @@ impl BuildEnvironment {
             .insert(dep_path.into());
     }
 
+    /// Register project-level bibliography inputs as dependencies of every
+    /// discovered document so incremental reads observe bibliography upserts.
+    pub fn note_configured_bibliography_dependencies(&mut self) {
+        let mut dependencies = Vec::new();
+        for key in ["bibtex_bibfiles", "bibtex_linked_data_sources"] {
+            if let Some(ConfigVal::List(paths)) = self.config.get(key) {
+                for path in paths {
+                    if let Some(path) = path.as_str().filter(|path| !path.is_empty()) {
+                        dependencies.push(path.to_owned());
+                    }
+                }
+            }
+        }
+        if let Some(path) = self
+            .config
+            .get("bibtex_csl_style")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|path| !path.trim().is_empty())
+        {
+            dependencies.push(path);
+        }
+        dependencies.sort();
+        dependencies.dedup();
+        if dependencies.is_empty() {
+            return;
+        }
+
+        let mut docnames: Vec<_> = self.found_docs().iter().cloned().collect();
+        docnames.sort();
+        for docname in docnames {
+            for dependency in &dependencies {
+                self.note_dependency(docname.clone(), dependency.clone());
+            }
+        }
+    }
+
     /// Clear the per-read scratch (`temp_data` and `ref_context`).
     ///
     /// Called at the start of reading each document, mirroring

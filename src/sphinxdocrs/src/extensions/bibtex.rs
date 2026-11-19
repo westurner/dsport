@@ -1783,6 +1783,77 @@ mod citeproc_tests {
     }
 
     #[test]
+    fn bibliography_upserts_replace_records_and_remove_deleted_keys() {
+        use crate::application::SphinxApp;
+        use std::time::{Duration, SystemTime};
+
+        let src = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let doctrees = tempfile::tempdir().unwrap();
+        let bibliography_path = src.path().join("refs.bib");
+        std::fs::write(
+            &bibliography_path,
+            "@book{keep, title={Before}}\n@book{removed, title={Remove me}}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.path().join("index.rst"),
+            "Index\n=====\n\nSee :cite:p:`keep,removed`.\n\n.. bibliography::\n   :all:\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.path().join("conf.py"),
+            format!(
+                "extensions = [{:?}, {:?}]\nbibtex_bibfiles = ['refs.bib']\nbibtex_docindex_enabled = True\n",
+                METADATA.name,
+                crate::extensions::docindex::METADATA.name
+            ),
+        )
+        .unwrap();
+
+        let mut app = SphinxApp::new(
+            src.path(),
+            out.path(),
+            doctrees.path(),
+            "html",
+            HashMap::new(),
+        )
+        .unwrap();
+        app.build().unwrap();
+        let first = docindexrs_native::NativeDocIndex::read_artifact(
+            out.path().join("_static/docindex.json"),
+        )
+        .unwrap();
+        assert!(first.index().get("bibtex:keep").is_some());
+        assert!(first.index().get("bibtex:removed").is_some());
+
+        std::fs::write(&bibliography_path, "@book{keep, title={After}}\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&bibliography_path)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(120))
+            .unwrap();
+        app.build().unwrap();
+
+        let second = docindexrs_native::NativeDocIndex::read_artifact(
+            out.path().join("_static/docindex.json"),
+        )
+        .unwrap();
+        let records = second
+            .index()
+            .documents()
+            .filter(|document| {
+                document.document_type == docindexrs_native::DocumentType::BibliographyEntry
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].id, "bibtex:keep");
+        assert_eq!(records[0].title, "After");
+        assert!(second.index().get("bibtex:removed").is_none());
+    }
+
+    #[test]
     fn sphinx_build_enriches_bibtex_from_both_local_rdf_backends() {
         use crate::application::SphinxApp;
 

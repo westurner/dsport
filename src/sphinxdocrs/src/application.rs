@@ -662,6 +662,10 @@ impl SphinxApp {
             }
         };
 
+        self.env
+            .borrow_mut()
+            .note_configured_bibliography_dependencies();
+
         let ((mut added, mut changed, removed), debug_messages) = self
             .env
             .borrow()
@@ -800,6 +804,7 @@ impl SphinxApp {
     ///
     /// Returns a [`BuildResult`] with counts of written / skipped documents.
     pub fn build(&mut self) -> Result<BuildResult, AppError> {
+        self.docindex_contributions.borrow_mut().clear();
         self.read()?;
         // H6c: let the write phase (currently only `HtmlBuilder`) emit
         // `html-page-context` per page.
@@ -992,7 +997,12 @@ impl SphinxApp {
     }
 
     pub fn contribute_docindex_document(&self, document: docindexrs_native::Document) {
-        self.docindex_contributions.borrow_mut().push(document);
+        let mut contributions = self.docindex_contributions.borrow_mut();
+        if let Some(existing) = contributions.iter_mut().find(|item| item.id == document.id) {
+            *existing = document;
+        } else {
+            contributions.push(document);
+        }
     }
 
     pub fn docindex_contributions(&self) -> Vec<docindexrs_native::Document> {

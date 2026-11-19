@@ -3259,6 +3259,18 @@ build fixture now verifies an otherwise uncited entry is included only by the
 directive option. Other bibliography directive options and filtering remain
 pending under H15g.3/H15g.4.
 
+**Completed slice:** configured BibTeX files, CSL styles, and linked-data
+sources are registered as document dependencies, so edits trigger incremental
+rereads. DocIndex contributions upsert by stable `bibtex:<key>` IDs and remove
+stale records on rebuild. Named graphs are deferred because provider stores
+are transient; if they become persistent, use one graph per source with
+atomic replacement. Native builds now support `--stat`, `--diff`, and
+`--diff-output=PATH`; `sphinx-build-rs diff [--stat] [PATCH]` displays the
+saved or selected patch. The default report is `.sphinxdocrs-last.diff`.
+Focused tests cover dependency invalidation, record replacement/removal,
+direct and make-mode CLI output, empty diffs, fallback rejection, and missing
+patch reporting.
+
 **Next scoped slice:** H15g.2 citation processing: add full-author/editor
 fallback and configured reference/tooltip styles, then pin expected HTML,
 LaTeX, and text outputs against upstream 2.7.0. H15g.3-H15g.6 remain pending;

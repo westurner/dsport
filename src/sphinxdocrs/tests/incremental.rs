@@ -222,3 +222,57 @@ fn config_change_forces_full_reread() {
         "a conf.py change should force re-reading every document"
     );
 }
+
+#[test]
+fn bibliography_style_and_rdf_inputs_trigger_incremental_rereads() {
+    let src = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let dt = TempDir::new().unwrap();
+    write_project(src.path());
+    std::fs::write(src.path().join("refs.bib"), "@book{x,title={First}}\n").unwrap();
+    std::fs::write(src.path().join("style.csl"), "<style/>\n").unwrap();
+    std::fs::write(
+        src.path().join("metadata.ttl"),
+        "<urn:x> <urn:title> \"First\" .\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.path().join("conf.py"),
+        "bibtex_bibfiles = ['refs.bib']\nbibtex_csl_style = 'style.csl'\nbibtex_linked_data_sources = ['metadata.ttl']\n",
+    )
+    .unwrap();
+
+    let mut first =
+        SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+    first.build().unwrap();
+    {
+        let env = first.env.borrow();
+        let dependencies = env.dependencies.get("index").unwrap();
+        assert!(dependencies.contains("refs.bib"));
+        assert!(dependencies.contains("style.csl"));
+        assert!(dependencies.contains("metadata.ttl"));
+    }
+
+    for (input, contents) in [
+        ("refs.bib", "@book{x,title={Updated}}\n"),
+        ("style.csl", "<style/>\n<!-- updated -->\n"),
+        (
+            "metadata.ttl",
+            "<urn:x> <urn:title> \"Updated\" .\n",
+        ),
+    ] {
+        let changed_input = src.path().join(input);
+        std::fs::write(&changed_input, contents).unwrap();
+        touch_forward(&changed_input);
+
+        let mut next =
+            SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+        let reads = capture_docname_event(&mut next, "source-read");
+        next.build().unwrap();
+        assert_eq!(
+            *reads.borrow(),
+            vec!["guide", "index"],
+            "editing {input} should re-read every document"
+        );
+    }
+}

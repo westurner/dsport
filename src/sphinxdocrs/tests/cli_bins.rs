@@ -394,6 +394,91 @@ fn build_covers_parse_scan_native_success_and_native_error() {
 }
 
 #[test]
+fn build_diff_flags_and_diff_subcommand_report_generated_changes() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("docs");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("conf.py"), "project = 'Diff CLI'\n").unwrap();
+    let index = source.join("index.rst");
+    std::fs::write(&index, "Diff CLI\n========\n\nOriginal text.\n").unwrap();
+    let output_dir = tmp.path().join("html");
+
+    let first = run(
+        BUILD_RS,
+        &[
+            "--stat",
+            "-b",
+            "html",
+            "-E",
+            source.to_str().unwrap(),
+            output_dir.to_str().unwrap(),
+        ],
+        tmp.path(),
+    );
+    assert_exit(&first, 0);
+    assert!(String::from_utf8_lossy(&first.stdout).contains("files changed"));
+    let saved_default = tmp.path().join(".sphinxdocrs-last.diff");
+    assert!(saved_default.is_file());
+    assert!(
+        std::fs::read_to_string(&saved_default)
+            .unwrap()
+            .contains("diff --git a/index.html b/index.html")
+    );
+
+    std::fs::write(&index, "Diff CLI\n========\n\nUpdated text.\n").unwrap();
+    let custom_diff = tmp.path().join("reports/update.diff");
+    let custom_diff_arg = format!("--diff-output={}", custom_diff.display());
+    let second = run(
+        BUILD_RS,
+        &[
+            "-b",
+            "html",
+            "--diff",
+            &custom_diff_arg,
+            source.to_str().unwrap(),
+            output_dir.to_str().unwrap(),
+        ],
+        tmp.path(),
+    );
+    assert_exit(&second, 0);
+    let printed_diff = String::from_utf8_lossy(&second.stdout);
+    assert!(printed_diff.contains("diff --git a/index.html b/index.html"));
+    assert!(String::from_utf8_lossy(&second.stderr).contains("wrote output diff to"));
+    let saved_custom = std::fs::read_to_string(&custom_diff).unwrap();
+    assert!(saved_custom.contains("Original text."));
+    assert!(saved_custom.contains("Updated text."));
+
+    let default_stat = run(BUILD_RS, &["diff", "--stat"], tmp.path());
+    assert_exit(&default_stat, 0);
+    assert!(String::from_utf8_lossy(&default_stat.stdout).contains("files changed"));
+    let custom_patch = run(
+        BUILD_RS,
+        &["diff", custom_diff.to_str().unwrap()],
+        tmp.path(),
+    );
+    assert_exit(&custom_patch, 0);
+    assert!(String::from_utf8_lossy(&custom_patch.stdout).contains("Updated text."));
+}
+
+#[test]
+fn diff_subcommand_reports_missing_patch_file() {
+    let tmp = TempDir::new().unwrap();
+    let missing_patch = tmp.path().join("missing.diff");
+    let result = run(
+        BUILD_RS,
+        &["diff", missing_patch.to_str().unwrap()],
+        tmp.path(),
+    );
+
+    assert_exit(&result, 2);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("cannot read diff"));
+
+    let invalid_options = run(BUILD_RS, &["diff", "--unexpected"], tmp.path());
+    assert_exit(&invalid_options, 2);
+    assert!(String::from_utf8_lossy(&invalid_options.stderr).contains("unexpected argument"));
+}
+
+#[test]
 fn build_routes_status_and_warnings_to_sphinx_cli_streams() {
     let tmp = TempDir::new().unwrap();
     let source = tmp.path().join("docs");

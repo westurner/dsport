@@ -1,4 +1,9 @@
 //! BibTeX parsing and normalized bibliography records.
+//! 
+//! References:
+//! - https://sphinxcontrib-bibtex.readthedocs.io/en/latest/index.html
+//! - https://sphinxcontrib-bibtex.readthedocs.io/en/latest/usage.html
+//! - https://jupyterbook.org/v1/content/citations.html
 
 use std::collections::{BTreeMap, HashMap};
 #[cfg(feature = "csl-citeproc")]
@@ -390,14 +395,42 @@ fn person_jsonld(person: &CitationName) -> serde_json::Value {
     serde_json::Value::Object(value)
 }
 
+// Get the json-ld type for a BibTeX entry_type like {`article`, `book`, `techreport`, `thesis`,}
+// TODO: implement all of these instead of the catch-all CreativeWork
+// - https://www.bibtex.org/Format/
+// - https://www.acm.org/publications/authors/bibtex-formatting
+// - https://tex.stackexchange.com/questions/639734/canonical-list-of-bib-entry-types
+// - https://github.com/plk/biblatex/blob/c89dfc81/bibtex/bst/biblatex/biblatex.bst#L1844-L1901
+
 #[cfg(feature = "csl-citeproc")]
 fn jsonld_type(entry_type: &str) -> &'static str {
     match entry_type {
         "article" => "ScholarlyArticle",
-        "book" | "collection" | "proceedings" => "Book",
+        "book" | "booklet" | "collection" | "proceedings" => "Book",
         "inbook" | "incollection" | "inproceedings" => "Chapter",
         "mastersthesis" | "phdthesis" | "thesis" => "Thesis",
-        "techreport" => "Report",
+        "techreport" => "Report",  // TODO: or "TechArticle"
+
+        // "conference" => TODO,
+        // "manual" => "TechArticle",  # "Book" ?
+        // "unpublished" => TODO,
+        //    creativeWorkStatus="Unpublished", dateModified=TODO, dateCreated=TODO,   # or "Preprint"
+        // "misc" => "CreativeWork",
+
+
+        //// Extended BibTeX Types: BibLaTeX, Modern
+        // "online" | "www" | "electronic" => "WebPage",
+        // "preprint" => ScholarlyArticle
+        //    creativeWorkStatus="Preprint", dateModified=TODO, dateCreated=TODO,   # or "Unpublished"
+
+        // TODO: add this to other tools too
+        // "software" => "SoftwareApplication",  # or "https://schema.org/SoftwareSourceCode"
+        // "ArtifactSoftware"
+        // "dataset" => "Dataset",
+        // "ArtifactDataset"
+        // "Presentation" => "PresentationDigitalDocument",
+        // "underreview"
+
         _ => "CreativeWork",
     }
 }
@@ -663,7 +696,7 @@ mod tests {
     #[test]
     fn parses_entries_and_normalizes_fields() {
         let bibliography = Bibliography::parse(
-            r#"@Article{smith2024, Author = {Ada Smith}, Title = {A {NASA} Study}, Year = 2024}"#,
+            r#"@Article{smith2024, Author = {Ada Smith}, Title = {A {ACME} Study}, Year = 2024}"#,
         )
         .unwrap();
 
@@ -671,7 +704,7 @@ mod tests {
         let record = bibliography.get("smith2024").unwrap();
         assert_eq!(record.entry_type, "article");
         assert_eq!(record.fields.get("author").unwrap(), "Ada Smith");
-        assert_eq!(record.fields.get("title").unwrap(), "A NASA Study");
+        assert_eq!(record.fields.get("title").unwrap(), "A ACME Study");
         assert_eq!(record.fields.get("year").unwrap(), "2024");
     }
 
@@ -757,7 +790,7 @@ mod tests {
             r#"
                 @article{journal,
                     author = {Ada Lovelace},
-                    editor = {Grace Hopper},
+                    editor = {Bob Lastname},
                     title = {Journal Article},
                     abstract = {A short abstract},
                     year = {1843},
@@ -770,7 +803,7 @@ mod tests {
                     doi = {https://doi.org/10.1000/journal}
                 }
                 @book{book,
-                    author = {Madonna},
+                    author = {Author Name},
                     title = {Collected Work},
                     booktitle = {Collected Works},
                     url = {https://example.test/book}
@@ -806,7 +839,7 @@ mod tests {
         assert_eq!(journal["isPartOf"]["name"], "Journal of Tests");
         assert_eq!(journal["publisher"]["name"], "Test Press");
         assert_eq!(journal["author"][0]["name"], "Ada Lovelace");
-        assert_eq!(journal["editor"][0]["name"], "Grace Hopper");
+        assert_eq!(journal["editor"][0]["name"], "Bob Lastname");
         assert_eq!(journal["datePublished"], "1843");
         assert_eq!(journal["volumeNumber"], "8");
         assert_eq!(journal["issueNumber"], "2");
@@ -817,7 +850,7 @@ mod tests {
         let book = by_name("Collected Work");
         assert_eq!(book["url"], "https://example.test/book");
         assert_eq!(book["isPartOf"]["@type"], "Book");
-        assert_eq!(book["author"][0]["familyName"], "Madonna");
+        assert_eq!(book["author"][0]["familyName"], "Author Name");
         assert!(book["author"][0].get("givenName").is_none());
 
         assert_eq!(
@@ -1148,7 +1181,7 @@ mod citeproc_tests {
         assert!(empty_field.to_csl_reference().ordinary.is_empty());
 
         let record =
-            Bibliography::parse("@book{editors, editor={Grace Hopper}, title={Compiler Design}}")
+            Bibliography::parse("@book{editors, editor={Bob Lastname}, title={Compiler Design}}")
                 .unwrap();
         let reference = record.get("editors").unwrap().to_csl_reference();
         assert!(reference.name.contains_key(&NameVariable::Editor));
@@ -1307,14 +1340,14 @@ mod citeproc_tests {
             src.path().join("refs-a.bib"),
             r#"
                 @book{alpha, author={Ada Lovelace}, title={Analytical Engine}, year={1843}}
-                @book{beta, author={Grace Hopper}, title={Compilers}, year={1952}}
+                @book{beta, author={Bob Lastname}, title={Compilers}, year={1952}}
             "#,
         )
         .unwrap();
         std::fs::write(
             src.path().join("refs-b.bib"),
             r#"
-                @article{gamma, author={Katherine Johnson}, title={Laser-safe & efficient}, year={2021}, doi={10.1000/example}}
+                @article{gamma, author={David False}, title={Laser-safe & efficient}, year={2021}, doi={10.1000/example}}
             "#,
         )
         .unwrap();

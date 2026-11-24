@@ -2,13 +2,19 @@
 requires = ["maturin>=1.7,<2.0"]
 build-backend = "maturin"
 
+[tool.maturin]
+module-name = "docutilsrs"
+manifest-path = "Cargo.toml"
+features = ["extension-module"]
+
 [project]
 name = "docutilsrs"
 version = "0.0.1"
 description = "Rust port of docutils"
 requires-python = ">=3.9"
 # docutils is dedicated to the public domain with BSD-2-Clause exceptions.
-license = { text = "LicenseRef-public-domain", file = "../../LICENSE.docutils" }
+license = "LicenseRef-public-domain-and-BSD-2-Clause"
+license-files = ["LICENSE.docutils"]
 keywords = ["markup", "rst", "reStructuredText", "documentation"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -52,11 +58,6 @@ Homepage = "https://github.com/westurner/dsport"
 "Upstream Source Code" = "https://sourceforge.net/p/docutils/code/"
 "Upstream Issue Tracker" = "https://sourceforge.net/p/docutils/bugs/"
 "Upstream Changelog" = "https://docutils.sourceforge.io/HISTORY.html"
-
-[tool.maturin]
-module-name = "docutilsrs"
-manifest-path = "Cargo.toml"
-features = ["extension-module"]
 
 [project.scripts]
 docutils-rs-py = "docutilsrs:main"

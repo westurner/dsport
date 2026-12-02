@@ -291,6 +291,10 @@ pub struct BuildEnvironment {
     /// docname → time of reading (integer microseconds).
     pub all_docs: HashMap<String, i64>,
 
+    /// docname → decoded source text as last read by a build, retained for
+    /// source diffs and change-only content hashes.
+    pub source_contents: HashMap<String, String>,
+
     /// docname → set of dependency file paths (relative to srcdir).
     pub dependencies: HashMap<String, HashSet<String>>,
 
@@ -441,6 +445,7 @@ impl BuildEnvironment {
             settings,
             registered_roles: HashSet::new(),
             all_docs: HashMap::new(),
+            source_contents: HashMap::new(),
             dependencies: HashMap::new(),
             included: HashMap::new(),
             reread_always: HashSet::new(),
@@ -1593,6 +1598,8 @@ impl BuildEnvironment {
     /// after-the-fact readback of a mutable arg); `source` is always
     /// exactly the file's on-disk content.
     pub fn read_one_with_source(&mut self, docname: &str, source: &str) -> Result<(), BuildError> {
+        self.source_contents
+            .insert(docname.to_owned(), source.to_owned());
         let yaml_source = expand_yaml_toctree_directives(source, &self.srcdir)?;
         let included_source = expand_rst_includes(
             &yaml_source,

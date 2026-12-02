@@ -18,8 +18,10 @@ use sphinxdocrs::build::NativeMakeRunner;
 use sphinxdocrs::build::logging::{finish_build, parse_logging};
 use sphinxdocrs::build::make_mode::run_make_mode;
 use sphinxdocrs::build::output_diff::{
-    capture_requested, finish_build_diff, parse_diff_args, render_build_output,
-    snapshot_before_build,
+    HashScope, capture_requested, comment_stat, finish_build_diff, format_outdated_sources,
+    format_source_diffs, format_source_hashes, format_source_stat, parse_diff_args,
+    render_build_output, resolve_doctree_dir, resolve_output_dir, resolve_source_dir,
+    snapshot_before_build, write_report,
 };
 use sphinxdocrs::build::parse_args;
 use sphinxdocrs::cli::io::{py_fallback_requested, run_python_impl};
@@ -219,25 +221,124 @@ fn run_diff_command(arguments: &[String]) -> i32 {
     let args = match parse_diff_args(arguments) {
         Ok(args) => args,
         Err(error) => {
-            eprintln!("{error}");
-            return 2;
-        }
-    };
-    let patch = match std::fs::read_to_string(&args.patch) {
-        Ok(patch) => patch,
-        Err(error) => {
-            eprintln!(
-                "sphinxdocrs: cannot read diff {}: {error}",
-                args.patch.display()
+            let help_or_version = matches!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
             );
-            return 2;
+            let _ = error.print();
+            return if help_or_version { 0 } else { 2 };
         }
     };
-    if args.stat {
-        print!("{}", diffstat::format_stat(&diffstat::parse(&patch)));
+
+    let report = if let Some(patch_path) = &args.read_diff {
+        let patch = match std::fs::read_to_string(patch_path) {
+            Ok(patch) => patch,
+            Err(error) => {
+                eprintln!(
+                    "sphinxdocrs: cannot read diff {}: {error}",
+                    patch_path.display()
+                );
+                return 2;
+            }
+        };
+        if args.stat {
+            diffstat::format_stat(&diffstat::parse(&patch))
+        } else {
+            patch
+        }
     } else {
-        print!("{patch}");
+        let source_dir = resolve_source_dir(&args);
+        let output_dir = resolve_output_dir(&args);
+        let doctree_dir = resolve_doctree_dir(&args);
+        let mut app = match SphinxApp::new(
+            &source_dir,
+            &output_dir,
+            &doctree_dir,
+            &args.builder,
+            HashMap::new(),
+        ) {
+            Ok(app) => app,
+            Err(error) => {
+                eprintln!("sphinxdocrs: cannot inspect source tree: {error}");
+                return 1;
+            }
+        };
+        let source_files = match app.outdated_source_files() {
+            Ok(files) => files,
+            Err(error) => {
+                eprintln!("sphinxdocrs: cannot determine outdated sources: {error}");
+                return 1;
+            }
+        };
+        let report = if args.unified_diff {
+            let source_suffixes = app.config.source_suffix().into_keys().collect::<Vec<_>>();
+            let link_suffix = app.config.html_sourcelink_suffix();
+            let patch = format_source_diffs(
+                &app.srcdir,
+                &output_dir,
+                &source_files,
+                &source_suffixes,
+                &link_suffix,
+            );
+            if args.stat {
+                patch.and_then(|patch| {
+                    if patch == "No source content changes.\n" {
+                        Ok(patch)
+                    } else {
+                        let stat = diffstat::format_stat(&diffstat::parse(&patch));
+                        Ok(comment_stat(&stat) + &patch)
+                    }
+                })
+            } else {
+                patch
+            }
+        } else if args.stat {
+            let source_suffixes = app.config.source_suffix().into_keys().collect::<Vec<_>>();
+            format_source_stat(
+                &app.srcdir,
+                &output_dir,
+                &source_files,
+                &source_suffixes,
+                &app.config.html_sourcelink_suffix(),
+            )
+        } else if let Some(scope) = args.hashes {
+            let files = match scope {
+                HashScope::Changed => source_files,
+                HashScope::All => {
+                    let env = app.env.borrow();
+                    env.found_docs()
+                        .iter()
+                        .map(|docname| env.doc2path(docname))
+                        .collect()
+                }
+            };
+            format_source_hashes(&app.srcdir, &files)
+        } else {
+            Ok(format_outdated_sources(
+                &app.srcdir,
+                &source_files,
+                args.count,
+            ))
+        };
+        match report {
+            Ok(report) => report,
+            Err(error) => {
+                eprintln!("sphinxdocrs: cannot generate source report: {error}");
+                return 1;
+            }
+        }
+    };
+
+    if let Some(output_path) = &args.output {
+        if let Err(error) = write_report(output_path, &report) {
+            eprintln!(
+                "sphinxdocrs: cannot write report {}: {error}",
+                output_path.display()
+            );
+            return 1;
+        }
     }
+    print!("{report}");
     0
 }
 

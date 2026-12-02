@@ -631,46 +631,8 @@ impl SphinxApp {
             self.status_messages
                 .push(tr_console("writing output... ").trim_end().to_owned());
         }
-        self.env.borrow_mut().registered_roles =
-            self.registry.borrow().roles.keys().cloned().collect();
-        self.env.borrow_mut().find_files()?;
-
-        let current_config_hash = self.config.stable_hash();
-        let config_changed = if self.freshenv {
-            self.env
-                .borrow_mut()
-                .set_config_status(CONFIG_NEW, "fresh environment requested (-E)");
-            true
-        } else {
-            let persisted = self.env.borrow().load_persisted();
-            match persisted {
-                Some(persisted) => {
-                    let changed = persisted.config_hash != current_config_hash;
-                    self.env.borrow_mut().apply_persisted(persisted);
-                    self.env.borrow_mut().set_config_status(
-                        if changed { CONFIG_CHANGED } else { CONFIG_OK },
-                        if changed { "config changed" } else { "" },
-                    );
-                    changed
-                }
-                None => {
-                    self.env
-                        .borrow_mut()
-                        .set_config_status(CONFIG_NEW, "new config");
-                    true
-                }
-            }
-        };
-
-        self.env
-            .borrow_mut()
-            .note_configured_bibliography_dependencies();
-
-        let ((mut added, mut changed, removed), debug_messages) = self
-            .env
-            .borrow()
-            .get_outdated_with_debug_logs(config_changed);
-        self.debug_messages.extend(debug_messages);
+        let (mut added, mut changed, removed) = self.discover_outdated_docs()?;
+        let config_changed = self.env.borrow().config_status != CONFIG_OK;
         let added_count = added.len();
         let changed_count = changed.len();
         let removed_count = removed.len();
@@ -764,6 +726,67 @@ impl SphinxApp {
         self.status_messages
             .push(console_progress_done("checking consistency"));
         Ok(())
+    }
+
+    /// Return the source paths that a build would currently add or reread,
+    /// without reading documents, writing doctrees, or running the builder.
+    pub fn outdated_source_files(&mut self) -> Result<Vec<PathBuf>, AppError> {
+        self.debug_messages.clear();
+        let (added, changed, _) = self.discover_outdated_docs()?;
+        let env = self.env.borrow();
+        let mut paths = added
+            .into_iter()
+            .chain(changed)
+            .map(|docname| env.doc2path(&docname))
+            .collect::<Vec<_>>();
+        paths.sort();
+        Ok(paths)
+    }
+
+    fn discover_outdated_docs(
+        &mut self,
+    ) -> Result<(Vec<String>, Vec<String>, Vec<String>), AppError> {
+        self.env.borrow_mut().registered_roles =
+            self.registry.borrow().roles.keys().cloned().collect();
+        self.env.borrow_mut().find_files()?;
+
+        let current_config_hash = self.config.stable_hash();
+        let config_changed = if self.freshenv {
+            self.env
+                .borrow_mut()
+                .set_config_status(CONFIG_NEW, "fresh environment requested (-E)");
+            true
+        } else {
+            let persisted = self.env.borrow().load_persisted();
+            match persisted {
+                Some(persisted) => {
+                    let changed = persisted.config_hash != current_config_hash;
+                    self.env.borrow_mut().apply_persisted(persisted);
+                    self.env.borrow_mut().set_config_status(
+                        if changed { CONFIG_CHANGED } else { CONFIG_OK },
+                        if changed { "config changed" } else { "" },
+                    );
+                    changed
+                }
+                None => {
+                    self.env
+                        .borrow_mut()
+                        .set_config_status(CONFIG_NEW, "new config");
+                    true
+                }
+            }
+        };
+
+        self.env
+            .borrow_mut()
+            .note_configured_bibliography_dependencies();
+
+        let (outdated, debug_messages) = self
+            .env
+            .borrow()
+            .get_outdated_with_debug_logs(config_changed);
+        self.debug_messages.extend(debug_messages);
+        Ok(outdated)
     }
 
     /// Configure whether the next read starts from a fresh environment or

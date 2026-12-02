@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::process::{Command, Output};
+use std::time::{Duration, SystemTime};
 
 use tempfile::TempDir;
 const APIDOC_RS: &str = env!("CARGO_BIN_EXE_sphinx-apidoc-rs");
@@ -28,6 +29,12 @@ fn assert_exit(output: &Output, expected: i32) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+fn touch_forward(path: &Path) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(SystemTime::now() + Duration::from_secs(120))
+        .unwrap();
 }
 
 fn write_package(root: &Path) -> std::path::PathBuf {
@@ -448,12 +455,21 @@ fn build_diff_flags_and_diff_subcommand_report_generated_changes() {
     assert!(saved_custom.contains("Original text."));
     assert!(saved_custom.contains("Updated text."));
 
-    let default_stat = run(BUILD_RS, &["diff", "--stat"], tmp.path());
+    let default_stat = run(
+        BUILD_RS,
+        &[
+            "diff",
+            "--stat",
+            "--read-diff",
+            custom_diff.to_str().unwrap(),
+        ],
+        tmp.path(),
+    );
     assert_exit(&default_stat, 0);
     assert!(String::from_utf8_lossy(&default_stat.stdout).contains("files changed"));
     let custom_patch = run(
         BUILD_RS,
-        &["diff", custom_diff.to_str().unwrap()],
+        &["diff", "--read-diff", custom_diff.to_str().unwrap()],
         tmp.path(),
     );
     assert_exit(&custom_patch, 0);
@@ -461,12 +477,233 @@ fn build_diff_flags_and_diff_subcommand_report_generated_changes() {
 }
 
 #[test]
+fn diff_reports_outdated_sources_and_saves_report_without_building() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("docs");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("conf.py"), "project = 'Freshness CLI'\n").unwrap();
+    let index = source.join("index.rst");
+    std::fs::write(&index, "Freshness CLI\n=============\n\nHome.\n").unwrap();
+    std::fs::write(source.join("guide.rst"), "Guide\n=====\n\nBody.\n").unwrap();
+    let build_dir = tmp.path().join("_build_py");
+    let doctree_dir = build_dir.join("doctrees");
+    let first_report_path = tmp.path().join("reports/first.txt");
+
+    let first_scan = run(
+        BUILD_RS,
+        &[
+            "diff",
+            ".",
+            "--doctree-dir",
+            doctree_dir.to_str().unwrap(),
+            "--output",
+            first_report_path.to_str().unwrap(),
+        ],
+        &source,
+    );
+    assert_exit(&first_scan, 0);
+    let first_report = String::from_utf8_lossy(&first_scan.stdout);
+    assert!(first_report.contains("index.rst"));
+    assert!(first_report.contains("guide.rst"));
+    assert_eq!(
+        std::fs::read_to_string(first_report_path).unwrap(),
+        first_report
+    );
+    assert!(!build_dir.join("html/index.html").exists());
+
+    let output_dir = build_dir.join("html");
+    let build = run(
+        BUILD_RS,
+        &[
+            "-b",
+            "html",
+            "-d",
+            doctree_dir.to_str().unwrap(),
+            "-E",
+            source.to_str().unwrap(),
+            output_dir.to_str().unwrap(),
+        ],
+        tmp.path(),
+    );
+    assert_exit(&build, 0);
+
+    let clean_scan = run(
+        BUILD_RS,
+        &["diff", ".", "--doctree-dir", doctree_dir.to_str().unwrap()],
+        &source,
+    );
+    assert_exit(&clean_scan, 0);
+    assert_eq!(
+        String::from_utf8_lossy(&clean_scan.stdout),
+        "No source files are out of date.\n"
+    );
+
+    std::fs::write(&index, "Freshness CLI\n=============\n\nUpdated.\n").unwrap();
+    touch_forward(&index);
+    let updated_report_path = tmp.path().join("reports/updated.txt");
+    let updated_scan = run(
+        BUILD_RS,
+        &[
+            "diff",
+            ".",
+            "--doctree-dir",
+            doctree_dir.to_str().unwrap(),
+            "--output",
+            updated_report_path.to_str().unwrap(),
+        ],
+        &source,
+    );
+    assert_exit(&updated_scan, 0);
+    let updated_report = String::from_utf8_lossy(&updated_scan.stdout);
+    assert!(updated_report.contains("index.rst"));
+    assert!(!updated_report.contains("guide.rst"));
+    assert_eq!(
+        std::fs::read_to_string(updated_report_path).unwrap(),
+        updated_report
+    );
+
+    let source_diff_path = tmp.path().join("reports/source.diff");
+    let source_diff = run(
+        BUILD_RS,
+        &[
+            "diff",
+            ".",
+            "--doctree-dir",
+            doctree_dir.to_str().unwrap(),
+            "--diff",
+            "--output",
+            source_diff_path.to_str().unwrap(),
+        ],
+        &source,
+    );
+    assert_exit(&source_diff, 0);
+    let unified = String::from_utf8_lossy(&source_diff.stdout);
+    assert!(unified.contains("diff --git a/index.rst b/index.rst"));
+    assert!(unified.contains("-Home."));
+    assert!(unified.contains("+Updated."));
+    assert!(!unified.contains("guide.rst"));
+    assert_eq!(std::fs::read_to_string(source_diff_path).unwrap(), unified);
+
+    let changed_hashes = run(
+        BUILD_RS,
+        &[
+            "diff",
+            ".",
+            "--doctree-dir",
+            doctree_dir.to_str().unwrap(),
+            "--hashes",
+            "changed",
+        ],
+        &source,
+    );
+    assert_exit(&changed_hashes, 0);
+    let changed_hashes = String::from_utf8_lossy(&changed_hashes.stdout);
+    assert!(changed_hashes.contains("sha256:"));
+    assert!(changed_hashes.contains("index.rst"));
+    assert!(!changed_hashes.contains("guide.rst"));
+
+    let all_hashes = run(
+        BUILD_RS,
+        &[
+            "diff",
+            ".",
+            "--doctree-dir",
+            doctree_dir.to_str().unwrap(),
+            "--hashes",
+            "all",
+        ],
+        &source,
+    );
+    assert_exit(&all_hashes, 0);
+    let all_hashes = String::from_utf8_lossy(&all_hashes.stdout);
+    assert!(all_hashes.contains("index.rst"));
+    assert!(all_hashes.contains("guide.rst"));
+
+    let count = run(
+        BUILD_RS,
+        &[
+            "diff",
+            "--count",
+            ".",
+            "--doctree-dir",
+            doctree_dir.to_str().unwrap(),
+        ],
+        &source,
+    );
+    assert_exit(&count, 0);
+    assert_eq!(
+        String::from_utf8_lossy(&count.stdout),
+        "1 source file(s) out of date\n"
+    );
+
+    let stat = run(
+        BUILD_RS,
+        &[
+            "diff",
+            "--stat",
+            ".",
+            "--doctree-dir",
+            doctree_dir.to_str().unwrap(),
+        ],
+        &source,
+    );
+    assert_exit(&stat, 0);
+    let stat_output = String::from_utf8_lossy(&stat.stdout);
+    assert!(stat_output.contains("index.rst |"));
+    assert!(stat_output.contains("1 file changed"));
+
+    let combined_path = tmp.path().join("reports/stat-and-diff.patch");
+    let combined = run(
+        BUILD_RS,
+        &[
+            "diff",
+            ".",
+            "--doctree-dir",
+            doctree_dir.to_str().unwrap(),
+            "--diff",
+            "--stat",
+            "--output",
+            combined_path.to_str().unwrap(),
+        ],
+        &source,
+    );
+    assert_exit(&combined, 0);
+    let combined_output = String::from_utf8_lossy(&combined.stdout);
+    let patch_start = combined_output
+        .find("diff --git a/index.rst b/index.rst")
+        .unwrap();
+    assert!(combined_output[..patch_start].contains("# index.rst |"));
+    assert!(combined_output[..patch_start].contains("# 1 file changed"));
+    assert!(
+        combined_output[..patch_start]
+            .lines()
+            .all(|line| line.is_empty() || line.starts_with("# "))
+    );
+    assert!(combined_output[patch_start..].contains("+Updated."));
+    assert_eq!(
+        std::fs::read_to_string(combined_path).unwrap(),
+        combined_output
+    );
+}
+
+#[test]
 fn diff_subcommand_reports_missing_patch_file() {
     let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("docs");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("index.rst"), "Index\n=====\n").unwrap();
+    let source_scan = run(
+        BUILD_RS,
+        &["diff", "--source-dir", source.to_str().unwrap()],
+        tmp.path(),
+    );
+    assert_exit(&source_scan, 0);
+    assert!(String::from_utf8_lossy(&source_scan.stdout).contains("index.rst"));
+
     let missing_patch = tmp.path().join("missing.diff");
     let result = run(
         BUILD_RS,
-        &["diff", missing_patch.to_str().unwrap()],
+        &["diff", "--read-diff", missing_patch.to_str().unwrap()],
         tmp.path(),
     );
 
@@ -476,6 +713,15 @@ fn diff_subcommand_reports_missing_patch_file() {
     let invalid_options = run(BUILD_RS, &["diff", "--unexpected"], tmp.path());
     assert_exit(&invalid_options, 2);
     assert!(String::from_utf8_lossy(&invalid_options.stderr).contains("unexpected argument"));
+
+    let help = run(BUILD_RS, &["diff", "--help"], tmp.path());
+    assert_exit(&help, 0);
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    assert!(help_text.contains("--read-diff"));
+    assert!(help_text.contains("--diff"));
+    assert!(help_text.contains("--hashes"));
+    assert!(help_text.contains("--count"));
+    assert!(help_text.contains("Git-style diffstat"));
 }
 
 #[test]

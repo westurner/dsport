@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 *.pyo
+*.so
 
 /build/
 /build/tests
@@ -17,13 +18,20 @@ src/build.log
 src/cov.xml
 src/coverage.md
 src/pytest-results.xml
+/pytest-results.xml
 src/pygmentsrs/fuzz/target/
 /target/
 
 /tmp
-/pytest-results.xml
-docs/_build
+
 /reports
+otherdocs-sphinx-py-rs*.diff*
+
+docs/_build
 src/sphinxdocrs/docs/_build
 src/sphinxdocrs/docs/lsp-rust-report/_build
-otherdocs-sphinx-py-rs.diff
+
+_build/doctrees/
+_build/html/
+src/docutilsrs/docs/_build*/
+src/sphinxdocrs/docs/_build*/

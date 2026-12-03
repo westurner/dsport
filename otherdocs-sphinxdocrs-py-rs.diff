@@ -1,0 +1,1230 @@
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/_static/webmcp.js src/sphinxdocrs/docs/_build_rs/html/_static/webmcp.js
+--- src/sphinxdocrs/docs/_build_py/html/_static/webmcp.js	1970-01-01 00:00:00.000000000 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/_static/webmcp.js	2026-12-03 21:50:35.523870964 +0000
+@@ -0,0 +1,47 @@
++"use strict";
++(function () {
++  if (!document.modelContext || typeof document.modelContext.registerTool !== "function") return;
++  function load() {
++    return fetch(new URL("webmcp.json", document.baseURI), {credentials: "same-origin"})
++      .then(function (response) { if (!response.ok) throw new Error("WebMCP manifest returned " + response.status); return response.json(); });
++  }
++  function page(manifest, path) {
++    var current = path || window.location.pathname + window.location.hash;
++    current = current.replace(/^\//, "");
++    return (manifest.pages || []).find(function (item) {
++      return item.url === current || item.url === window.location.pathname.replace(/^\//, "");
++    }) || null;
++  }
++  function localSearch(index, query) {
++    var terms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
++    return Object.keys(index.documents || {}).map(function (id) { return index.documents[id]; })
++      .map(function (document) {
++        var title = String(document.title || "").toLowerCase();
++        var content = String(document.content || "").toLowerCase();
++        var score = terms.reduce(function (total, term) {
++          return total + (title.indexOf(term) >= 0 ? 3 : 0) + (content.indexOf(term) >= 0 ? 1 : 0);
++        }, 0);
++        return {document: document, score: score};
++      })
++      .filter(function (item) { return terms.length === 0 || item.score > 0; })
++      .sort(function (left, right) { return right.score - left.score || left.document.id.localeCompare(right.document.id); })
++      .map(function (item) {
++        return {id: item.document.id, title: item.document.title, url: item.document.url || null, content: item.document.content, relevance_score: item.score};
++      });
++  }
++  function loadLocalIndex(manifest) {
++    if (!manifest.search || !manifest.search.docindex || !manifest.search.docindex.enabled) return Promise.resolve(null);
++    return fetch(new URL(manifest.search.docindex.artifact, document.baseURI), {credentials: "same-origin"})
++      .then(function (response) { if (!response.ok) throw new Error("DocIndex artifact returned " + response.status); return response.json(); });
++  }
++  load().then(function (manifest) {
++    var tools = [
++      {name: "sphinx.get_page_context", description: "Return documentation page context.", inputSchema: {type: "object", properties: {path: {type: "string"}}}, execute: function (input) { return Promise.resolve(page(manifest, input && input.path)); }},
++      {name: "sphinx.list_navigation", description: "Return documentation navigation.", inputSchema: {type: "object", properties: {}}, execute: function () { return Promise.resolve(manifest.navigation); }},
++      {name: "sphinx.get_documentation_metadata", description: "Return documentation metadata and artifacts.", inputSchema: {type: "object", properties: {}}, execute: function () { return Promise.resolve(manifest); }},
++      {name: "sphinx.search", description: "Search the documentation.", inputSchema: {type: "object", properties: {query: {type: "string"}}, required: ["query"]}, execute: function (input) { return loadLocalIndex(manifest).then(function (index) { if (index) return {backend: "docindex", results: localSearch(index, input && input.query)}; var url = new URL(manifest.search.native.page, document.baseURI); url.searchParams.set("q", input && input.query || ""); window.location.assign(url.href); return {backend: "native", url: url.href}; }).catch(function () { var url = new URL(manifest.search.native.page, document.baseURI); url.searchParams.set("q", input && input.query || ""); window.location.assign(url.href); return {backend: "native", url: url.href}; }); }},
++      {name: "sphinx.navigate", description: "Navigate to a same-origin documentation page.", inputSchema: {type: "object", properties: {path: {type: "string"}}, required: ["path"]}, execute: function (input) { var url = new URL(input.path, document.baseURI); if (url.origin !== window.location.origin) throw new Error("navigation must remain same-origin"); window.location.assign(url.href); return Promise.resolve({url: url.href}); }}
++    ];
++    return Promise.all(tools.map(function (tool) { return document.modelContext.registerTool(tool, {exposedTo: manifest.webmcp.exposed_to || []}); }));
++  }).catch(function () {});
++}());
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/bibliography.html src/sphinxdocrs/docs/_build_rs/html/bibliography.html
+--- src/sphinxdocrs/docs/_build_py/html/bibliography.html	2026-12-03 21:50:07.409853121 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/bibliography.html	2026-12-03 21:50:35.511870753 +0000
+@@ -12,6 +12,7 @@
+     <script src="_static/documentation_options.js?v=01f34227"></script>
+     <script src="_static/doctools.js?v=fd6eb6e6"></script>
+     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
++    <script src="_static/webmcp.js?v=91baf2e7"></script>
+     <link rel="index" title="Index" href="genindex.html" />
+     <link rel="search" title="Search" href="search.html" />
+     <link rel="prev" title="sphinxdocrs::extensions::bibtex BibTeX and CSL citations" href="sphinxdocrs-bibtex.html" />
+@@ -36,9 +37,27 @@
+ <h1>Bibliography<a class="headerlink" href="#bibliography" title="Link to this heading">Â¶</a></h1>
+ <p>This bibliography is generated from the citations used throughout the
+ Sphinxdocrs documentation.</p>
+-<div class="bibliography docutils container">
+-</div>
+-</section>
++<ul class="simple"><li><p>Turner, contributors. 2026. mathrenderrs: Math rendering backend selector</p>
++</li><li><p>Turner, contributors. 2026. markupsafers: Safe HTML and XML markup strings for Rust</p>
++</li><li><p>Ronacher, contributors. 2010. MarkupSafe: Safely Convert Markup to Bytes</p>
++</li><li><p>Turner, contributors. 2026. jinja2rs: Rust port of Jinja2 with a Sphinx-compatible API</p>
++</li><li><p>Ronacher, contributors. 2008. Jinja2: A Full-Featured Template Engine for Python</p>
++</li><li><p>Turner, contributors. 2026. myst-md-rs: a Rust port of MyST-Parser</p>
++</li><li><p>MyST-Parser</p>
++</li><li><p>Turner, contributors. 2026. pygmentsrs: a Rust port of Pygments</p>
++</li><li><p>Brandl, contributors. Pygments: Generic syntax highlighter written in Python</p>
++</li><li><p>Turner, contributors. 2026. sphinxdocrs: a Rust port of Sphinxdoc</p>
++</li><li><p>Brandl, contributors. 2007. Sphinx: Python Documentation Generator</p>
++</li><li><p>Turner, contributors. 2026. docutilsrs: a Rust port of docutils</p>
++</li><li><p>Goodger. Docutils 0.23rc2.dev</p>
++</li><li><p>Turner, contributors. 2026. rdfhdt: RDF and HDT artifact adapters in Rust</p>
++</li><li><p>Turner, contributors. 2026. nbconvertrs: Markdown and notebook transforms for DocIndex</p>
++</li><li><p>Turner, contributors. 2026. docindexrs-wasm: WebAssembly bindings for local DocIndex artifacts</p>
++</li><li><p>Turner, contributors. 2026. docindexrs-cli: DocIndex command-line interface</p>
++</li><li><p>Turner, contributors. 2026. docindexrs-native: Native filesystem and artifact adapters</p>
++</li><li><p>Turner, contributors. 2026. docindexrs-core: Portable document indexing and search primitives</p>
++</li><li><p>Turner, contributors. 2026. smartstring compatibility re-export 0.2.10 for citeproc-rs</p>
++</li></ul></section>
+ 
+ 
+           </div>
+@@ -67,10 +86,10 @@
+ </search>
+ <script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+ <p class="caption" role="heading"><span class="caption-text">Package documentation</span></p>
+-<ul class="current">
++<ul>
+ <li class="toctree-l1"><a class="reference internal" href="libraries.html">DSport Rust libraries</a></li>
+ <li class="toctree-l1"><a class="reference internal" href="sphinxdocrs-bibtex.html">sphinxdocrs::extensions::bibtex BibTeX and CSL citations</a></li>
+-<li class="toctree-l1 current"><a class="current reference internal" href="#">Bibliography</a></li>
++<li class="toctree-l1"><a class="reference internal" href="#">Bibliography</a></li>
+ </ul>
+ 
+ <div class="relations">
+@@ -97,7 +116,7 @@
+       &#169;2026, Wes Turner.
+       
+       |
+-      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+/4ef6748f0</a>
++      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+&#x2f;4ef6748f0</a>
+       &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+       
+       |
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/bibliography.jsonld src/sphinxdocrs/docs/_build_rs/html/bibliography.jsonld
+--- src/sphinxdocrs/docs/_build_py/html/bibliography.jsonld	1970-01-01 00:00:00.000000000 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/bibliography.jsonld	2026-12-03 21:50:35.523870964 +0000
+@@ -0,0 +1,468 @@
++{
++  "@context": {
++    "@vocab": "https://schema.org/"
++  },
++  "@graph": [
++    {
++      "@id": "https://docutils.sourceforge.io/",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Goodger",
++          "givenName": "David",
++          "name": "David Goodger"
++        }
++      ],
++      "name": "Docutils 0.23rc2.dev",
++      "url": "https://docutils.sourceforge.io/"
++    },
++    {
++      "@id": "https://www.sphinx-doc.org/",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Brandl",
++          "givenName": "Georg",
++          "name": "Georg Brandl"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2007",
++      "name": "Sphinx: Python Documentation Generator",
++      "url": "https://www.sphinx-doc.org/"
++    },
++    {
++      "@id": "https://github.com/executablebooks/MyST-Parser",
++      "@type": "CreativeWork",
++      "name": "MyST-Parser",
++      "url": "https://github.com/executablebooks/MyST-Parser"
++    },
++    {
++      "@id": "https://pygments.org/",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Brandl",
++          "givenName": "Georg",
++          "name": "Georg Brandl"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "name": "Pygments: Generic syntax highlighter written in Python",
++      "url": "https://pygments.org/"
++    },
++    {
++      "@id": "https://jinja.palletsprojects.com/",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Ronacher",
++          "givenName": "Armin",
++          "name": "Armin Ronacher"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2008",
++      "name": "Jinja2: A Full-Featured Template Engine for Python",
++      "url": "https://jinja.palletsprojects.com/"
++    },
++    {
++      "@id": "https://markupsafe.palletsprojects.com/",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Ronacher",
++          "givenName": "Armin",
++          "name": "Armin Ronacher"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2010",
++      "name": "MarkupSafe: Safely Convert Markup to Bytes",
++      "url": "https://markupsafe.palletsprojects.com/"
++    },
++    {
++      "@id": "https://www.djangoproject.com/",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Django Software Foundation",
++          "name": "Django Software Foundation"
++        }
++      ],
++      "datePublished": "2005",
++      "name": "Django: The Web Framework for Perfectionists with Deadlines",
++      "url": "https://www.djangoproject.com/"
++    },
++    {
++      "@id": "https://github.com/mitsuhiko/minijinja",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Ronacher",
++          "givenName": "Armin",
++          "name": "Armin Ronacher"
++        }
++      ],
++      "datePublished": "2021",
++      "name": "MiniJinja: Jinja2 Template Engine for Rust",
++      "url": "https://github.com/mitsuhiko/minijinja"
++    },
++    {
++      "@id": "https://docs.docker.com/compose/",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Docker, Inc.",
++          "name": "Docker, Inc."
++        }
++      ],
++      "datePublished": "2020",
++      "name": "Docker Compose: Defining and Running Multi-Container Applications",
++      "url": "https://docs.docker.com/compose/"
++    },
++    {
++      "@id": "https://www.ansible.com/",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "DeHaan",
++          "givenName": "Michael",
++          "name": "Michael DeHaan"
++        },
++        {
++          "@type": "Person",
++          "familyName": "Red Hat, Inc.",
++          "name": "Red Hat, Inc."
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2012",
++      "name": "Ansible: Radically Simple IT Automation",
++      "url": "https://www.ansible.com/"
++    },
++    {
++      "@id": "https://kubernetes.io/",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "The Kubernetes Authors",
++          "name": "The Kubernetes Authors"
++        }
++      ],
++      "datePublished": "2014",
++      "name": "Kubernetes: Production-Grade Container Orchestration",
++      "url": "https://kubernetes.io/"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/docutilsrs",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "docutilsrs: a Rust port of docutils",
++      "url": "https://github.com/westurner/dsport/tree/main/src/docutilsrs"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/docindexrs-core",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "docindexrs-core: Portable document indexing and search primitives",
++      "url": "https://github.com/westurner/dsport/tree/main/src/docindexrs-core"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/docindexrs-native",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "docindexrs-native: Native filesystem and artifact adapters",
++      "url": "https://github.com/westurner/dsport/tree/main/src/docindexrs-native"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/docindexrs-cli",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "docindexrs-cli: DocIndex command-line interface",
++      "url": "https://github.com/westurner/dsport/tree/main/src/docindexrs-cli"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/docindexrs-wasm",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "docindexrs-wasm: WebAssembly bindings for local DocIndex artifacts",
++      "url": "https://github.com/westurner/dsport/tree/main/src/docindexrs-wasm"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/sustainablefactory/src/transform_md",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "nbconvertrs: Markdown and notebook transforms for DocIndex",
++      "url": "https://github.com/westurner/dsport/tree/main/src/sustainablefactory/src/transform_md"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/jinja2rs",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "jinja2rs: Rust port of Jinja2 with a Sphinx-compatible API",
++      "url": "https://github.com/westurner/dsport/tree/main/src/jinja2rs"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/markupsafers",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "markupsafers: Safe HTML and XML markup strings for Rust",
++      "url": "https://github.com/westurner/dsport/tree/main/src/markupsafers"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/mathrenderrs",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "mathrenderrs: Math rendering backend selector",
++      "url": "https://github.com/westurner/dsport/tree/main/src/mathrenderrs"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/myst-md-rs",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "myst-md-rs: a Rust port of MyST-Parser",
++      "url": "https://github.com/westurner/dsport/tree/main/src/myst-md-rs"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/pygmentsrs",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "pygmentsrs: a Rust port of Pygments",
++      "url": "https://github.com/westurner/dsport/tree/main/src/pygmentsrs"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/rdfhdt",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "rdfhdt: RDF and HDT artifact adapters in Rust",
++      "url": "https://github.com/westurner/dsport/tree/main/src/rdfhdt"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/sphinxdocrs",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "sphinxdocrs: a Rust port of Sphinxdoc",
++      "url": "https://github.com/westurner/dsport/tree/main/src/sphinxdocrs"
++    },
++    {
++      "@id": "https://github.com/westurner/dsport/tree/main/src/smartstring-compat",
++      "@type": "CreativeWork",
++      "author": [
++        {
++          "@type": "Person",
++          "familyName": "Turner",
++          "givenName": "Wes",
++          "name": "Wes Turner"
++        },
++        {
++          "@type": "Person",
++          "familyName": "contributors",
++          "name": "contributors"
++        }
++      ],
++      "datePublished": "2026",
++      "name": "smartstring compatibility re-export 0.2.10 for citeproc-rs",
++      "url": "https://github.com/westurner/dsport/tree/main/src/smartstring-compat"
++    }
++  ]
++}
+\ No newline at end of file
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/bibliography.tex src/sphinxdocrs/docs/_build_rs/html/bibliography.tex
+--- src/sphinxdocrs/docs/_build_py/html/bibliography.tex	1970-01-01 00:00:00.000000000 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/bibliography.tex	2026-12-03 21:50:35.523870964 +0000
+@@ -0,0 +1,30 @@
++\documentclass{article}
++\begin{document}
++\begin{thebibliography}{25}
++\bibitem{docutils} Goodger. Docutils 0.23rc2.dev
++\bibitem{sphinx} Brandl, contributors. 2007. Sphinx: Python Documentation Generator
++\bibitem{myst_parser} MyST-Parser
++\bibitem{pygments} Brandl, contributors. Pygments: Generic syntax highlighter written in Python
++\bibitem{jinja2} Ronacher, contributors. 2008. Jinja2: A Full-Featured Template Engine for Python
++\bibitem{markupsafe} Ronacher, contributors. 2010. MarkupSafe: Safely Convert Markup to Bytes
++\bibitem{django} Django Software Foundation. 2005. Django: The Web Framework for Perfectionists with Deadlines
++\bibitem{minijinja} Ronacher. 2021. MiniJinja: Jinja2 Template Engine for Rust
++\bibitem{docker_compose} Docker, Inc. 2020. Docker Compose: Defining and Running Multi-Container Applications
++\bibitem{ansible} DeHaan, Red Hat, Inc., contributors. 2012. Ansible: Radically Simple IT Automation
++\bibitem{kubernetes} The Kubernetes Authors. 2014. Kubernetes: Production-Grade Container Orchestration
++\bibitem{docutilsrs} Turner, contributors. 2026. docutilsrs: a Rust port of docutils
++\bibitem{docindexrs-core} Turner, contributors. 2026. docindexrs-core: Portable document indexing and search primitives
++\bibitem{docindexrs-native} Turner, contributors. 2026. docindexrs-native: Native filesystem and artifact adapters
++\bibitem{docindexrs-cli} Turner, contributors. 2026. docindexrs-cli: DocIndex command-line interface
++\bibitem{docindexrs-wasm} Turner, contributors. 2026. docindexrs-wasm: WebAssembly bindings for local DocIndex artifacts
++\bibitem{nbconvertrs} Turner, contributors. 2026. nbconvertrs: Markdown and notebook transforms for DocIndex
++\bibitem{jinja2rs} Turner, contributors. 2026. jinja2rs: Rust port of Jinja2 with a Sphinx-compatible API
++\bibitem{markupsafers} Turner, contributors. 2026. markupsafers: Safe HTML and XML markup strings for Rust
++\bibitem{mathrenderrs} Turner, contributors. 2026. mathrenderrs: Math rendering backend selector
++\bibitem{myst-md-rs} Turner, contributors. 2026. myst-md-rs: a Rust port of MyST-Parser
++\bibitem{pygmentsrs} Turner, contributors. 2026. pygmentsrs: a Rust port of Pygments
++\bibitem{rdfhdt} Turner, contributors. 2026. rdfhdt: RDF and HDT artifact adapters in Rust
++\bibitem{sphinxdocrs} Turner, contributors. 2026. sphinxdocrs: a Rust port of Sphinxdoc
++\bibitem{smartstring-compat} Turner, contributors. 2026. smartstring compatibility re-export 0.2.10 for citeproc-rs
++\end{thebibliography}
++\end{document}
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/genindex.html src/sphinxdocrs/docs/_build_rs/html/genindex.html
+--- src/sphinxdocrs/docs/_build_py/html/genindex.html	2026-12-03 21:50:07.478270565 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/genindex.html	2026-12-03 21:50:35.519778638 +0000
+@@ -1,105 +1,27 @@
+ <!DOCTYPE html>
+-
+-<html lang="en" data-content_root="./">
+-  <head>
+-    <meta charset="utf-8" />
+-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-    <title>Index &#8212; Sphinxdocrs 0.1.0 documentation</title>
+-    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=5ecbeea2" />
+-    <link rel="stylesheet" type="text/css" href="_static/basic.css?v=b08954a9" />
+-    <link rel="stylesheet" type="text/css" href="_static/alabaster.css?v=27fed22d" />
+-    <script src="_static/documentation_options.js?v=01f34227"></script>
+-    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+-    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+-    <link rel="index" title="Index" href="#" />
+-    <link rel="search" title="Search" href="search.html" />
+-   
+-  <link rel="stylesheet" href="_static/custom.css" type="text/css" />
+-  
+-
+-  
+-  
+-
+-  </head><body>
+-  
+-
+-    <div class="document">
+-      <div class="documentwrapper">
+-        <div class="bodywrapper">
+-          
+-
+-          <div class="body" role="main">
+-            
+-
++<html lang="en">
++<head>
++<meta charset="utf-8" />
++<meta name="viewport" content="width=device-width, initial-scale=1.0" />
++<title>Index &#8212; Sphinxdocrs</title>
++<meta name="generator" content="sphinxdocrs" />
++<link rel="stylesheet" type="text/css" href="_static/basic.css" />
++<link rel="stylesheet" type="text/css" href="_static/sphinxdocrs.css" />
++<link rel="stylesheet" type="text/css" href="_static/pygments.css" />
++</head>
++<body>
++<div class="document">
++<div class="documentwrapper">
++<div class="bodywrapper">
++<main class="body" role="main">
+ <h1 id="index">Index</h1>
++<p><em>No index entries.</em></p>
+ 
+-<div class="genindex-jumpbox">
+- 
++</main>
+ </div>
+-
+-
+-          </div>
+-          
+-        </div>
+-      </div>
+-      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+-        <div class="sphinxsidebarwrapper">
+-<h1 class="logo"><a href="index.html">Sphinxdocrs</a></h1>
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-<search id="searchbox" style="display: none" role="search">
+-    <div class="searchformwrapper">
+-    <form class="search" action="search.html" method="get">
+-      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+-      <input type="submit" value="Go" />
+-    </form>
+-    </div>
+-</search>
+-<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+-<p class="caption" role="heading"><span class="caption-text">Package documentation</span></p>
+-<ul>
+-<li class="toctree-l1"><a class="reference internal" href="libraries.html">DSport Rust libraries</a></li>
+-<li class="toctree-l1"><a class="reference internal" href="sphinxdocrs-bibtex.html">sphinxdocrs::extensions::bibtex BibTeX and CSL citations</a></li>
+-<li class="toctree-l1"><a class="reference internal" href="bibliography.html">Bibliography</a></li>
+-</ul>
+-
+-<div class="relations">
+-<h3>Related Topics</h3>
+-<ul>
+-  <li><a href="index.html">Documentation overview</a><ul>
+-  </ul></li>
+-</ul>
+ </div>
+-
+-
+-
+-
+-
+-
+-
+-
+-        </div>
+-      </div>
+-      <div class="clearer"></div>
+-    </div>
+-    <div class="footer">
+-      &#169;2026, Wes Turner.
+-      
+-      |
+-      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+/4ef6748f0</a>
+-      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+-      
+-    </div>
+-
+-    
+-
+-    
+-  </body>
++</div>
++<div class="footer" role="contentinfo">&#169; 2026, Wes Turner.
++</div>
++</body>
+ </html>
+\ No newline at end of file
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/index.html src/sphinxdocrs/docs/_build_rs/html/index.html
+--- src/sphinxdocrs/docs/_build_py/html/index.html	2026-12-03 21:50:07.419778552 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/index.html	2026-12-03 21:50:35.517870859 +0000
+@@ -12,6 +12,7 @@
+     <script src="_static/documentation_options.js?v=01f34227"></script>
+     <script src="_static/doctools.js?v=fd6eb6e6"></script>
+     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
++    <script src="_static/webmcp.js?v=91baf2e7"></script>
+     <link rel="index" title="Index" href="genindex.html" />
+     <link rel="search" title="Search" href="search.html" />
+     <link rel="next" title="DSport Rust libraries" href="libraries.html" />
+@@ -42,23 +43,19 @@
+ <h2>Get started<a class="headerlink" href="#get-started" title="Link to this heading">Â¶</a></h2>
+ <p>This section follows the structure of the upstream Sphinx
+ <a class="reference external" href="https://www.sphinx-doc.org/en/master/">getting-started guide</a>. Planned topics:</p>
+-<ul class="simple">
+-<li><p>Installing and building Sphinxdocrs from this workspace.</p></li>
+-<li><p>Creating and building a documentation project with <code class="docutils literal notranslate"><span class="pre">sphinx-quickstart-rs</span></code>
+-and <code class="docutils literal notranslate"><span class="pre">sphinx-build-rs</span></code>.</p></li>
+-<li><p>A tutorial covering source files, navigation, extensions, and output.</p></li>
+-</ul>
+-</section>
++<ul><li><p>Installing and building Sphinxdocrs from this workspace.</p>
++</li><li><p>Creating and building a documentation project with </p>
++<code class="docutils literal notranslate"><span class="pre">sphinx-quickstart-rs</span></code>
++and <code class="docutils literal notranslate"><span class="pre">sphinx-build-rs</span></code>.</li><li><p>A tutorial covering source files, navigation, extensions, and output.</p>
++</li></ul></section>
+ <section id="user-guide">
+ <h2>User guide<a class="headerlink" href="#user-guide" title="Link to this heading">Â¶</a></h2>
+ <p>The user guide will explain the supported build workflow and configuration,
+ including:</p>
+-<ul class="simple">
+-<li><p>Project configuration, source formats, and MyST Markdown.</p></li>
+-<li><p>Builders, domains, roles, directives, references, and extensions.</p></li>
+-<li><p>Development workflows and LaTeX output.</p></li>
+-</ul>
+-</section>
++<ul class="simple"><li><p>Project configuration, source formats, and MyST Markdown.</p>
++</li><li><p>Builders, domains, roles, directives, references, and extensions.</p>
++</li><li><p>Development workflows and LaTeX output.</p>
++</li></ul></section>
+ <section id="community-guide">
+ <h2>Community guide<a class="headerlink" href="#community-guide" title="Link to this heading">Â¶</a></h2>
+ <p>This section will cover how to report issues, contribute changes, and
+@@ -158,7 +155,7 @@
+       &#169;2026, Wes Turner.
+       
+       |
+-      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+/4ef6748f0</a>
++      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+&#x2f;4ef6748f0</a>
+       &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+       
+       |
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/libraries.html src/sphinxdocrs/docs/_build_rs/html/libraries.html
+--- src/sphinxdocrs/docs/_build_py/html/libraries.html	2026-12-03 21:50:07.427871810 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/libraries.html	2026-12-03 21:50:35.515870823 +0000
+@@ -12,6 +12,7 @@
+     <script src="_static/documentation_options.js?v=01f34227"></script>
+     <script src="_static/doctools.js?v=fd6eb6e6"></script>
+     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
++    <script src="_static/webmcp.js?v=91baf2e7"></script>
+     <link rel="index" title="Index" href="genindex.html" />
+     <link rel="search" title="Search" href="search.html" />
+     <link rel="next" title="sphinxdocrs::extensions::bibtex BibTeX and CSL citations" href="sphinxdocrs-bibtex.html" />
+@@ -40,41 +41,35 @@
+ <a class="reference internal" href="bibliography.html"><span class="doc">Bibliography</span></a> page.</p>
+ <section id="documentation-and-rendering">
+ <h2>Documentation and rendering<a class="headerlink" href="#documentation-and-rendering" title="Link to this heading">Â¶</a></h2>
+-<ul class="simple">
+-<li><p><code class="docutils literal notranslate"><span class="pre">docutilsrs</span></code> provides the Rust docutils port. <a class="reference internal" href="#bibtex-docutilsrs">(Wes Turner, 2026)</a>, <a class="reference internal" href="#bibtex-docutils">(David Goodger)</a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">sphinxdocrs</span></code> is the Rust Sphinx port and native documentation builder.
+-<a class="reference internal" href="#bibtex-sphinxdocrs">(Wes Turner, 2026)</a>, <a class="reference internal" href="#bibtex-sphinx">(Georg Brandl, 2007)</a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">pygmentsrs</span></code> provides Rust syntax highlighting. <a class="reference internal" href="#bibtex-pygmentsrs">(Wes Turner, 2026)</a>, <a class="reference internal" href="#bibtex-pygments">(Georg Brandl)</a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">myst-md-rs</span></code> parses MyST Markdown. <a class="reference internal" href="#bibtex-myst-md-rs">(Wes Turner, 2026)</a>, <a class="reference internal" href="#bibtex-myst-parser"></a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">jinja2rs</span></code> provides the Sphinx-compatible Jinja API. <a class="reference internal" href="#bibtex-jinja2rs">(Wes Turner, 2026)</a>, <a class="reference internal" href="#bibtex-jinja2">(Armin Ronacher, 2008)</a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">markupsafers</span></code> provides safe HTML and XML markup strings.
+-<a class="reference internal" href="#bibtex-markupsafers">(Wes Turner, 2026)</a>, <a class="reference internal" href="#bibtex-markupsafe">(Armin Ronacher, 2010)</a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">mathrenderrs</span></code> selects math rendering backends. <a class="reference internal" href="#bibtex-mathrenderrs">(Wes Turner, 2026)</a></p></li>
+-</ul>
+-</section>
++<ul class="simple"><li><p><code class="docutils literal notranslate"><span class="pre">docutilsrs</span></code> provides the Rust docutils port. (Turner, contributors, 2026, docutilsrs: a Rust port of docutilsGoodger, Docutils 0.23rc2.dev)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">sphinxdocrs</span></code> is the Rust Sphinx port and native documentation builder.
++(Turner, contributors, 2026, sphinxdocrs: a Rust port of SphinxdocBrandl, contributors, 2007, Sphinx: Python Documentation Generator)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">pygmentsrs</span></code> provides Rust syntax highlighting. (Turner, contributors, 2026, pygmentsrs: a Rust port of PygmentsBrandl, contributors, Pygments: Generic syntax highlighter written in Python)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">myst-md-rs</span></code> parses MyST Markdown. (Turner, contributors, 2026, myst-md-rs: a Rust port of MyST-ParserMyST-Parser)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">jinja2rs</span></code> provides the Sphinx-compatible Jinja API. (Turner, contributors, 2026, jinja2rs: Rust port of Jinja2 with a Sphinx-compatible APIRonacher, contributors, 2008, Jinja2: A Full-Featured Template Engine for Python)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">markupsafers</span></code> provides safe HTML and XML markup strings.
++(Turner, contributors, 2026, markupsafers: Safe HTML and XML markup strings for RustRonacher, contributors, 2010, MarkupSafe: Safely Convert Markup to Bytes)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">mathrenderrs</span></code> selects math rendering backends. (Turner, contributors, 2026, mathrenderrs: Math rendering backend selector)</p>
++</li></ul></section>
+ <section id="docindex-and-data-formats">
+ <h2>DocIndex and data formats<a class="headerlink" href="#docindex-and-data-formats" title="Link to this heading">Â¶</a></h2>
+-<ul class="simple">
+-<li><p><code class="docutils literal notranslate"><span class="pre">docindexrs-core</span></code> contains the portable indexing and search primitives.
+-<a class="reference internal" href="#bibtex-docindexrs-core">(Wes Turner, 2026)</a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">docindexrs-native</span></code> provides filesystem and artifact adapters.
+-<a class="reference internal" href="#bibtex-docindexrs-native">(Wes Turner, 2026)</a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">docindexrs-cli</span></code> is the DocIndex command-line interface.
+-<a class="reference internal" href="#bibtex-docindexrs-cli">(Wes Turner, 2026)</a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">docindexrs-wasm</span></code> provides WebAssembly bindings for local DocIndex
+-artifacts. <a class="reference internal" href="#bibtex-docindexrs-wasm">(Wes Turner, 2026)</a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">nbconvertrs</span></code> provides optional Markdown and notebook transforms for
+-DocIndex. <a class="reference internal" href="#bibtex-nbconvertrs">(Wes Turner, 2026)</a></p></li>
+-<li><p><code class="docutils literal notranslate"><span class="pre">rdfhdt</span></code> provides RDF and HDT artifact adapters. <a class="reference internal" href="#bibtex-rdfhdt">(Wes Turner, 2026)</a></p></li>
+-</ul>
+-</section>
++<ul class="simple"><li><p><code class="docutils literal notranslate"><span class="pre">docindexrs-core</span></code> contains the portable indexing and search primitives.
++(Turner, contributors, 2026, docindexrs-core: Portable document indexing and search primitives)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">docindexrs-native</span></code> provides filesystem and artifact adapters.
++(Turner, contributors, 2026, docindexrs-native: Native filesystem and artifact adapters)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">docindexrs-cli</span></code> is the DocIndex command-line interface.
++(Turner, contributors, 2026, docindexrs-cli: DocIndex command-line interface)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">docindexrs-wasm</span></code> provides WebAssembly bindings for local DocIndex
++artifacts. (Turner, contributors, 2026, docindexrs-wasm: WebAssembly bindings for local DocIndex artifacts)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">nbconvertrs</span></code> provides optional Markdown and notebook transforms for
++DocIndex. (Turner, contributors, 2026, nbconvertrs: Markdown and notebook transforms for DocIndex)</p>
++</li><li><p><code class="docutils literal notranslate"><span class="pre">rdfhdt</span></code> provides RDF and HDT artifact adapters. (Turner, contributors, 2026, rdfhdt: RDF and HDT artifact adapters in Rust)</p>
++</li></ul></section>
+ <section id="compatibility">
+ <h2>Compatibility<a class="headerlink" href="#compatibility" title="Link to this heading">Â¶</a></h2>
+-<ul class="simple">
+-<li><p><code class="docutils literal notranslate"><span class="pre">smartstring-compat</span></code> re-exports the compatible SmartString API used by
+-citeproc-rs. <a class="reference internal" href="#bibtex-smartstring-compat">(Wes Turner, 2026)</a></p></li>
+-</ul>
+-</section>
++<ul class="simple"><li><p><code class="docutils literal notranslate"><span class="pre">smartstring-compat</span></code> re-exports the compatible SmartString API used by
++citeproc-rs. (Turner, contributors, 2026, smartstring compatibility re-export 0.2.10 for citeproc-rs)</p>
++</li></ul></section>
+ </section>
+ 
+ 
+@@ -104,8 +99,8 @@
+ </search>
+ <script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+ <p class="caption" role="heading"><span class="caption-text">Package documentation</span></p>
+-<ul class="current">
+-<li class="toctree-l1 current"><a class="current reference internal" href="#">DSport Rust libraries</a><ul>
++<ul>
++<li class="toctree-l1"><a class="reference internal" href="#">DSport Rust libraries</a><ul>
+ <li class="toctree-l2"><a class="reference internal" href="#documentation-and-rendering">Documentation and rendering</a></li>
+ <li class="toctree-l2"><a class="reference internal" href="#docindex-and-data-formats">DocIndex and data formats</a></li>
+ <li class="toctree-l2"><a class="reference internal" href="#compatibility">Compatibility</a></li>
+@@ -140,7 +135,7 @@
+       &#169;2026, Wes Turner.
+       
+       |
+-      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+/4ef6748f0</a>
++      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+&#x2f;4ef6748f0</a>
+       &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+       
+       |
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/objects.inv src/sphinxdocrs/docs/_build_rs/html/objects.inv
+--- src/sphinxdocrs/docs/_build_py/html/objects.inv	2026-12-03 21:50:07.486963430 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/objects.inv	2026-12-03 21:50:35.521870929 +0000
+@@ -2,6 +2,6 @@
+ # Project: Sphinxdocrs
+ # Version: 0.1.0
+ # The remainder of this file is compressed using zlib.
+-xÚ…‘M
+-Â0…÷9E.PÁm—êFPëÂmÒM MB2…öö¦&µ)
+-î†ï½7ÌW\+ÛyæäDŠZØ–V{Ê¾“Økz(éÀ(#`|G4ã çÐBSà<—dµåÎ…£qR™1rˆVÜ3¯ ”ÞLþSã¬Gz®é­ø1‹›ªEHá«ƒ†<U¡þ‰Ý&”ÖlÓ˜oå6˜XÞ+é7Ö	ëŽU<*nñ­¦¯kLPÖÄ:·ˆÏxÀ“2#è±¹ÐV!ÃÙ@^v§Ú
+\ No newline at end of file
++xÚ…½
++Â0Ç÷<E^ ‚kGuÄ:¸&ÍÑ¤II®Ð¾½©imŠ‚Ûñû\.¥A×xÑé‘R¥r5/ö\f|§©5ü†VÁûß «N£"÷”^x„{?0ùOUç<ñ{h•XX[ŠøÚ®ûVSWÆËÐÙ8Ïñˆ<¹°Š«¯‘MÖ€]o2B‚™Ö,4•Ÿ§‘µNýpvc±É|uª70g2õOì6’vv› |­·ÁÄæOúM4À^
++ë§Ú
+\ No newline at end of file
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/search.html src/sphinxdocrs/docs/_build_rs/html/search.html
+--- src/sphinxdocrs/docs/_build_py/html/search.html	2026-12-03 21:50:07.484902131 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/search.html	2026-12-03 21:50:35.504870630 +0000
+@@ -12,6 +12,7 @@
+     <script src="_static/documentation_options.js?v=01f34227"></script>
+     <script src="_static/doctools.js?v=fd6eb6e6"></script>
+     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
++    <script src="_static/webmcp.js?v=91baf2e7"></script>
+     <script src="_static/searchtools.js"></script>
+     <script src="_static/language_data.js"></script>
+     <link rel="index" title="Index" href="genindex.html" />
+@@ -70,39 +71,13 @@
+         </div>
+       </div>
+       <div class="sphinxsidebar" role="navigation" aria-label="Main">
+-        <div class="sphinxsidebarwrapper">
+-<h1 class="logo"><a href="index.html">Sphinxdocrs</a></h1>
+-
+-
+-
+-
+-
+-
+-
+-
+-<h3>Navigation</h3>
+-<p class="caption" role="heading"><span class="caption-text">Package documentation</span></p>
+-<ul>
+-<li class="toctree-l1"><a class="reference internal" href="libraries.html">DSport Rust libraries</a></li>
+-<li class="toctree-l1"><a class="reference internal" href="sphinxdocrs-bibtex.html">sphinxdocrs::extensions::bibtex BibTeX and CSL citations</a></li>
+-<li class="toctree-l1"><a class="reference internal" href="bibliography.html">Bibliography</a></li>
+-</ul>
+-
+-<div class="relations">
++        <div class="sphinxsidebarwrapper"><div class="relations">
+ <h3>Related Topics</h3>
+ <ul>
+   <li><a href="index.html">Documentation overview</a><ul>
+   </ul></li>
+ </ul>
+ </div>
+-
+-
+-
+-
+-
+-
+-
+-
+         </div>
+       </div>
+       <div class="clearer"></div>
+@@ -111,7 +86,7 @@
+       &#169;2026, Wes Turner.
+       
+       |
+-      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+/4ef6748f0</a>
++      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+&#x2f;4ef6748f0</a>
+       &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+       
+     </div>
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/searchindex.js src/sphinxdocrs/docs/_build_rs/html/searchindex.js
+--- src/sphinxdocrs/docs/_build_py/html/searchindex.js	2026-12-03 21:50:07.486253074 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/searchindex.js	2026-12-03 21:50:35.521870929 +0000
+@@ -1 +1 @@
+-Search.setIndex({"alltitles":{"Bibliography":[[0,null]],"Bibliography directives":[[3,"bibliography-directives"]],"Citing records":[[3,"citing-records"]],"Community guide":[[1,"community-guide"]],"Compatibility":[[2,"compatibility"]],"Configuration":[[3,"configuration"]],"DSport Rust libraries":[[2,null]],"DocIndex and data formats":[[2,"docindex-and-data-formats"]],"Documentation and rendering":[[2,"documentation-and-rendering"]],"Generated exports":[[3,"generated-exports"]],"Get started":[[1,"get-started"]],"Incremental upserts":[[3,"incremental-upserts"]],"Package documentation":[[1,null]],"Package references":[[1,"package-references"]],"Reference guide":[[1,"reference-guide"]],"Sphinxdocrs":[[1,null]],"User guide":[[1,"user-guide"]],"sphinxdocrs::extensions::bibtex BibTeX and CSL citations":[[3,null]]},"docnames":["bibliography","index","libraries","sphinxdocrs-bibtex"],"envversion":{"sphinx":66,"sphinx.domains.c":3,"sphinx.domains.changeset":1,"sphinx.domains.citation":1,"sphinx.domains.cpp":9,"sphinx.domains.index":1,"sphinx.domains.javascript":3,"sphinx.domains.math":2,"sphinx.domains.python":4,"sphinx.domains.rst":2,"sphinx.domains.std":2},"filenames":["bibliography.rst","index.md","libraries.rst","sphinxdocrs-bibtex.rst"],"indexentries":{},"objects":{},"objnames":{},"objtypes":{},"terms":{"A":[1,3],"An":3,"Each":[2,3],"For":3,"If":3,"In":3,"It":1,"No":3,"Other":3,"The":[1,2,3],"These":1,"They":1,"This":[0,1],"To":3,"When":3,"_build":3,"absolut":3,"accept":3,"adapt":[2,3],"add":3,"addit":3,"alongsid":1,"also":3,"anywher":3,"api":2,"appear":3,"armin":2,"artifact":[2,3],"ask":1,"atom":3,"author":3,"avail":1,"avoid":3,"b":3,"backend":2,"basic":3,"becom":3,"behavior":[1,3],"bib":3,"bibliographi":[1,2],"bibtex":1,"bibtex_bibfil":3,"bibtex_csl_styl":3,"bibtex_include_uncit":3,"bin":3,"bind":2,"block":3,"brandl":2,"bridg":1,"build":[1,3],"builder":[1,2],"built":3,"capabl":1,"cargo":[2,3],"chang":[1,3],"citat":[0,1],"cite":[1,2],"citeproc":[2,3],"claim":1,"cli":2,"co":3,"collis":3,"comma":3,"command":[1,2],"compat":1,"compil":3,"complet":1,"compon":1,"conf":3,"configur":1,"consist":3,"contain":[2,3],"content":3,"contribut":1,"core":2,"cover":1,"creat":[1,3],"csl":1,"current":[1,3],"data":1,"david":2,"declar":2,"default":3,"depend":3,"describ":[1,3],"develop":1,"differ":1,"direct":1,"directori":3,"distinguish":1,"doc":[1,3],"docindex":[1,3],"docindexr":2,"document":[0,3],"docutil":2,"docutilsr":2,"doi":3,"domain":1,"dsport":1,"earlier":3,"emit":3,"empti":3,"enabl":3,"environ":3,"equival":3,"establish":1,"everi":3,"exampl":[1,3],"exist":1,"explain":1,"export":[1,2],"extens":1,"fals":3,"featur":[1,3],"fenc":3,"file":[1,3],"filesystem":2,"filter":3,"first":[2,3],"fix":3,"follow":[1,2],"footbibliographi":3,"footcit":3,"footnot":3,"format":[1,3],"frequent":1,"full":3,"generat":[0,1],"georg":2,"glossari":1,"goodger":2,"graph":3,"grow":1,"guidanc":1,"h15g":3,"hdt":2,"highlight":2,"html":[2,3],"id":3,"identifi":3,"implement":[1,3],"includ":[1,3],"increment":1,"index":2,"inform":1,"inlin":3,"instal":[1,3],"interfac":2,"invalid":3,"issu":1,"jinja":2,"jinja2r":2,"jones2025":3,"json":3,"jsonld":3,"key":3,"label":3,"later":3,"latex":[1,3],"ld":3,"librari":1,"line":[1,2],"list":[1,2,3],"local":[2,3],"markdown":[1,2,3],"markup":[1,2],"markupsaf":2,"match":3,"materi":1,"math":2,"mathrenderr":2,"md":[1,2],"modul":3,"multipl":3,"must":3,"myst":[1,2,3],"name":3,"nativ":[2,3],"navig":1,"nbconvertr":2,"next":3,"note":[1,3],"notebook":2,"one":3,"option":[2,3],"order":1,"org":3,"output":[1,3],"overview":[1,3],"p":3,"packag":[2,3],"page":[1,2],"parenthet":3,"pariti":[1,3],"pars":2,"parser":3,"parti":2,"path":3,"per":3,"persist":3,"place":3,"plan":1,"port":[1,2],"portabl":2,"primit":2,"prior":3,"process":3,"project":[1,2,3],"provid":[2,3],"py":3,"pygmentsr":2,"python":[1,3],"question":1,"quickstart":1,"rather":3,"rdf":[2,3],"rdfhdt":2,"re":[2,3],"receiv":3,"record":1,"refer":3,"regist":3,"relat":[1,3],"releas":1,"reload":3,"remain":1,"remov":3,"render":[1,3],"replac":3,"report":1,"requir":3,"resolv":3,"resourc":1,"result":3,"roadmap":1,"role":[1,3],"ronach":2,"root":2,"rs":[1,2,3],"run":3,"rust":[1,3],"s":[2,3],"safe":2,"schema":3,"search":2,"section":1,"see":[1,3],"select":[2,3],"semant":3,"separ":3,"smartstr":2,"smith2024":3,"sourc":[1,3],"sphinx":[1,2,3],"sphinxcontrib":3,"sphinxdocr":[0,2],"src":1,"stabl":3,"standalon":3,"still":3,"store":3,"string":2,"structur":1,"style":3,"success":3,"support":[1,3],"syntax":[2,3],"t":3,"term":1,"tex":3,"textual":3,"thebibliographi":3,"throughout":0,"tool":1,"toolchain":1,"topic":1,"track":3,"transform":2,"true":3,"turner":2,"tutori":1,"two":3,"uncit":3,"understand":1,"unset":3,"upsert":1,"upstream":1,"url":3,"urn":3,"use":[0,2,3],"valu":[1,3],"wasm":2,"webassembl":2,"wes":2,"will":1,"without":3,"work":[1,3],"workflow":1,"workspac":[1,2],"write":3,"written":3,"xml":[2,3],"year":3,"yet":3},"titles":["Bibliography","Sphinxdocrs","DSport Rust libraries","sphinxdocrs::extensions::bibtex BibTeX and CSL citations"],"titleterms":{"bibliographi":[0,3],"bibtex":3,"citat":3,"cite":3,"communiti":1,"compat":2,"configur":3,"csl":3,"data":2,"direct":3,"docindex":2,"document":[1,2],"dsport":2,"export":3,"extens":3,"format":2,"generat":3,"get":1,"guid":1,"increment":3,"librari":2,"packag":1,"record":3,"refer":1,"render":2,"rust":2,"sphinxdocr":[1,3],"start":1,"upsert":3,"user":1}})
+\ No newline at end of file
++Search.setIndex({"alltitles":{"Bibliography":[[0,null]],"Bibliography directives":[[2,null]],"Citing records":[[2,null]],"Compatibility":[[1,null]],"Configuration":[[2,null]],"DSport Rust libraries":[[1,null]],"DocIndex and data formats":[[1,null]],"Documentation and rendering":[[1,null]],"Generated exports":[[2,null]],"Incremental upserts":[[2,null]],"sphinxdocrs::extensions::bibtex BibTeX and CSL citations":[[2,null]]},"docnames":["bibliography","libraries","sphinxdocrs-bibtex"],"envversion":{"sphinx":66,"sphinx.domains.c":3,"sphinx.domains.changeset":1,"sphinx.domains.citation":1,"sphinx.domains.cpp":9,"sphinx.domains.index":1,"sphinx.domains.javascript":3,"sphinx.domains.math":2,"sphinx.domains.python":4,"sphinx.domains.rst":2,"sphinx.domains.std":2},"filenames":["bibliography.rst","libraries.rst","sphinxdocrs-bibtex.rst"],"indexentries":{},"objects":{},"objnames":{},"objtypes":{},"terms":{"A":2,"An":2,"Each":[1,2],"For":2,"If":2,"In":2,"No":2,"Other":2,"The":[1,2],"This":0,"To":2,"When":2,"_build":2,"absolut":2,"accept":2,"adapt":[1,2],"add":2,"addit":2,"also":2,"anywher":2,"api":1,"appear":2,"artifact":[1,2],"atom":2,"author":2,"avoid":2,"b":2,"backend":1,"basic":2,"becom":2,"behavior":2,"bib":2,"bibliographi":1,"bibtex_bibfil":2,"bibtex_csl_styl":2,"bibtex_include_uncit":2,"bin":2,"bind":1,"block":2,"build":2,"builder":1,"built":2,"cargo":[1,2],"chang":2,"citat":0,"cite":1,"citeproc":[1,2],"cli":1,"co":2,"collis":2,"comma":2,"command":1,"compil":2,"conf":2,"consist":2,"contain":[1,2],"content":2,"core":1,"creat":2,"current":2,"declar":1,"default":2,"depend":2,"describ":2,"directori":2,"doc":2,"docindex":2,"docindexr":1,"document":[0,2],"docutil":1,"docutilsr":1,"doi":2,"earlier":2,"emit":2,"empti":2,"enabl":2,"environ":2,"equival":2,"everi":2,"exampl":2,"export":1,"fals":2,"featur":2,"fenc":2,"file":2,"filesystem":1,"filter":2,"first":[1,2],"fix":2,"follow":1,"footbibliographi":2,"footcit":2,"footnot":2,"format":2,"full":2,"generat":0,"graph":2,"h15g":2,"hdt":1,"highlight":1,"html":[1,2],"id":2,"identifi":2,"implement":2,"includ":2,"index":1,"inlin":2,"instal":2,"interfac":1,"invalid":2,"jinja":1,"jinja2r":1,"jones2025":2,"json":2,"jsonld":2,"key":2,"label":2,"later":2,"latex":2,"ld":2,"line":1,"list":[1,2],"local":[1,2],"markdown":[1,2],"markup":1,"markupsaf":1,"match":2,"math":1,"mathrenderr":1,"md":1,"modul":2,"multipl":2,"must":2,"myst":[1,2],"name":2,"nativ":[1,2],"nbconvertr":1,"next":2,"note":2,"notebook":1,"one":2,"option":[1,2],"org":2,"output":2,"overview":2,"p":2,"packag":[1,2],"page":1,"parenthet":2,"pariti":2,"pars":1,"parser":2,"parti":1,"path":2,"per":2,"persist":2,"place":2,"port":1,"portabl":1,"primit":1,"prior":2,"process":2,"project":[1,2],"provid":[1,2],"py":2,"pygmentsr":1,"python":2,"rather":2,"rdf":[1,2],"rdfhdt":1,"re":[1,2],"receiv":2,"refer":2,"regist":2,"relat":2,"reload":2,"remov":2,"render":2,"replac":2,"requir":2,"resolv":2,"result":2,"role":2,"root":1,"rs":[1,2],"run":2,"rust":2,"s":[1,2],"safe":1,"schema":2,"search":1,"see":2,"select":[1,2],"semant":2,"separ":2,"smartstr":1,"smith2024":2,"sourc":2,"sphinx":[1,2],"sphinxcontrib":2,"sphinxdocr":[0,1],"stabl":2,"standalon":2,"still":2,"store":2,"string":1,"style":2,"success":2,"support":2,"syntax":[1,2],"t":2,"tex":2,"textual":2,"thebibliographi":2,"throughout":0,"track":2,"transform":1,"true":2,"two":2,"uncit":2,"unset":2,"url":2,"urn":2,"use":[0,1,2],"valu":2,"wasm":1,"webassembl":1,"without":2,"work":2,"workspac":1,"write":2,"written":2,"xml":[1,2],"year":2,"yet":2},"titles":["Bibliography","DSport Rust libraries","sphinxdocrs::extensions::bibtex BibTeX and CSL citations"],"titleterms":{"bibliographi":[0,2],"bibtex":2,"citat":2,"cite":2,"compat":1,"configur":2,"csl":2,"data":1,"direct":2,"docindex":1,"document":1,"dsport":1,"export":2,"extens":2,"format":1,"generat":2,"increment":2,"librari":1,"record":2,"render":1,"rust":1,"sphinxdocr":2,"upsert":2}})
+\ No newline at end of file
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/sphinxdocrs-bibtex.html src/sphinxdocrs/docs/_build_rs/html/sphinxdocrs-bibtex.html
+--- src/sphinxdocrs/docs/_build_py/html/sphinxdocrs-bibtex.html	2026-12-03 21:50:07.467838563 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/sphinxdocrs-bibtex.html	2026-12-03 21:50:35.518870876 +0000
+@@ -12,6 +12,7 @@
+     <script src="_static/documentation_options.js?v=01f34227"></script>
+     <script src="_static/doctools.js?v=fd6eb6e6"></script>
+     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
++    <script src="_static/webmcp.js?v=91baf2e7"></script>
+     <link rel="index" title="Index" href="genindex.html" />
+     <link rel="search" title="Search" href="search.html" />
+     <link rel="next" title="Bibliography" href="bibliography.html" />
+@@ -40,91 +41,62 @@
+ <code class="docutils literal notranslate"><span class="pre">sphinxdocrs.bibtex</span></code> to avoid a module collision with
+ <code class="docutils literal notranslate"><span class="pre">sphinxcontrib-bibtex</span></code>.</p>
+ <p>Enable the extension in <code class="docutils literal notranslate"><span class="pre">conf.py</span></code> and list one or more BibTeX files:</p>
+-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">extensions</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;sphinxdocrs::extensions::bibtex&quot;</span><span class="p">]</span>
+-<span class="n">bibtex_bibfiles</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;references.bib&quot;</span><span class="p">]</span>
+-</pre></div>
+-</div>
+-<p>For Python Sphinx, use the packaged adapter:</p>
+-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">extensions</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;sphinxdocrs.bibtex&quot;</span><span class="p">]</span>
+-<span class="n">bibtex_bibfiles</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;references.bib&quot;</span><span class="p">]</span>
+-</pre></div>
+-</div>
+-<p>Bibliography paths are resolved relative to the documentation source
++<div class="highlight-python notranslate"><div class="highlight"><pre><span class="n">extensions</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;sphinxdocrs::extensions::bibtex&quot;</span><span class="p">]</span><span class="w">
++</span><span class="n">bibtex_bibfiles</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;references.bib&quot;</span><span class="p">]</span></pre></div></div><p>For Python Sphinx, use the packaged adapter:</p>
++<div class="highlight-python notranslate"><div class="highlight"><pre><span class="n">extensions</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;sphinxdocrs.bibtex&quot;</span><span class="p">]</span><span class="w">
++</span><span class="n">bibtex_bibfiles</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;references.bib&quot;</span><span class="p">]</span></pre></div></div><p>Bibliography paths are resolved relative to the documentation source
+ directory; absolute paths are also accepted. Citation keys must match the IDs
+ in the configured BibTeX records.</p>
+ <p>The extensionâ€™s citation formatting and bibliography exports require building
+ <code class="docutils literal notranslate"><span class="pre">sphinxdocrs</span></code> with the <code class="docutils literal notranslate"><span class="pre">csl-citeproc</span></code> Cargo feature. For example:</p>
+-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">sphinx-build-rs -b html docs _build/html</span>
++<div class="highlight-console notranslate"><div class="highlight"><pre><span class="go">sphinx-build-rs -b html docs _build/html
+ 
+-<span class="gp"># </span>To<span class="w"> </span><span class="o">(</span>re<span class="o">)</span>compile<span class="w"> </span>first:
+-<span class="go">cargo run -p sphinxdocrs --features csl-citeproc --bin sphinx-build-rs -- -b html docs _build/html</span>
+-</pre></div>
+-</div>
+-<section id="configuration">
++</span><span class="gp"># </span>To<span class="w"> </span><span class="o">(</span>re<span class="o">)</span>compile<span class="w"> </span>first:<span class="w">
++</span><span class="go">cargo run -p sphinxdocrs --features csl-citeproc --bin sphinx-build-rs -- -b html docs _build/html</span></pre></div></div><section id="configuration">
+ <h2>Configuration<a class="headerlink" href="#configuration" title="Link to this heading">Â¶</a></h2>
+ <p>The Python adapter uses the Rust BibTeX parser and registers the citation roles
+ and bibliography directives, but currently renders a basic author/year/key
+ label rather than citeproc CSL output. Python footcite roles are inline
+ references, not native footnotes. Full Python/native CSL and footnote parity is
+ still tracked by H15g.</p>
+-<dl class="simple">
+-<dt><code class="docutils literal notranslate"><span class="pre">bibtex_bibfiles</span></code></dt><dd><p>A list of BibTeX source paths. The default is an empty list.</p>
+-</dd>
+-<dt><code class="docutils literal notranslate"><span class="pre">bibtex_csl_style</span></code></dt><dd><p>An optional path to a local CSL style XML file, relative to the source
++<dl class="simple"><dt><code class="docutils literal notranslate"><span class="pre">bibtex_bibfiles</span></code></dt><dd><p>A list of BibTeX source paths. The default is an empty list.</p>
++</dd><dt><code class="docutils literal notranslate"><span class="pre">bibtex_csl_style</span></code></dt><dd><p>An optional path to a local CSL style XML file, relative to the source
+ directory or absolute. When unset or empty, the built-in style is used.</p>
+-</dd>
+-<dt><code class="docutils literal notranslate"><span class="pre">bibtex_include_uncited</span></code></dt><dd><p>If true, include records that are not cited anywhere in the project in
++</dd><dt><code class="docutils literal notranslate"><span class="pre">bibtex_include_uncited</span></code></dt><dd><p>If true, include records that are not cited anywhere in the project in
+ generated bibliography lists. The default is false. The standalone exports
+ described below include every record in the configured BibTeX files.</p>
+-</dd>
+-</dl>
+-</section>
++</dd></dl></section>
+ <section id="citing-records">
+ <h2>Citing records<a class="headerlink" href="#citing-records" title="Link to this heading">Â¶</a></h2>
+ <p>Use the citation key as the role content. The <code class="docutils literal notranslate"><span class="pre">:cite:</span></code> and <code class="docutils literal notranslate"><span class="pre">:cite:p:</span></code>
+ roles render parenthetical citations; <code class="docutils literal notranslate"><span class="pre">:cite:t:</span></code> renders a textual citation.
+ Separate multiple keys with commas:</p>
+-<div class="highlight-rst notranslate"><div class="highlight"><pre><span></span>See <span class="na">:cite:t:</span><span class="nv">`smith2024`</span> for an overview.
++<div class="highlight-rst notranslate"><div class="highlight"><pre>See <span class="na">:cite:t:</span><span class="nv">`smith2024`</span> for an overview.<span class="w">
+ 
+-The result is consistent with earlier work <span class="na">:cite:p:</span><span class="nv">`smith2024,jones2025`</span>.
+-</pre></div>
+-</div>
+-<p>In the native Rust build, the <code class="docutils literal notranslate"><span class="pre">:footcite:</span></code>, <code class="docutils literal notranslate"><span class="pre">:footcite:p:</span></code>, and
++</span>The result is consistent with earlier work <span class="na">:cite:p:</span><span class="nv">`smith2024,jones2025`</span>.</pre></div></div><p>In the native Rust build, the <code class="docutils literal notranslate"><span class="pre">:footcite:</span></code>, <code class="docutils literal notranslate"><span class="pre">:footcite:p:</span></code>, and
+ <code class="docutils literal notranslate"><span class="pre">:footcite:t:</span></code> roles create footnote references. Add a
+ <code class="docutils literal notranslate"><span class="pre">footbibliography</span></code> directive to render their notes:</p>
+-<div class="highlight-rst notranslate"><div class="highlight"><pre><span></span>See <span class="na">:footcite:t:</span><span class="nv">`smith2024`</span> for an overview.
++<div class="highlight-rst notranslate"><div class="highlight"><pre>See <span class="na">:footcite:t:</span><span class="nv">`smith2024`</span> for an overview.<span class="w">
+ 
+-<span class="p">..</span> <span class="ow">footbibliography</span><span class="p">::</span>
+-</pre></div>
+-</div>
+-<p>In the Python adapter, <code class="docutils literal notranslate"><span class="pre">footcite</span></code> role names currently render inline
++</span><span class="p">..</span> <span class="ow">footbibliography</span><span class="p">::</span></pre></div></div><p>In the Python adapter, <code class="docutils literal notranslate"><span class="pre">footcite</span></code> role names currently render inline
+ references; native footnote semantics are not implemented on that path yet.</p>
+ <p>In MyST Markdown, write roles with <code class="docutils literal notranslate"><span class="pre">{role}`content</span></code> syntax and directives
+ as fenced blocks:</p>
+-<div class="highlight-markdown notranslate"><div class="highlight"><pre><span></span>See {cite:t}`smith2024` for an overview.
++<div class="highlight-markdown notranslate"><div class="highlight"><pre>See {cite:t}`smith2024` for an overview.<span class="w">
+ 
+-The result is consistent with earlier work {cite:p}`smith2024,jones2025`.
++</span>The result is consistent with earlier work {cite:p}`smith2024,jones2025`.<span class="w">
+ 
+-See {footcite:t}`smith2024` for an overview.
++</span>See {footcite:t}`smith2024` for an overview.<span class="w">
+ 
+-```{footbibliography}
+-```
+-</pre></div>
+-</div>
+-</section>
++</span>```{footbibliography}<span class="w">
++</span>```</pre></div></div></section>
+ <section id="bibliography-directives">
+ <h2>Bibliography directives<a class="headerlink" href="#bibliography-directives" title="Link to this heading">Â¶</a></h2>
+ <p>Place <code class="docutils literal notranslate"><span class="pre">bibliography</span></code> where the formatted list of cited records should
+ appear:</p>
+-<div class="highlight-rst notranslate"><div class="highlight"><pre><span></span><span class="p">..</span> <span class="ow">bibliography</span><span class="p">::</span>
+-</pre></div>
+-</div>
+-<p>The equivalent MyST directive is:</p>
+-<div class="highlight-markdown notranslate"><div class="highlight"><pre><span></span>```{bibliography}
+-```
+-</pre></div>
+-</div>
+-<p>The <code class="docutils literal notranslate"><span class="pre">bibliography</span></code> directive currently supports the <code class="docutils literal notranslate"><span class="pre">:all:</span></code> option to
++<div class="highlight-rst notranslate"><div class="highlight"><pre><span class="p">..</span> <span class="ow">bibliography</span><span class="p">::</span></pre></div></div><p>The equivalent MyST directive is:</p>
++<div class="highlight-markdown notranslate"><div class="highlight"><pre>```{bibliography}<span class="w">
++</span>```</pre></div></div><p>The <code class="docutils literal notranslate"><span class="pre">bibliography</span></code> directive currently supports the <code class="docutils literal notranslate"><span class="pre">:all:</span></code> option to
+ include uncited records in that bibliography. Other directive options,
+ including filtering and list selection, are not implemented yet. Bibliography
+ records are formatted with citeproc and the selected CSL style.</p>
+@@ -144,15 +116,13 @@
+ <h2>Generated exports<a class="headerlink" href="#generated-exports" title="Link to this heading">Â¶</a></h2>
+ <p>When the configured bibliography contains records, a successful build writes
+ two additional files to the output directory:</p>
+-<dl class="simple">
+-<dt><code class="docutils literal notranslate"><span class="pre">bibliography.tex</span></code></dt><dd><p>A standalone LaTeX document containing a <code class="docutils literal notranslate"><span class="pre">thebibliography</span></code> list formatted
+-with citeproc.</p>
+-</dd>
+-<dt><code class="docutils literal notranslate"><span class="pre">bibliography.jsonld</span></code></dt><dd><p>A JSON-LD document with a Schema.org <code class="docutils literal notranslate"><span class="pre">&#64;graph</span></code> describing the configured
+-BibTeX records. DOI values are emitted as DOI URLs; records without a DOI or
+-URL receive a <code class="docutils literal notranslate"><span class="pre">urn:bibtex:</span></code> identifier.</p>
+-</dd>
+-</dl>
++<p><code class="docutils literal notranslate"><span class="pre">bibliography.tex</span></code>
++   A standalone LaTeX document containing a <code class="docutils literal notranslate"><span class="pre">thebibliography</span></code> list formatted
++   with citeproc.</p>
++<p><code class="docutils literal notranslate"><span class="pre">bibliography.jsonld</span></code>
++   A JSON-LD document with a Schema.org <code class="docutils literal notranslate"><span class="pre">@graph</span></code> describing the configured
++   BibTeX records. DOI values are emitted as DOI URLs; records without a DOI or
++   URL receive a <code class="docutils literal notranslate"><span class="pre">urn:bibtex:</span></code> identifier.</p>
+ <p>The names and output formats are currently fixed. No export files are written
+ when the configured bibliography is empty.</p>
+ </section>
+@@ -185,9 +155,9 @@
+ </search>
+ <script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+ <p class="caption" role="heading"><span class="caption-text">Package documentation</span></p>
+-<ul class="current">
++<ul>
+ <li class="toctree-l1"><a class="reference internal" href="libraries.html">DSport Rust libraries</a></li>
+-<li class="toctree-l1 current"><a class="current reference internal" href="#">sphinxdocrs::extensions::bibtex BibTeX and CSL citations</a><ul>
++<li class="toctree-l1"><a class="reference internal" href="#">sphinxdocrs::extensions::bibtex BibTeX and CSL citations</a><ul>
+ <li class="toctree-l2"><a class="reference internal" href="#configuration">Configuration</a></li>
+ <li class="toctree-l2"><a class="reference internal" href="#citing-records">Citing records</a></li>
+ <li class="toctree-l2"><a class="reference internal" href="#bibliography-directives">Bibliography directives</a></li>
+@@ -223,7 +193,7 @@
+       &#169;2026, Wes Turner.
+       
+       |
+-      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+/4ef6748f0</a>
++      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1+&#x2f;4ef6748f0</a>
+       &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+       
+       |
+diff -Nur -x .doctrees -x .buildinfo src/sphinxdocrs/docs/_build_py/html/webmcp.json src/sphinxdocrs/docs/_build_rs/html/webmcp.json
+--- src/sphinxdocrs/docs/_build_py/html/webmcp.json	1970-01-01 00:00:00.000000000 +0000
++++ src/sphinxdocrs/docs/_build_rs/html/webmcp.json	2026-12-03 21:50:35.523870964 +0000
+@@ -0,0 +1,67 @@
++{
++  "schema_version": 1,
++  "doctree_schema": 1,
++  "builder": "html",
++  "project": "Sphinxdocrs",
++  "version": "0.1.0",
++  "pages": [
++    {
++      "docname": "bibliography",
++      "title": "Bibliography",
++      "url": "bibliography.html",
++      "source": "bibliography.rst"
++    },
++    {
++      "docname": "index",
++      "title": "Sphinxdocrs",
++      "url": "index.html",
++      "source": "index.md"
++    },
++    {
++      "docname": "libraries",
++      "title": "DSport Rust libraries",
++      "url": "libraries.html",
++      "source": "libraries.rst"
++    },
++    {
++      "docname": "sphinxdocrs-bibtex",
++      "title": "sphinxdocrs::extensions::bibtex BibTeX and CSL citations",
++      "url": "sphinxdocrs-bibtex.html",
++      "source": "sphinxdocrs-bibtex.rst"
++    }
++  ],
++  "navigation": {
++    "root": "index",
++    "children": [
++      "bibliography",
++      "index",
++      "libraries",
++      "sphinxdocrs-bibtex"
++    ]
++  },
++  "search": {
++    "mode": "native",
++    "native": {
++      "page": "search.html",
++      "index": "searchindex.js"
++    },
++    "docindex": {
++      "enabled": false,
++      "artifact": "_static/docindex.json"
++    }
++  },
++  "webmcp": {
++    "exposed_to": [],
++    "tools": {
++      "get_documentation_metadata": true,
++      "list_navigation": true,
++      "navigate": true,
++      "page_context": true,
++      "search": true
++    }
++  },
++  "artifacts": {
++    "docindex": null,
++    "rdf_hdt": null
++  }
++}
+\ No newline at end of file

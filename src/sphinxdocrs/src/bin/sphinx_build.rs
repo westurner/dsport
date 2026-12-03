@@ -286,7 +286,7 @@ fn run_diff_command(arguments: &[String]) -> i32 {
                         Ok(patch)
                     } else {
                         let stat = diffstat::format_stat(&diffstat::parse(&patch));
-                        Ok(comment_stat(&stat) + &patch)
+                        Ok(comment_stat(&stat) + patch.as_str())
                     }
                 })
             } else {

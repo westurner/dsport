@@ -659,6 +659,51 @@ prek-python-develop-all:
 SPHINXBUILDRS=sphinx-build-rs
 SPHINXBUILDRS='cargo run --bin sphinx-build-rs --'
 
+OTHERDOCS_PACKAGES := sphinx sphinxdocrs docutilsrs
+OTHERDOCS_DOCS_sphinx := src/sphinx/doc
+OTHERDOCS_DOCS_sphinxdocrs := src/sphinxdocrs/docs
+OTHERDOCS_DOCS_docutilsrs := src/docutilsrs/docs
+
+OTHERDOCS_PY_SETUP_sphinx = uv pip install --directory src/sphinx -e . --group docs
+OTHERDOCS_PY_SETUP_sphinxdocrs = \
+	uv pip install --directory src/sphinx -e . --group docs && \
+	uv pip install --directory src/MyST-Parser -e . && \
+	uv pip install --directory src/sphinxdocrs -e .
+OTHERDOCS_PY_SETUP_docutilsrs = \
+	uv pip install --directory src/sphinx -e . --group docs && \
+	uv pip install --directory src/MyST-Parser -e .
+
+OTHERDOCS_RS_SETUP_sphinx = uv pip install --directory src/sphinx -e . --group docs
+OTHERDOCS_RS_SETUP_sphinxdocrs = :
+OTHERDOCS_RS_SETUP_docutilsrs = :
+
+OTHERDOCS_PY_SPHINXBUILD = $(abspath src/.venv/bin/sphinx-build)
+
+OTHERDOCS_PY_SPHINXOPTS_sphinx = -E
+OTHERDOCS_PY_SPHINXOPTS_sphinxdocrs = -E -D extensions=sphinxdocrs.bibtex,myst_parser
+OTHERDOCS_PY_SPHINXOPTS_docutilsrs = -E -D extensions=myst_parser
+
+OTHERDOCS_RS_SPHINXBUILD_sphinx = $(SPHINXBUILDRS)
+OTHERDOCS_RS_SPHINXBUILD_sphinxdocrs = \
+	'SPHINXDOCRS_NATIVE=1 cargo run --manifest-path ../../../Cargo.toml -p sphinxdocrs --features csl-citeproc --bin sphinx-build-rs --'
+OTHERDOCS_RS_SPHINXBUILD_docutilsrs = \
+	'SPHINXDOCRS_NATIVE=1 cargo run --manifest-path ../../../Cargo.toml -p sphinxdocrs --bin sphinx-build-rs --'
+
+# The build targets share one recipe; each package supplies its source tree,
+# dependency setup, and Python/Rust Sphinx command above.
+define otherdocs-build-rules
+.PHONY: otherdocs-$(1)-py otherdocs-$(1)-rs
+otherdocs-$(1)-py:
+	$$(OTHERDOCS_PY_SETUP_$(1))
+	$$(MAKE) -C $$(OTHERDOCS_DOCS_$(1)) html SPHINXBUILD="$$(OTHERDOCS_PY_SPHINXBUILD)" BUILDDIR=_build_py SPHINXOPTS="$$(OTHERDOCS_PY_SPHINXOPTS_$(1))"
+
+otherdocs-$(1)-rs:
+	$$(OTHERDOCS_RS_SETUP_$(1))
+	$$(MAKE) -C $$(OTHERDOCS_DOCS_$(1)) html SPHINXBUILD=$$(OTHERDOCS_RS_SPHINXBUILD_$(1)) BUILDDIR=_build_rs SPHINXOPTS=-E
+endef
+
+$(foreach pkg,$(OTHERDOCS_PACKAGES),$(eval $(call otherdocs-build-rules,$(pkg))))
+
 otherdocs-sphinx: otherdocs-sphinx-py otherdocs-sphinx-rs otherdocs-sphinx-diff
 
 otherdocs-sphinx-diff: otherdocs-sphinx-py otherdocs-sphinx-rs
@@ -685,28 +730,50 @@ otherdocs-sphinx-text-diff:
 	$(MAKE) otherdocs-sphinx-text-diffstat
 	exit $$status
 
+otherdocs-sphinx-diffstat: otherdocs-sphinx-py otherdocs-sphinx-rs
+	$(MAKE) otherdocs-sphinx-text-diff
+
+otherdocs-sphinx-bytes: otherdocs-sphinx-py otherdocs-sphinx-rs
+	$(MAKE) otherdocs-sphinx-byte-diff
+
 #DIFFSTAT ?= diffstat --file
 DIFFSTAT = cargo run --quiet --bin diffstat -- --file
 
 otherdocs-sphinx-text-diffstat:
 	${DIFFSTAT} otherdocs-sphinx-py-rs-text.diff --format jsonlines --show-line-ranges #--show-actual-diffs
 
+# The Rust package docs use MyST sources, so their two output trees are
+# compared as HTML patches. Sphinx's upstream docs keep the semantic comparator
+# above, which also enforces its stricter parity thresholds.
+define otherdocs-parity-rules
+.PHONY: otherdocs-$(1) otherdocs-$(1)-diff otherdocs-$(1)-diffstat otherdocs-$(1)-bytes
+otherdocs-$(1): otherdocs-$(1)-py otherdocs-$(1)-rs otherdocs-$(1)-diff
 
-otherdocs-sphinx-py:
-	@#pip install -e src/sphinx/ --group docs
-	uv pip install --directory src/sphinx -e . --group docs
-	ls -al src/sphinx/doc/Makefile
-	@echo "Building HTML docs to... src/sphinx/doc/_build_py/html"
-	make -C src/sphinx/doc html SPHINXBUILD=sphinx-build BUILDDIR=_build_py SPHINXOPTS=-E
-	@echo "Built HTML docs to: src/sphinx/doc/_build_py/html"
+otherdocs-$(1)-diff: otherdocs-$(1)-py otherdocs-$(1)-rs
+	@diff -Nur -x .doctrees -x .buildinfo $$(OTHERDOCS_DOCS_$(1))/_build_py/html $$(OTHERDOCS_DOCS_$(1))/_build_rs/html > otherdocs-$(1)-py-rs.diff; status=$$$$?; \
+	ls -al otherdocs-$(1)-py-rs.diff; \
+	if test $$$$status -eq 1; then echo "$(1) HTML output differs"; fi; \
+	if test $$$$status -gt 1; then exit $$$$status; fi; \
+	exit $$$$status
 
-otherdocs-sphinx-rs:
-	@#pip install -e src/sphinx/ --group docs
-	uv pip install --directory src/sphinx -e . --group docs
-	ls -al src/sphinx/doc/Makefile
-	@echo "Building HTML docs to... src/sphinx/doc/_build_rs/html"
-	make -C src/sphinx/doc html SPHINXBUILD=${SPHINXBUILDRS} BUILDDIR=_build_rs SPHINXOPTS=-E
-	@echo "Built HTML docs to: src/sphinx/doc/_build_rs/html"
+otherdocs-$(1)-diffstat: otherdocs-$(1)-py otherdocs-$(1)-rs
+	@diff -Nur -x .doctrees -x .buildinfo $$(OTHERDOCS_DOCS_$(1))/_build_py/html $$(OTHERDOCS_DOCS_$(1))/_build_rs/html > otherdocs-$(1)-py-rs.diff; status=$$$$?; \
+	if test $$$$status -gt 1; then exit $$$$status; fi; \
+	$$(DIFFSTAT) otherdocs-$(1)-py-rs.diff --format jsonlines --show-line-ranges > otherdocs-$(1)-py-rs.diffstat.jsonl; stat_status=$$$$?; \
+	if test $$$$stat_status -ne 0; then exit $$$$stat_status; fi; \
+	cat otherdocs-$(1)-py-rs.diffstat.jsonl; \
+	if test $$$$status -eq 1; then echo "$(1) HTML output differs"; fi; \
+	exit $$$$status
+
+otherdocs-$(1)-bytes: otherdocs-$(1)-py otherdocs-$(1)-rs
+	@diff -Naur -x .doctrees -x .buildinfo $$(OTHERDOCS_DOCS_$(1))/_build_py/html $$(OTHERDOCS_DOCS_$(1))/_build_rs/html > otherdocs-$(1)-py-rs-bytes.diff; status=$$$$?; \
+	ls -al otherdocs-$(1)-py-rs-bytes.diff; \
+	if test $$$$status -eq 1; then echo "$(1) byte-level output differs"; fi; \
+	if test $$$$status -gt 1; then exit $$$$status; fi; \
+	exit $$$$status
+endef
+
+$(foreach pkg,sphinxdocrs docutilsrs,$(eval $(call otherdocs-parity-rules,$(pkg))))
 
 otherdocs-sphinx-serve:
 	python -m http.server -d src/sphinx/doc/

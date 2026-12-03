@@ -18,6 +18,11 @@ release = '0.1.0'
 
 extensions = ['sphinxdocrs::extensions::bibtex']
 
+source_suffix = {
+    '.rst': 'restructuredtext',
+    '.md': 'myst',
+}
+
 bibtex_bibfiles = ['references.bib']
 
 templates_path = ['_templates']

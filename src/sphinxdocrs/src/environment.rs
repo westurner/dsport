@@ -2857,6 +2857,50 @@ impl BuildEnvironment {
         for id in 0..tree.nodes_len() {
             if matches!(
                 &tree.node(id).kind,
+                NodeKind::Inline { classes } if classes == "rfc-reference"
+            ) {
+                let content = flatten_text(tree, id);
+                let (target, explicit_title) = crate::domains::scan::split_phrase(&content);
+                let (number, fragment) = target
+                    .split_once('#')
+                    .map_or((target.as_str(), None), |(number, fragment)| {
+                        (number, Some(fragment))
+                    });
+                let Ok(number) = number.trim().parse::<u32>() else {
+                    continue;
+                };
+                let base_url = self
+                    .config
+                    .raw_config()
+                    .get("rfc_base_url")
+                    .and_then(ConfigVal::as_str)
+                    .unwrap_or("https://datatracker.ietf.org/doc/html/");
+                let mut refuri = format!("{base_url}rfc{number}.html");
+                if let Some(fragment) = fragment {
+                    refuri.push('#');
+                    refuri.push_str(fragment);
+                }
+
+                let old_children = tree.node(id).children.clone();
+                for child in old_children {
+                    tree.detach(child);
+                }
+                tree.set_kind(
+                    id,
+                    NodeKind::Reference {
+                        name: String::new(),
+                        refuri,
+                        anonymous: false,
+                        classes: "rfc reference external".to_string(),
+                    },
+                );
+                let title = explicit_title.unwrap_or_else(|| format!("RFC {number}"));
+                tree.append(id, NodeKind::Text(title));
+                continue;
+            }
+
+            if matches!(
+                &tree.node(id).kind,
                 NodeKind::Inline { classes } if classes == "pep-reference"
             ) {
                 let content = flatten_text(tree, id);
@@ -8692,6 +8736,45 @@ chapters:
                     "https://peps.example.test/pep-0440/#type-parameters",
                     "Type parameters",
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn rfc_role_renders_external_url_with_title_and_fragment() {
+        let (_tmp, mut env) = make_env_with_tempdir();
+        env.config.set(
+            "rfc_base_url",
+            ConfigVal::Str("https://rfc.example.test/".to_string()),
+        );
+        let source = "See :rfc:`RFC 3986 section 4.4 <3986#section-4.4>` and :rfc:`2324`.\n";
+        env.read_one_with_source("rfcs", source).unwrap();
+
+        let mut tree = env.get_doctree("rfcs").unwrap();
+        env.resolve_xref_nodes(&mut tree, "rfcs");
+
+        let references = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Reference {
+                    refuri, classes, ..
+                } if classes == "rfc reference external" => {
+                    let title = tree.node(id).children.first().copied()?;
+                    let NodeKind::Text(title) = &tree.node(title).kind else {
+                        return None;
+                    };
+                    Some((refuri.as_str(), title.as_str()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            references,
+            [
+                (
+                    "https://rfc.example.test/rfc3986.html#section-4.4",
+                    "RFC 3986 section 4.4",
+                ),
+                ("https://rfc.example.test/rfc2324.html", "RFC 2324"),
             ]
         );
     }

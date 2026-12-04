@@ -72,21 +72,22 @@ fn resolve_rst_xrefs_to_alternative_directive_and_role_signatures() {
     let (_src, _dt, mut env) = make_disk_env(&[
         (
             "usage/domains",
-            ".. rst:directive:: .. cpp:class:: class specifier\n                   .. cpp:struct:: class specifier\n\n   Describes both.\n\n.. rst:role:: cpp:any\n              cpp:class\n\n   References either role.\n",
+            ".. rst:directive:: .. cpp:class:: class specifier\n                   .. cpp:struct:: class specifier\n\n   Describes both.\n\n.. rst:role:: cpp:any\n              cpp:class\n\n   References either role.\n\n.. rst:directive:: autofunction\n                   automethod\n\n   Documents a callable.\n",
         ),
         (
             "index",
-            "See :rst:dir:`cpp:struct` and :rst:role:`cpp:class`.\n",
+            "See :rst:dir:`cpp:struct`, :rst:role:`cpp:class`, and :rst:dir:`automethod`.\n",
         ),
     ]);
     env.find_files().unwrap();
     env.read_all().unwrap();
 
     let resolved = env.resolve_references("index");
-    assert_eq!(resolved.len(), 2);
+    assert_eq!(resolved.len(), 3);
     for (resolution, expected_anchor) in resolved.iter().zip([
         "directive-cpp-struct",
         "role-cpp-class",
+        "directive-automethod",
     ]) {
         match resolution {
             XrefResolution::Resolved { target, .. } => {

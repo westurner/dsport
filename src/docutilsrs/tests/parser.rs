@@ -520,7 +520,7 @@ fn rst_directive_alternative_signatures_are_not_nested_directives() {
 #[test]
 fn rst_domain_alternative_signatures_emit_peer_objects() {
     let tree = parse_rst(
-        ".. rst:directive:: .. cpp:class:: class specifier\n                   .. cpp:struct:: class specifier\n\n   Describes both.\n\n.. rst:role:: cpp:any\n              cpp:class\n",
+        ".. rst:directive:: .. cpp:class:: class specifier\n                   .. cpp:struct:: class specifier\n\n   Describes both.\n\n.. rst:role:: cpp:any\n              cpp:class\n\n.. rst:directive:: autofunction\n                   automethod\n",
     );
     let descriptions: Vec<_> = (0..tree.nodes_len())
         .filter_map(|id| match &tree.node(id).kind {
@@ -551,6 +551,12 @@ fn rst_domain_alternative_signatures_emit_peer_objects() {
             ),
             ("rst role", "role-cpp-any", ":cpp:any:"),
             ("rst role", "role-cpp-class", ":cpp:class:"),
+            (
+                "rst directive",
+                "directive-autofunction",
+                ".. autofunction::"
+            ),
+            ("rst directive", "directive-automethod", ".. automethod::"),
         ]
     );
 }

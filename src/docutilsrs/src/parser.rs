@@ -3055,6 +3055,8 @@ fn parse_directive(
                 let signature = line[indent..].trim();
                 let is_signature = if objtype == "directive" {
                     signature.starts_with(".. ")
+                        || (!signature.is_empty()
+                            && !signature.chars().any(char::is_whitespace))
                 } else {
                     !signature.is_empty() && !signature.chars().any(char::is_whitespace)
                 };

@@ -303,6 +303,10 @@ pub fn scan_rst_domain_objects(source: &str) -> Vec<(String, String)> {
             let signature = continuation.trim();
             let alias = if objtype == "directive" && signature.starts_with(".. ") {
                 bare_directive_name(signature)
+            } else if objtype == "directive"
+                && !signature.chars().any(char::is_whitespace)
+            {
+                signature
             } else if objtype == "role" && !signature.chars().any(char::is_whitespace) {
                 signature
             } else {
@@ -935,7 +939,7 @@ mod tests {
 
     #[test]
     fn scan_rst_domain_object_alternative_signatures() {
-        let src = ".. rst:directive:: .. cpp:class:: class specifier\n                   .. cpp:struct:: class specifier\n\n   Body.\n\n.. rst:role:: cpp:any\n              cpp:class\n";
+        let src = ".. rst:directive:: .. cpp:class:: class specifier\n                   .. cpp:struct:: class specifier\n\n   Body.\n\n.. rst:role:: cpp:any\n              cpp:class\n\n.. rst:directive:: autofunction\n                   automethod\n";
         assert_eq!(
             scan_rst_domain_objects(src),
             vec![
@@ -943,6 +947,8 @@ mod tests {
                 ("directive".to_string(), "cpp:struct".to_string()),
                 ("role".to_string(), "cpp:any".to_string()),
                 ("role".to_string(), "cpp:class".to_string()),
+                ("directive".to_string(), "autofunction".to_string()),
+                ("directive".to_string(), "automethod".to_string()),
             ]
         );
     }

@@ -571,6 +571,7 @@ pub enum Block {
     ObjectDescription {
         classes: String,
         ids: String,
+        no_contents_entry: bool,
         sig_text: String,
         aliases: Vec<String>,
         children: Vec<Block>,
@@ -1853,12 +1854,17 @@ fn parse_domain_object_sig(sig: &str) -> (String, String) {
     (sig.to_string(), String::new())
 }
 
-fn parse_object_body(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> (Vec<Block>, bool) {
+fn parse_object_body(
+    lines: &[&str],
+    i_ref: &mut usize,
+    base_indent: usize,
+) -> (Vec<Block>, bool, bool) {
     let Some(indent) = peek_inner_indent(lines, *i_ref, base_indent) else {
-        return (Vec::new(), false);
+        return (Vec::new(), false, false);
     };
     let inner = consume_indented_lines(lines, i_ref, indent);
     let mut no_index = false;
+    let mut no_contents_entry = false;
     let mut in_options = true;
     let mut saw_option = false;
     let mut body = Vec::with_capacity(inner.len());
@@ -1877,6 +1883,7 @@ fn parse_object_body(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> (
                 ) {
                     saw_option = true;
                     no_index |= matches!(name.as_str(), "no-index" | "noindex");
+                    no_contents_entry |= name == "no-contents-entry";
                 } else {
                     in_options = false;
                     body.push(line);
@@ -1890,7 +1897,7 @@ fn parse_object_body(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> (
         }
     }
     let refs: Vec<&str> = body.iter().map(String::as_str).collect();
-    (parse_blocks(&refs, indent, 0), no_index)
+    (parse_blocks(&refs, indent, 0), no_index, no_contents_entry)
 }
 
 fn collect_signature_aliases(
@@ -1941,6 +1948,29 @@ fn parse_directive(
     name: String,
     args: &str,
 ) -> Block {
+    let mut args = args.to_string();
+    if name.starts_with("cpp:") {
+        while args.trim_end().ends_with('\\') {
+            let continuation_index = *i_ref + 1;
+            let Some(continuation) = lines.get(continuation_index) else {
+                break;
+            };
+            let indentation = continuation
+                .chars()
+                .take_while(|character| matches!(character, ' ' | '\t'))
+                .count();
+            if indentation <= base_indent || continuation.trim().is_empty() {
+                break;
+            }
+            let signature = args.trim_end();
+            let Some(signature) = signature.strip_suffix('\\') else {
+                break;
+            };
+            args = format!("{} {}", signature.trim_end(), continuation.trim());
+            *i_ref = continuation_index;
+        }
+    }
+
     // Extension registrations are intentionally checked before the built-in
     // table so `override=True` and custom replacements can work through the
     // same registry boundary as upstream docutils.
@@ -1952,13 +1982,13 @@ fn parse_directive(
         Vec::new()
     };
     let content_refs: Vec<&str> = content.iter().map(String::as_str).collect();
-    if let Some(blocks) = crate::plugins::invoke_native_directive(&name, args, &content_refs) {
+    if let Some(blocks) = crate::plugins::invoke_native_directive(&name, &args, &content_refs) {
         *i_ref = content_index;
         return Block::PluginResult(blocks);
     }
     if crate::plugins::has_plugin(&name)
         && let Some(blocks) =
-            crate::plugins::invoke_python_directive(&name, args, &content, *i_ref + 1)
+            crate::plugins::invoke_python_directive(&name, &args, &content, *i_ref + 1)
     {
         *i_ref = content_index;
         return Block::PluginResult(blocks);
@@ -2464,6 +2494,7 @@ fn parse_directive(
             Block::ObjectDescription {
                 classes: name.clone(),
                 ids: normalize_id(&title),
+                no_contents_entry: false,
                 sig_text: title,
                 aliases: Vec::new(),
                 children,
@@ -2626,10 +2657,12 @@ fn parse_directive(
             } else {
                 Vec::new()
             };
-            let (children, no_index) = parse_object_body(lines, i_ref, base_indent);
+            let (children, no_index, no_contents_entry) =
+                parse_object_body(lines, i_ref, base_indent);
             Block::ObjectDescription {
                 classes,
                 ids: if no_index { String::new() } else { ids },
+                no_contents_entry,
                 sig_text,
                 aliases,
                 children,
@@ -2639,7 +2672,7 @@ fn parse_directive(
         | "autoexception" | "attribute" | "autosummary" => {
             let title = args.trim().to_string();
             *i_ref += 1;
-            let (children, _) = parse_object_body(lines, i_ref, base_indent);
+            let (children, _, no_contents_entry) = parse_object_body(lines, i_ref, base_indent);
             let qualified_attribute = name == "autoattribute" && title.contains('.');
             let qualified_autoclass = name == "autoclass" && title.contains('.');
             Block::ObjectDescription {
@@ -2649,6 +2682,7 @@ fn parse_directive(
                 } else {
                     normalize_id(&title)
                 },
+                no_contents_entry,
                 sig_text: if qualified_attribute {
                     title.rsplit('.').next().unwrap_or(&title).to_string()
                 } else if qualified_autoclass {
@@ -3027,6 +3061,7 @@ fn parse_directive(
             Block::ObjectDescription {
                 classes,
                 ids,
+                no_contents_entry: false,
                 sig_text,
                 aliases: Vec::new(),
                 children,
@@ -3068,10 +3103,11 @@ fn parse_directive(
                 format!("directive-option-{}", normalize_id(option))
             };
             *i_ref += 1;
-            let (children, _) = parse_object_body(lines, i_ref, base_indent);
+            let (children, _, no_contents_entry) = parse_object_body(lines, i_ref, base_indent);
             Block::ObjectDescription {
                 classes: "rst directive:option".to_string(),
                 ids,
+                no_contents_entry,
                 sig_text,
                 aliases: Vec::new(),
                 children,
@@ -3084,13 +3120,13 @@ fn parse_directive(
             let inner = consume_indented_text(lines, i_ref, base_indent);
             let content_refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
             if let Some(blocks) =
-                crate::plugins::invoke_native_directive(&name, args, &content_refs)
+                crate::plugins::invoke_native_directive(&name, &args, &content_refs)
             {
                 return Block::PluginResult(blocks);
             }
             let body_text = inner.join("\n");
             if crate::plugins::has_plugin(&name) {
-                if let Some(rst) = crate::plugins::invoke_plugin(&name, args, &body_text) {
+                if let Some(rst) = crate::plugins::invoke_plugin(&name, &args, &body_text) {
                     let rst_lines: Vec<&str> = rst.lines().collect();
                     let blocks = parse_blocks(&rst_lines, 0, 0);
                     return Block::PluginResult(blocks);
@@ -4078,6 +4114,7 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
             Block::ObjectDescription {
                 classes,
                 ids,
+                no_contents_entry,
                 sig_text,
                 aliases,
                 children,
@@ -4121,6 +4158,7 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                     NodeKind::ObjectDescription {
                         classes: classes.clone(),
                         ids,
+                        no_contents_entry,
                         sig_text: sig_text.clone(),
                         signature_references: Vec::new(),
                         source_link: None,
@@ -4146,6 +4184,7 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                         NodeKind::ObjectDescription {
                             classes: classes.clone(),
                             ids: alias_id,
+                            no_contents_entry: false,
                             sig_text: alias,
                             signature_references: Vec::new(),
                             source_link: None,
@@ -5674,9 +5713,12 @@ fn emit_role(
         }
         "ref" | "doc" | "download" | "envvar" | "event" | "option" | "term" | "py:attr"
         | "py:class" | "py:data" | "py:deco" | "py:func" | "py:meth" | "py:mod" | "attr"
-        | "class" | "data" | "exc" | "func" | "meth" | "mod" | "c:expr" | "c:texpr" | "c:var"
-        | "cpp:class" | "cpp:expr" | "cpp:func" | "cpp:texpr" | "cpp:type" | "cpp:var"
-        | "rst:dir" | "rst:role" => {
+        | "class" | "data" | "exc" | "func" | "meth" | "mod" | "c:data" | "c:enum"
+        | "c:enumerator" | "c:expr" | "c:func" | "c:function" | "c:macro" | "c:member"
+        | "c:struct" | "c:texpr" | "c:type" | "c:union" | "c:var" | "cpp:any" | "cpp:class"
+        | "cpp:concept" | "cpp:enum" | "cpp:enumerator" | "cpp:expr" | "cpp:func"
+        | "cpp:function" | "cpp:member" | "cpp:struct" | "cpp:templateparam" | "cpp:texpr"
+        | "cpp:type" | "cpp:union" | "cpp:var" | "rst:dir" | "rst:role" => {
             let (explicit_title, target) = if let Some(idx) = content.find('<') {
                 if content.ends_with('>') {
                     let title = content[..idx].trim().to_string();

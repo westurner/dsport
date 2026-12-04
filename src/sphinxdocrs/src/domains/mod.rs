@@ -10,40 +10,40 @@
 //! | upstream | Rust target | notes |
 //! | --- | --- | --- |
 //! | `sphinx.domains.Domain` (shape) | [`Domain`] trait | documents the contract; `BuildEnvironment` holds concrete fields rather than a `dyn Domain` registry |
-//! | `sphinx.domains.std.StandardDomain` | [`StdDomain`] | **H3a** — labels, `:ref:`/`:doc:`/`:term:`/`:numref:`/`:keyword:`, glossary |
-//! | `sphinx.domains.rst.ReSTDomain` | [`RstDomain`] | **H3c** — `rst:directive` / `rst:role` object descriptions |
-//! | `sphinx.domains.python.PythonDomain` | [`py_domain::PyDomain`] | **H3b** — `py:module`/`function`/`class`/`method`/`attribute`/`data` |
+//! | `sphinx.domains.c.CDomain` | [`c_domain::CDomain`] | Basic object and parameter xref registries; anchors come from parsed doctrees |
+//! | `sphinx.domains.cpp.CPPDomain` | [`cpp_domain::CPPDomain`] | Basic object and parameter xref registries; anchors come from parsed doctrees |
 //! | `sphinx.domains.javascript.JavaScriptDomain` | [`js_domain::JsDomain`] | **H3e** — `js:function`/`class`/`method`/`data`/`module` |
-//! | C/C++ declaration IDs | [`crate::environment::BuildEnvironment`] | Partial — simple C IDs, C namespaces, and basic Itanium C++ IDs |
+//! | `sphinx.domains.python.PythonDomain` | [`py_domain::PyDomain`] | **H3b** — `py:module`/`function`/`class`/`method`/`attribute`/`data` |
+//! | `sphinx.domains.rst.ReSTDomain` | [`RstDomain`] | **H3c** — `rst:directive` / `rst:role` object descriptions |
+//! | `sphinx.domains.std.StandardDomain` | [`StdDomain`] | **H3a** — labels, `:ref:`/`:doc:`/`:term:`/`:numref:`/`:keyword:`, glossary |
 //! | `sphinx.util.nodes.docname_join` | [`docname_join`] | resolve a `:doc:` target relative to the referring document |
 //! | `sphinx.util.nodes.process_index_entry` | [`scan::scan_index_entries`] | `.. index::` entry splitting (**H3d**/**H5e** input) |
 //!
 //! ## Accepted deviation (H5b)
 //!
-//! `docutilsrs`'s parser does not yet produce a structural `pending_xref`
-//! node (`sphinx.addnodes.pending_xref`) — its role dispatch
-//! (`emit_role` in `docutilsrs::parser`) only knows about plain docutils
-//! roles. Rather than widen `docutilsrs::doctree::NodeKind` (a
-//! cross-cutting change touching every writer), cross-references are
-//! recovered with a text-level scan of the RST source
-//! ([`scan::scan_xref_roles`]), mirroring the precedent set by
-//! `environment::scan_toctree_entries` for **H2c**. Real AST-based xref
-//! nodes are deferred until `docutilsrs` grows a structural role
-//! registry.
+//! `docutilsrs` emits structural `PendingXref` nodes for registered roles;
+//! the text-level scan ([`scan::scan_xref_roles`]) remains the source of the
+//! environment's read-phase xref inventory and supports the roles not yet
+//! emitted structurally.
 //!
-//! **Deferred** (not yet ported): full C/C++ declaration parsing, namespace-aware
-//! object lookup, and external C/C++ cross-reference resolution; `:option:`/
-//! `:token:`/`:productionlist:` resolution; `numfig`-aware `:numref:` title
-//! formatting.
+//! **Deferred** (not yet ported): full C/C++ declaration parsing and
+//! namespace-aware C++ object lookup; `:option:`/`:token:`/`:productionlist:`
+//! resolution; `numfig`-aware `:numref:` title formatting.
 
+mod py_sig;
+
+pub mod scan;
+
+pub mod c_domain;
+pub mod cpp_domain;
 pub mod js_domain;
 pub mod py_domain;
-mod py_sig;
 pub mod rst_domain;
-pub mod scan;
 pub mod source_domain;
 pub mod std_domain;
 
+pub use c_domain::CDomain;
+pub use cpp_domain::CPPDomain;
 pub use js_domain::JsDomain;
 pub use py_domain::PyDomain;
 pub use rst_domain::RstDomain;
@@ -61,7 +61,8 @@ use crate::environment::BuildEnvironment;
 /// whose keys aren't strings, so this round-trips the map through a
 /// `Vec<((String, String), V)>` instead. Used by
 /// [`std_domain::StdDomain`]/[`rst_domain::RstDomain`]/
-/// [`py_domain::PyDomain`]/[`js_domain::JsDomain`] so `BuildEnvironment`
+/// [`py_domain::PyDomain`]/[`js_domain::JsDomain`]/[`c_domain::CDomain`]/
+/// [`cpp_domain::CPPDomain`] so `BuildEnvironment`
 /// persistence (**H8b**) can derive `Serialize`/`Deserialize` directly on
 /// the live domain structs instead of maintaining a parallel snapshot type.
 pub mod tuple_key_map {
@@ -194,11 +195,9 @@ pub struct IndexEntry {
 /// Shape shared by all domains (see the Tier H3 design note in
 /// `docs/sphinxdocrs-port-plan.md`).
 ///
-/// This trait documents the contract for future domains (`py`, `js`, ...);
-/// it is not used for `dyn` dispatch today; [`BuildEnvironment`] holds
-/// concrete [`StdDomain`]/[`RstDomain`] fields directly, the same way
-/// upstream's `env.domains['std']` / `env.domains['rst']` are looked up
-/// by name but implemented as concrete classes.
+/// This trait documents the contract for domains; it is not used for `dyn`
+/// dispatch today. [`BuildEnvironment`] holds concrete domain fields, the
+/// same way upstream's `env.domains` maps names to concrete implementations.
 pub trait Domain {
     /// The domain's registration name (`"std"`, `"rst"`, `"py"`, ...).
     fn name(&self) -> &'static str;

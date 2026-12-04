@@ -333,6 +333,8 @@ pub enum NodeKind {
         classes: String,
         /// The `<dt id="...">` anchor id (empty = no id).
         ids: String,
+        /// Whether the object should be omitted from the local table of contents.
+        no_contents_entry: bool,
         /// The rendered signature text, e.g. ".. toctree::" or ":ref:".
         sig_text: String,
         /// Optional resolved references in `sig_text`, rendered by HTML writers.
@@ -789,6 +791,8 @@ enum NodeKindData {
     ObjectDescription {
         classes: String,
         ids: String,
+        #[serde(default)]
+        no_contents_entry: bool,
         sig_text: String,
         #[serde(default)]
         signature_references: Vec<SignatureReference>,
@@ -1042,12 +1046,14 @@ impl From<&NodeKind> for NodeKindData {
             NodeKind::ObjectDescription {
                 classes,
                 ids,
+                no_contents_entry,
                 sig_text,
                 signature_references,
                 source_link,
             } => NodeKindData::ObjectDescription {
                 classes,
                 ids,
+                no_contents_entry,
                 sig_text,
                 signature_references,
                 source_link,
@@ -1279,12 +1285,14 @@ impl From<NodeKindData> for NodeKind {
             NodeKindData::ObjectDescription {
                 classes,
                 ids,
+                no_contents_entry,
                 sig_text,
                 signature_references,
                 source_link,
             } => NodeKind::ObjectDescription {
                 classes,
                 ids,
+                no_contents_entry,
                 sig_text,
                 signature_references,
                 source_link,

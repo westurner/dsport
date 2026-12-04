@@ -46,8 +46,8 @@ use serde::{Deserialize, Serialize};
 use crate::builders::BuildError;
 use crate::config::{ConfigVal, SphinxConfig};
 use crate::domains::{
-    IndexEntry, JsDomain, LeanDomain, ObjectEntry, PendingXref, PyDomain, RstDomain, RustDomain,
-    SourceObjectEntry, StdDomain, XrefResolution, scan,
+    CDomain, CPPDomain, IndexEntry, JsDomain, LeanDomain, ObjectEntry, PendingXref, PyDomain,
+    RstDomain, RustDomain, SourceObjectEntry, StdDomain, XrefResolution, scan,
 };
 use crate::source_docs::{
     AnalysisError, AnalysisSnapshot, SourceAnalysisRequest, SourceLanguage, SourceSnapshotProvider,
@@ -357,6 +357,10 @@ pub struct BuildEnvironment {
     pub py_domain: PyDomain,
     /// The `js` domain: modules/functions/classes/methods/attributes/data (**H3e**).
     pub js_domain: JsDomain,
+    /// The `c` domain: C declarations and function parameters.
+    pub c_domain: CDomain,
+    /// The `cpp` domain: C++ declarations and function parameters.
+    pub cpp_domain: CPPDomain,
     /// The `rust` domain: declarations lowered from rustdoc JSON (**H14c**).
     pub rust_domain: RustDomain,
     /// The `lean` domain: declarations lowered from Arborium (**H14d**).
@@ -467,6 +471,8 @@ impl BuildEnvironment {
             rst_domain: RstDomain::new(),
             py_domain: PyDomain::new(),
             js_domain: JsDomain::new(),
+            c_domain: CDomain::new(),
+            cpp_domain: CPPDomain::new(),
             rust_domain: RustDomain::new(),
             lean_domain: LeanDomain::new(),
             source_snapshots: HashMap::new(),
@@ -1683,6 +1689,7 @@ impl BuildEnvironment {
         }
 
         self.note_domain_data(docname, parse_source);
+        self.note_family_domain_data(docname, &tree);
 
         self.store_doctree(docname, &tree)?;
         self.record_doc_read(docname.to_string(), now_micros());
@@ -2238,6 +2245,8 @@ impl BuildEnvironment {
         self.rst_domain.clear_doc(docname);
         self.py_domain.clear_doc(docname);
         self.js_domain.clear_doc(docname);
+        self.c_domain.clear_doc(docname);
+        self.cpp_domain.clear_doc(docname);
         self.rust_domain.clear_doc(docname);
         self.lean_domain.clear_doc(docname);
         self.source_snapshots.remove(docname);
@@ -2297,6 +2306,11 @@ impl BuildEnvironment {
         }
     }
 
+    fn note_family_domain_data(&mut self, docname: &str, tree: &Doctree) {
+        self.c_domain.note_tree(docname, tree);
+        self.cpp_domain.note_tree(docname, tree);
+    }
+
     // ── H3d: search-object population ─────────────────────────────────────────
 
     /// Aggregate every registered domain's `get_objects()`, each tagged
@@ -2319,6 +2333,12 @@ impl BuildEnvironment {
         for entry in self.js_domain.get_objects() {
             out.push(("js".to_string(), entry));
         }
+        for entry in self.c_domain.get_objects() {
+            out.push(("c".to_string(), entry));
+        }
+        for entry in self.cpp_domain.get_objects() {
+            out.push(("cpp".to_string(), entry));
+        }
         for entry in self.rust_domain.get_objects() {
             out.push(("rust".to_string(), entry));
         }
@@ -2335,10 +2355,9 @@ impl BuildEnvironment {
     /// [`read_all`](Self::read_all)) against the owning domain, falling
     /// back to a dangling-reference warning.
     ///
-    /// Mirrors `env.resolve_references(doctree, fromdocname, builder)`,
-    /// minus the actual doctree node rewriting (there is no `pending_xref`
-    /// node to rewrite yet — see the accepted-deviation note on
-    /// `crate::domains`). Callers get the resolution/warning list instead.
+    /// Mirrors `env.resolve_references(doctree, fromdocname, builder)` for
+    /// the source-scanned reporting API. Doctree nodes are rewritten by
+    /// [`Self::resolve_xref_nodes`].
     pub fn resolve_references(&self, docname: &str) -> Vec<XrefResolution> {
         use crate::domains::Domain as _;
 
@@ -2354,6 +2373,22 @@ impl BuildEnvironment {
                         self.rst_domain
                             .resolve_xref(self, docname, &xref.reftype, &xref.target)
                     }
+                    "std" if xref.reftype == "any" => self
+                        .c_domain
+                        .resolve_xref(self, docname, &xref.reftype, &xref.target)
+                        .or_else(|| {
+                            self.cpp_domain
+                                .resolve_xref(self, docname, &xref.reftype, &xref.target)
+                        })
+                        .or_else(|| {
+                            self.std_domain.resolve_xref_explicit(
+                                self,
+                                docname,
+                                &xref.reftype,
+                                &xref.target,
+                                xref.explicit_title.is_some(),
+                            )
+                        }),
                     "std" => self.std_domain.resolve_xref_explicit(
                         self,
                         docname,
@@ -2367,6 +2402,13 @@ impl BuildEnvironment {
                     "js" => self
                         .js_domain
                         .resolve_xref(self, docname, &xref.reftype, &xref.target),
+                    "c" => self
+                        .c_domain
+                        .resolve_xref(self, docname, &xref.reftype, &xref.target),
+                    "cpp" => {
+                        self.cpp_domain
+                            .resolve_xref(self, docname, &xref.reftype, &xref.target)
+                    }
                     "rust" => {
                         self.rust_domain
                             .resolve_xref(self, docname, &xref.reftype, &xref.target)
@@ -2415,39 +2457,12 @@ impl BuildEnvironment {
             .collect()
     }
 
-    /// Resolve every recognized standard-domain cross-reference role
-    /// (`:ref:`/`:doc:`/`:term:`/`:numref:`/`:keyword:`), as well as the
-    /// `rst` domain's `:rst:dir:`/`:rst:role:` roles, found anywhere in
-    /// `tree` into a real internal hyperlink, rewriting the doctree node
-    /// in place.
+    /// Resolve a cross-reference from the cached intersphinx inventories.
     ///
-    /// Mirrors what upstream does to the `pending_xref` node inside
-    /// `env.resolve_references` (`_resolve_ref_xref` et al. build a real
-    /// `nodes.reference` and the transform swaps it in). This port has no
-    /// `pending_xref` node (see the accepted-deviation note on
-    /// `crate::domains`), but rather than leave resolution as a
-    /// side-channel report ([`resolve_references`](Self::resolve_references),
-    /// which has nothing to rewrite because it works from a source-text
-    /// scan), this walks the already-parsed doctree directly: every
-    /// generic `Inline { classes }` node docutilsrs's role-agnostic parser
-    /// produces for an unrecognized role name is inspected, and — when
-    /// `classes` names a std-domain reftype — turned into a
-    /// `Reference { classes: "reference internal", .. }` node wrapping an
-    /// `Inline { classes: "std std-<reftype>" | "doc" }` span, matching
-    /// real Sphinx's `<a class="reference internal" href="..."><span
-    /// class="...">title</span></a>` output.
-    ///
-    /// Walking the tree (rather than re-using the text-scanned
-    /// `pending_xrefs` list) also means roles nested inside directive
-    /// bodies (containers, admonitions, ...) resolve exactly like
-    /// top-level ones, since there's no source-position bookkeeping to
-    /// keep in sync with the parser's own recursion.
-    ///
-    /// Unresolved roles are left as the original generic `Inline` node
-    /// (matching the pre-existing `<span class="ref">...</span>`
-    /// fallback) rather than silently dropping content, mirroring
-    /// upstream logging a dangling-reference warning but leaving the
-    /// text in place.
+    /// Looks up qualified domain/object types, applying the role aliases
+    /// supported by the Python, C, and C++ domains. Bare `:any:` roles search
+    /// all inventory types; domain-qualified `any` roles are restricted to
+    /// their corresponding domain.
     fn resolve_external_xref(
         &self,
         domain: &str,
@@ -2478,8 +2493,22 @@ impl BuildEnvironment {
                 })
                 .collect()
         });
-        let item_types = if domain == "py" {
-            match reftype {
+        if reftype == "any" {
+            let prefix = match domain {
+                "std" => None,
+                "c" => Some("c:"),
+                "cpp" => Some("cpp:"),
+                _ => None,
+            };
+            return inventories.iter().find_map(|inventory| {
+                inventory.iter().find_map(|(item_type, name, item)| {
+                    (name == target && prefix.is_none_or(|prefix| item_type.starts_with(prefix)))
+                        .then_some(item)
+                })
+            });
+        }
+        let item_types = match domain {
+            "py" => match reftype {
                 "class" => vec!["py:class", "py:exception", "py:data"],
                 "data" => vec!["py:data", "py:class"],
                 "exc" => vec!["py:exception"],
@@ -2488,11 +2517,80 @@ impl BuildEnvironment {
                 "attr" => vec!["py:attribute", "py:property"],
                 "mod" => vec!["py:module"],
                 _ => vec!["py:class", "py:data", "py:exception"],
+            },
+            "c" => match reftype {
+                "data" | "member" | "var" => vec!["c:member", "c:functionParam"],
+                "func" => vec!["c:function"],
+                "type" => vec!["c:type", "c:struct", "c:union", "c:enum", "c:function"],
+                _ => vec![match reftype {
+                    "enum" => "c:enum",
+                    "enumerator" => "c:enumerator",
+                    "function" => "c:function",
+                    "macro" => "c:macro",
+                    "struct" => "c:struct",
+                    "union" => "c:union",
+                    _ => {
+                        return inventories.iter().find_map(|inventory| {
+                            inventory.get(&format!("{domain}:{reftype}"), target)
+                        });
+                    }
+                }],
+            },
+            "cpp" => match reftype {
+                "func" | "function" => vec!["cpp:function"],
+                "class" => vec![
+                    "cpp:class",
+                    "cpp:struct",
+                    "cpp:type",
+                    "cpp:templateParam",
+                    "cpp:union",
+                    "cpp:enum",
+                    "cpp:concept",
+                ],
+                "struct" => vec![
+                    "cpp:struct",
+                    "cpp:class",
+                    "cpp:type",
+                    "cpp:templateParam",
+                    "cpp:union",
+                    "cpp:enum",
+                    "cpp:concept",
+                ],
+                "union" => vec![
+                    "cpp:union",
+                    "cpp:type",
+                    "cpp:templateParam",
+                    "cpp:class",
+                    "cpp:struct",
+                    "cpp:enum",
+                    "cpp:concept",
+                ],
+                "enum" => vec!["cpp:enum"],
+                "enumerator" => vec!["cpp:enumerator"],
+                "concept" => vec!["cpp:concept"],
+                "templateparam" => vec!["cpp:templateParam"],
+                "type" => vec![
+                    "cpp:type",
+                    "cpp:class",
+                    "cpp:struct",
+                    "cpp:union",
+                    "cpp:enum",
+                    "cpp:concept",
+                    "cpp:templateParam",
+                    "cpp:function",
+                ],
+                "member" | "var" => vec!["cpp:member", "cpp:functionParam", "cpp:templateParam"],
+                _ => {
+                    return inventories.iter().find_map(|inventory| {
+                        inventory.get(&format!("{domain}:{reftype}"), target)
+                    });
+                }
+            },
+            _ => {
+                return inventories
+                    .iter()
+                    .find_map(|inventory| inventory.get(&format!("{domain}:{reftype}"), target));
             }
-        } else {
-            return inventories
-                .iter()
-                .find_map(|inventory| inventory.get(&format!("{domain}:{reftype}"), target));
         };
         let short_name = target.rsplit('.').next().unwrap_or(target);
         for inventory in inventories {
@@ -2654,7 +2752,7 @@ impl BuildEnvironment {
         use crate::util_osutil::relative_uri;
 
         const KNOWN_STD_REFTYPES: &[&str] = &[
-            "ref", "doc", "term", "numref", "keyword", "confval", "event",
+            "ref", "doc", "term", "numref", "keyword", "confval", "event", "any",
         ];
         const KNOWN_RST_REFTYPES: &[&str] = &["dir", "role"];
 
@@ -2843,7 +2941,8 @@ impl BuildEnvironment {
                     )
                 }
                 NodeKind::Inline { classes }
-                    if classes.split_whitespace().any(|class| class == "std-event") =>
+                    if classes.split_whitespace().any(|class| class == "std-event")
+                        && !classes.split_whitespace().any(|class| class == "std") =>
                 {
                     let content = flatten_text(tree, id);
                     let (raw_target, explicit_title) = crate::domains::scan::split_phrase(&content);
@@ -2912,8 +3011,37 @@ impl BuildEnvironment {
             .then(|| python_class_context(tree, id).map(|class| format!("{class}.{target}")))
             .flatten();
             let resolve_target = contextual_target.as_deref().unwrap_or(&target);
+            let resolution_target =
+                if domain == "cpp" && matches!(reftype.as_str(), "expr" | "texpr") {
+                    cpp_reference_candidates(&target)
+                        .into_iter()
+                        .find(|candidate| {
+                            self.cpp_domain
+                                .resolve_xref(self, docname, &reftype, candidate)
+                                .is_some()
+                        })
+                        .unwrap_or_else(|| target.clone())
+                } else {
+                    target.clone()
+                };
 
             let resolved = match domain.as_str() {
+                "std" | "" if reftype == "any" => self
+                    .c_domain
+                    .resolve_xref(self, docname, &reftype, &target)
+                    .or_else(|| {
+                        self.cpp_domain
+                            .resolve_xref(self, docname, &reftype, &target)
+                    })
+                    .or_else(|| {
+                        self.std_domain.resolve_xref_explicit(
+                            self,
+                            docname,
+                            &reftype,
+                            &target,
+                            explicit_title.is_some(),
+                        )
+                    }),
                 "std" | "" => self.std_domain.resolve_xref_explicit(
                     self,
                     docname,
@@ -2930,6 +3058,10 @@ impl BuildEnvironment {
                 "py" => self
                     .py_domain
                     .resolve_xref(self, docname, &reftype, resolve_target),
+                "c" => self.c_domain.resolve_xref(self, docname, &reftype, &target),
+                "cpp" => self
+                    .cpp_domain
+                    .resolve_xref(self, docname, &reftype, &resolution_target),
                 "rst" => self
                     .rst_domain
                     .resolve_xref(self, docname, &reftype, &target),
@@ -2940,7 +3072,7 @@ impl BuildEnvironment {
             };
             let external = resolved
                 .is_none()
-                .then(|| self.resolve_external_xref(&domain, &reftype, &target))
+                .then(|| self.resolve_external_xref(&domain, &reftype, &resolution_target))
                 .flatten();
 
             let unresolved_class = match domain.as_str() {
@@ -2997,6 +3129,8 @@ impl BuildEnvironment {
                 t.clone()
             } else if shorten {
                 shorten_xref_target(&target, &domain)
+            } else if domain == "cpp" && matches!(reftype.as_str(), "expr" | "texpr") {
+                content.clone()
             } else if contextual_target.is_some() {
                 target.clone()
             } else if let Some(resolved) = &resolved {
@@ -3551,6 +3685,8 @@ impl BuildEnvironment {
         self.indexentries.remove(docname);
         self.std_domain.clear_doc(docname);
         self.js_domain.clear_doc(docname);
+        self.c_domain.clear_doc(docname);
+        self.cpp_domain.clear_doc(docname);
         self.lean_domain.clear_doc(docname);
         self.py_domain.clear_doc(docname);
         self.rst_domain.clear_doc(docname);
@@ -3586,6 +3722,8 @@ impl BuildEnvironment {
             domaindata: self.domaindata.clone(),
             std_domain: self.std_domain.clone(),
             js_domain: self.js_domain.clone(),
+            c_domain: self.c_domain.clone(),
+            cpp_domain: self.cpp_domain.clone(),
             lean_domain: self.lean_domain.clone(),
             py_domain: self.py_domain.clone(),
             rst_domain: self.rst_domain.clone(),
@@ -3623,6 +3761,8 @@ impl BuildEnvironment {
         self.rst_domain = p.rst_domain;
         self.py_domain = p.py_domain;
         self.js_domain = p.js_domain;
+        self.c_domain = p.c_domain;
+        self.cpp_domain = p.cpp_domain;
         self.rust_domain = p.rust_domain;
         self.lean_domain = p.lean_domain;
         self.source_snapshots = p.source_snapshots;
@@ -3890,6 +4030,10 @@ pub struct EnvPersisted {
     pub domaindata: HashMap<String, HashMap<String, String>>,
     pub std_domain: StdDomain,
     pub js_domain: JsDomain,
+    #[serde(default)]
+    pub c_domain: CDomain,
+    #[serde(default)]
+    pub cpp_domain: CPPDomain,
     pub lean_domain: LeanDomain,
     pub py_domain: PyDomain,
     pub rst_domain: RstDomain,
@@ -4940,8 +5084,10 @@ fn apply_python_object_ids(tree: &mut Doctree, source: &str) {
 }
 
 fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {
-    let c_namespaces = c_namespace_contexts(source);
-    let mut next_c_object = 0;
+    normalize_cpp_signature_continuations(tree);
+    let c_namespaces = c_namespace_contexts(tree);
+    let cpp_namespaces = cpp_namespace_contexts(tree);
+    let cpp_parents = cpp_parent_contexts(tree, source);
     for node_id in 0..tree.nodes_len() {
         let (domain, object_type, signature, has_id) = match &tree.node(node_id).kind {
             NodeKind::ObjectDescription {
@@ -4970,15 +5116,37 @@ fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {
             }
             _ => continue,
         };
-        let c_namespace = if domain == "c" {
-            let namespace = c_namespaces
-                .get(next_c_object)
-                .and_then(|namespace| namespace.as_deref());
-            next_c_object += 1;
-            namespace
+        let c_scope = if domain == "c" {
+            let mut scopes = c_namespaces.get(&node_id).cloned().unwrap_or_default();
+            c_extend_scope(&mut scopes, &c_parent_scope(tree, node_id));
+            (!scopes.is_empty()).then(|| scopes.join("."))
         } else {
             None
         };
+        if domain == "c"
+            && matches!(
+                object_type.as_str(),
+                "namespace" | "namespace-push" | "namespace-pop"
+            )
+        {
+            if let NodeKind::ObjectDescription { ids, .. } = &mut tree.node_mut(node_id).kind {
+                ids.clear();
+            }
+            continue;
+        }
+        if domain == "cpp"
+            && matches!(
+                object_type.as_str(),
+                "namespace" | "namespace-push" | "namespace-pop"
+            )
+        {
+            if object_type == "namespace-pop"
+                && let NodeKind::ObjectDescription { ids, .. } = &mut tree.node_mut(node_id).kind
+            {
+                ids.clear();
+            }
+            continue;
+        }
         if !has_id {
             continue;
         }
@@ -4987,11 +5155,22 @@ fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {
             continue;
         };
         let declaration = declaration.trim();
-        let is_function = object_type == "function";
-        let canonical_id = if domain == "c" {
-            c_domain_id(declaration, is_function, c_namespace)
+        let is_function =
+            object_type == "function" || (object_type == "alias" && declaration.contains('('));
+        let cpp_scope = if domain == "cpp" {
+            let mut scopes = cpp_namespaces.get(&node_id).cloned().unwrap_or_default();
+            cpp_extend_scope(&mut scopes, &cpp_parent_scope(tree, node_id));
+            if let Some(parent_scope) = cpp_parents.get(&node_id) {
+                cpp_extend_scope(&mut scopes, parent_scope);
+            }
+            (!scopes.is_empty()).then(|| scopes.join("::"))
         } else {
-            cpp_domain_id(declaration, is_function)
+            None
+        };
+        let canonical_id = if domain == "c" {
+            c_domain_id(declaration, is_function, c_scope.as_deref())
+        } else {
+            cpp_domain_id(declaration, is_function, cpp_scope.as_deref())
         };
         if let Some(canonical_id) = canonical_id
             && let NodeKind::ObjectDescription { ids, .. } = &mut tree.node_mut(node_id).kind
@@ -5001,40 +5180,337 @@ fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {
     }
 }
 
-fn c_namespace_contexts(source: &str) -> Vec<Option<String>> {
-    let mut contexts = Vec::new();
-    let mut namespace = None;
+fn normalize_cpp_signature_continuations(tree: &mut Doctree) {
+    fn text_content(tree: &Doctree, root: NodeId) -> String {
+        let mut text = String::new();
+        let mut pending = vec![root];
+        while let Some(node_id) = pending.pop() {
+            let node = tree.node(node_id);
+            if let NodeKind::Text(value) = &node.kind {
+                text.push_str(value);
+            }
+            pending.extend(node.children.iter().rev().copied());
+        }
+        text
+    }
+
+    for node_id in 0..tree.nodes_len() {
+        let (signature, continuation) = match &tree.node(node_id).kind {
+            NodeKind::ObjectDescription {
+                classes, sig_text, ..
+            } if classes.split_whitespace().any(|class| class == "cpp")
+                && sig_text.trim_end().ends_with('\\') =>
+            {
+                let Some(&continuation_id) = tree
+                    .node(node_id)
+                    .children
+                    .iter()
+                    .find(|&&child_id| matches!(tree.node(child_id).kind, NodeKind::Paragraph))
+                else {
+                    continue;
+                };
+                let continuation = text_content(tree, continuation_id);
+                let continuation = continuation.trim();
+                if continuation.is_empty() {
+                    continue;
+                }
+                let signature = sig_text.trim_end();
+                let Some(signature) = signature.strip_suffix('\\') else {
+                    continue;
+                };
+                (
+                    format!("{} {continuation}", signature.trim_end()),
+                    continuation_id,
+                )
+            }
+            _ => continue,
+        };
+        if let NodeKind::ObjectDescription { sig_text, .. } = &mut tree.node_mut(node_id).kind {
+            *sig_text = signature;
+        }
+        tree.detach(continuation);
+    }
+}
+
+fn cpp_namespace_contexts(tree: &Doctree) -> HashMap<NodeId, Vec<String>> {
+    let mut contexts = HashMap::new();
+    let mut namespace = Vec::new();
     let mut stack = Vec::new();
 
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        let Some(directive) = trimmed.strip_prefix(".. c:") else {
+    for node_id in 0..tree.nodes_len() {
+        let NodeKind::ObjectDescription {
+            classes, sig_text, ..
+        } = &tree.node(node_id).kind
+        else {
             continue;
         };
-        let Some((name, argument)) = directive.split_once("::") else {
+        if !classes.split_whitespace().any(|class| class == "cpp") {
             continue;
-        };
-        let argument = argument.trim();
-        match name {
-            "namespace" => {
-                namespace = (!argument.is_empty() && argument != "NULL" && argument != "0")
-                    .then(|| argument.to_string());
-            }
-            "namespace-push" => {
-                stack.push(namespace.clone());
-                namespace = (!argument.is_empty() && argument != "NULL" && argument != "0")
-                    .then(|| argument.to_string());
-            }
-            "namespace-pop" => {}
-            _ => {}
         }
-        contexts.push(namespace.clone());
-        if name == "namespace-pop" {
-            namespace = stack.pop().unwrap_or(None);
+        let object_type = classes.split_whitespace().last().unwrap_or_default();
+        match object_type {
+            "namespace-pop" => namespace = stack.pop().unwrap_or_default(),
+            "namespace-push" | "namespace" => {
+                let Some((_, declaration)) = sig_text.split_once(' ') else {
+                    continue;
+                };
+                let Some(name) = cpp_declaration_name(object_type, declaration) else {
+                    continue;
+                };
+                if object_type == "namespace-push" {
+                    stack.push(namespace.clone());
+                    cpp_extend_scope(&mut namespace, &cpp_split_scope(&name));
+                } else {
+                    namespace = cpp_split_scope(&name);
+                }
+            }
+            _ => {
+                contexts.insert(node_id, namespace.clone());
+            }
         }
     }
 
     contexts
+}
+
+fn cpp_parent_scope(tree: &Doctree, node_id: NodeId) -> Vec<String> {
+    let mut scope = Vec::new();
+    let mut parent = tree.node(node_id).parent;
+    while let Some(parent_id) = parent {
+        if let NodeKind::ObjectDescription {
+            classes, sig_text, ..
+        } = &tree.node(parent_id).kind
+            && classes.split_whitespace().any(|class| class == "cpp")
+        {
+            let object_type = classes.split_whitespace().last().unwrap_or_default();
+            if matches!(
+                object_type,
+                "class" | "struct" | "union" | "enum" | "concept"
+            ) && let Some((_, declaration)) = sig_text.split_once(' ')
+                && let Some(name) = cpp_declaration_name(object_type, declaration)
+            {
+                scope.push(name);
+            }
+        }
+        parent = tree.node(parent_id).parent;
+    }
+    scope.reverse();
+    scope
+}
+
+fn cpp_parent_contexts(tree: &Doctree, source: &str) -> HashMap<NodeId, Vec<String>> {
+    let lines = source.lines().collect::<Vec<_>>();
+    let mut objects = (0..tree.nodes_len())
+        .filter_map(|node_id| {
+            let NodeKind::ObjectDescription { classes, .. } = &tree.node(node_id).kind else {
+                return None;
+            };
+            classes
+                .split_whitespace()
+                .any(|class| class == "cpp")
+                .then_some((tree.node(node_id).line?, node_id))
+        })
+        .collect::<Vec<_>>();
+    objects.sort_by_key(|(line, _)| *line);
+
+    let mut contexts = HashMap::new();
+    let mut scopes: Vec<(usize, String)> = Vec::new();
+    for (line, node_id) in objects {
+        let Some(source_line) = line
+            .checked_sub(1)
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| lines.get(index))
+        else {
+            continue;
+        };
+        let indentation = source_line
+            .chars()
+            .take_while(|character| matches!(character, ' ' | '\t'))
+            .count();
+        while scopes
+            .last()
+            .is_some_and(|(scope_indentation, _)| *scope_indentation >= indentation)
+        {
+            scopes.pop();
+        }
+
+        let NodeKind::ObjectDescription {
+            classes, sig_text, ..
+        } = &tree.node(node_id).kind
+        else {
+            continue;
+        };
+        let object_type = classes.split_whitespace().last().unwrap_or_default();
+        if matches!(
+            object_type,
+            "namespace" | "namespace-push" | "namespace-pop"
+        ) {
+            continue;
+        }
+        contexts.insert(
+            node_id,
+            scopes
+                .iter()
+                .map(|(_, name)| name.clone())
+                .collect::<Vec<_>>(),
+        );
+        if matches!(
+            object_type,
+            "class" | "struct" | "union" | "enum" | "concept"
+        ) && let Some((_, declaration)) = sig_text.split_once(' ')
+            && let Some(name) = cpp_declaration_name(object_type, declaration)
+        {
+            scopes.push((indentation, name));
+        }
+    }
+    contexts
+}
+
+fn cpp_extend_scope(scope: &mut Vec<String>, addition: &[String]) {
+    for part in addition {
+        if part.is_empty() {
+            continue;
+        }
+        if part.starts_with("::") {
+            *scope = cpp_split_scope(part);
+            continue;
+        }
+        let parts = cpp_split_scope(part);
+        if parts.is_empty() {
+            continue;
+        }
+        if parts.starts_with(scope) {
+            *scope = parts;
+        } else {
+            scope.extend(parts);
+        }
+    }
+}
+
+fn cpp_split_scope(scope: &str) -> Vec<String> {
+    scope
+        .trim_start_matches("::")
+        .split("::")
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn cpp_declaration_name(object_type: &str, declaration: &str) -> Option<String> {
+    let (_, declaration) = cpp_template_prefix(declaration);
+    let declaration = declaration
+        .split_once(" : ")
+        .map_or(declaration, |(name, _)| name)
+        .split_once('(')
+        .map_or_else(
+            || {
+                declaration
+                    .split_once(" : ")
+                    .map_or(declaration, |(name, _)| name)
+            },
+            |(name, _)| name,
+        )
+        .split_once('=')
+        .map_or_else(
+            || {
+                declaration
+                    .split_once(" : ")
+                    .map_or(declaration, |(name, _)| name)
+            },
+            |(name, _)| name,
+        )
+        .trim();
+    let name = declaration.split_whitespace().last()?.trim_end_matches(';');
+    (!name.is_empty() && object_type != "namespace-pop").then(|| name.to_string())
+}
+
+fn c_namespace_contexts(tree: &Doctree) -> HashMap<NodeId, Vec<String>> {
+    let mut contexts = HashMap::new();
+    let mut namespace = Vec::new();
+    let mut stack = Vec::new();
+
+    for node_id in 0..tree.nodes_len() {
+        let NodeKind::ObjectDescription {
+            classes, sig_text, ..
+        } = &tree.node(node_id).kind
+        else {
+            continue;
+        };
+        if !classes.split_whitespace().any(|class| class == "c") {
+            continue;
+        }
+        let object_type = classes.split_whitespace().last().unwrap_or_default();
+        match object_type {
+            "namespace-pop" => namespace = stack.pop().unwrap_or_default(),
+            "namespace" | "namespace-push" => {
+                let Some((_, argument)) = sig_text.split_once(' ') else {
+                    continue;
+                };
+                let argument = argument.trim();
+                if argument.is_empty() || matches!(argument, "NULL" | "0") {
+                    namespace.clear();
+                } else if object_type == "namespace-push" {
+                    stack.push(namespace.clone());
+                    c_extend_scope(&mut namespace, &c_split_scope(argument));
+                } else {
+                    namespace = c_split_scope(argument);
+                }
+            }
+            _ => {
+                contexts.insert(node_id, namespace.clone());
+            }
+        }
+    }
+
+    contexts
+}
+
+fn c_parent_scope(tree: &Doctree, node_id: NodeId) -> Vec<String> {
+    let mut scope = Vec::new();
+    let mut parent = tree.node(node_id).parent;
+    while let Some(parent_id) = parent {
+        if let NodeKind::ObjectDescription {
+            classes, sig_text, ..
+        } = &tree.node(parent_id).kind
+            && classes.split_whitespace().any(|class| class == "c")
+        {
+            let object_type = classes.split_whitespace().last().unwrap_or_default();
+            if matches!(object_type, "struct" | "union" | "enum")
+                && let Some((_, declaration)) = sig_text.split_once(' ')
+                && let Some(name) = declaration
+                    .split(['(', '='])
+                    .next()
+                    .and_then(|name| name.split_whitespace().last())
+                    .map(|name| name.trim_start_matches(['*', '&']))
+                    .filter(|name| !name.is_empty())
+            {
+                scope.push(name.to_string());
+            }
+        }
+        parent = tree.node(parent_id).parent;
+    }
+    scope.reverse();
+    scope
+}
+
+fn c_split_scope(scope: &str) -> Vec<String> {
+    scope
+        .trim_start_matches('.')
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn c_extend_scope(scope: &mut Vec<String>, addition: &[String]) {
+    if addition.is_empty() {
+        return;
+    }
+    if addition.starts_with(scope) {
+        *scope = addition.to_vec();
+    } else {
+        scope.extend(addition.iter().cloned());
+    }
 }
 
 fn c_domain_id(declaration: &str, is_function: bool, namespace: Option<&str>) -> Option<String> {
@@ -5044,7 +5520,11 @@ fn c_domain_id(declaration: &str, is_function: bool, namespace: Option<&str>) ->
         declaration.split(['(', '=']).next()?
     }
     .split_whitespace()
-    .last()?;
+    .last()?
+    .trim_start_matches(['*', '&']);
+    if name.is_empty() {
+        return None;
+    }
     let name = namespace
         .filter(|namespace| name != *namespace && !name.starts_with(&format!("{namespace}.")))
         .map_or_else(
@@ -5054,29 +5534,46 @@ fn c_domain_id(declaration: &str, is_function: bool, namespace: Option<&str>) ->
     Some(format!("c.{name}"))
 }
 
-fn cpp_domain_id(declaration: &str, is_function: bool) -> Option<String> {
-    let (name, parameters) = if is_function {
-        let (before_parameters, parameters) = declaration.split_once('(')?;
-        let parameters = parameters.strip_suffix(')')?;
+fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> Option<String> {
+    let (template_id, declaration) = cpp_template_prefix(declaration);
+    let (name, parameters, qualifiers) = if is_function {
+        let open = declaration.find('(')?;
+        let close = cpp_matching_paren(declaration, open)?;
         (
-            before_parameters.split_whitespace().last()?,
-            Some(parameters),
+            declaration[..open].split_whitespace().last()?,
+            Some(&declaration[open + 1..close]),
+            &declaration[close + 1..],
         )
     } else {
         (
             declaration
+                .split_once(" : ")
+                .map_or(declaration, |(name, _)| name)
                 .split(['(', '='])
                 .next()?
                 .split_whitespace()
                 .last()?,
             None,
+            "",
         )
     };
-    if name.contains('<') || name.contains('>') || name.contains("operator") {
+    if name.contains("operator") {
         return None;
     }
 
-    let encoded_name = cpp_encode_name(name)?;
+    let name = if name.contains("::") || scope.is_none_or(str::is_empty) {
+        name.to_string()
+    } else {
+        format!("{}::{name}", scope.unwrap_or_default())
+    };
+    let mut encoded_name = cpp_encode_name(&name)?;
+    if qualifiers
+        .split_whitespace()
+        .any(|qualifier| qualifier == "const")
+        && encoded_name.starts_with('N')
+    {
+        encoded_name.insert(1, 'K');
+    }
     let encoded_parameters = if let Some(parameters) = parameters {
         if parameters.trim().is_empty() {
             "v".to_string()
@@ -5090,18 +5587,77 @@ fn cpp_domain_id(declaration: &str, is_function: bool) -> Option<String> {
     } else {
         String::new()
     };
-    Some(format!("_CPPv4{encoded_name}{encoded_parameters}"))
+    Some(format!(
+        "_CPPv4{template_id}{encoded_name}{encoded_parameters}"
+    ))
+}
+
+fn cpp_template_prefix(declaration: &str) -> (String, &str) {
+    let Some(rest) = declaration.trim_start().strip_prefix("template") else {
+        return (String::new(), declaration);
+    };
+    let rest = rest.trim_start();
+    let Some(rest) = rest.strip_prefix('<') else {
+        return (String::new(), declaration);
+    };
+    let mut depth = 1;
+    let mut close = None;
+    for (index, character) in rest.char_indices() {
+        match character {
+            '<' => depth += 1,
+            '>' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(index);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(close) = close else {
+        return (String::new(), declaration);
+    };
+    let parameters = split_cpp_parameters(&rest[..close]);
+    let template_id = if parameters == [""] {
+        "IE".to_string()
+    } else if parameters.len() == 1 {
+        "I0E".to_string()
+    } else {
+        let mut encoded = String::from("I");
+        for index in 0..parameters.len() {
+            encoded.push_str(&index.to_string());
+        }
+        encoded.push('E');
+        encoded
+    };
+    (template_id, rest[close + 1..].trim_start())
+}
+
+fn cpp_matching_paren(source: &str, open: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (offset, character) in source[open..].char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn cpp_encode_name(name: &str) -> Option<String> {
-    let parts = name.split("::").collect::<Vec<_>>();
-    if parts.iter().any(|part| part.is_empty()) {
-        return None;
-    }
+    let parts = split_cpp_scope_parts(name)?;
     let encoded = parts
         .iter()
-        .map(|part| format!("{}{part}", part.len()))
-        .collect::<String>();
+        .map(|part| cpp_encode_name_part(part))
+        .collect::<Option<Vec<_>>>()?
+        .concat();
     Some(if parts.len() == 1 {
         encoded
     } else {
@@ -5109,20 +5665,136 @@ fn cpp_encode_name(name: &str) -> Option<String> {
     })
 }
 
+fn split_cpp_scope_parts(name: &str) -> Option<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    let mut index = 0;
+    while index < name.len() {
+        let character = name[index..].chars().next()?;
+        match character {
+            '<' => depth += 1,
+            '>' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            ':' if depth == 0 && name[index..].starts_with("::") => {
+                parts.push(&name[start..index]);
+                index += 2;
+                start = index;
+                continue;
+            }
+            _ => {}
+        }
+        index += character.len_utf8();
+    }
+    if depth != 0 {
+        return None;
+    }
+    parts.push(&name[start..]);
+    parts.iter().all(|part| !part.is_empty()).then_some(parts)
+}
+
+fn cpp_encode_name_part(part: &str) -> Option<String> {
+    let (name, arguments) = if let Some(open) = part.find('<') {
+        let mut depth = 0;
+        let mut close = None;
+        for (index, character) in part[open..].char_indices() {
+            match character {
+                '<' => depth += 1,
+                '>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(open + index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let close = close?;
+        if close + 1 != part.len() {
+            return None;
+        }
+        (&part[..open], Some(&part[open + 1..close]))
+    } else {
+        (part, None)
+    };
+    if name.is_empty() {
+        return None;
+    }
+    let mut encoded = match name {
+        "std" => "St".to_string(),
+        name if name.starts_with('@') => {
+            format!("Ut{}_{}", name.len().saturating_sub(1), &name[1..])
+        }
+        name => format!("{}{name}", name.len()),
+    };
+    if let Some(arguments) = arguments {
+        encoded.push('I');
+        for argument in split_cpp_parameters(arguments) {
+            encoded.push_str(&cpp_encode_template_argument(argument)?);
+        }
+        encoded.push('E');
+    }
+    Some(encoded)
+}
+
+fn cpp_encode_template_argument(argument: &str) -> Option<String> {
+    let argument = argument.trim();
+    if !argument.is_empty()
+        && argument
+            .trim_start_matches('-')
+            .chars()
+            .all(|character| character.is_ascii_digit())
+    {
+        return Some(format!("Li{argument}E"));
+    }
+    cpp_encode_type(argument)
+}
+
 fn split_cpp_parameters(parameters: &str) -> Vec<&str> {
-    parameters.split(',').map(str::trim).collect()
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut angle_depth = 0;
+    let mut paren_depth = 0;
+    for (index, character) in parameters.char_indices() {
+        match character {
+            '<' => angle_depth += 1,
+            '>' => angle_depth -= 1,
+            '(' => paren_depth += 1,
+            ')' => paren_depth -= 1,
+            ',' if angle_depth == 0 && paren_depth == 0 => {
+                parts.push(parameters[start..index].trim());
+                start = index + character.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(parameters[start..].trim());
+    parts
 }
 
 fn cpp_encode_type(parameter: &str) -> Option<String> {
     let words = parameter.split_whitespace().collect::<Vec<_>>();
     let mut type_words = words.as_slice();
-    if type_words.len() > 1 {
-        let last = type_words[type_words.len() - 1];
-        if last
+    let mut declarator = String::new();
+    if let Some(last) = type_words.last().copied()
+        && type_words.len() > 1
+    {
+        let modifiers = last
             .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            .take_while(|character| matches!(character, '*' | '&'))
+            .collect::<String>();
+        let identifier = &last[modifiers.len()..];
+        if !identifier.is_empty()
+            && identifier
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_')
             && !matches!(
-                last,
+                identifier,
                 "char"
                     | "short"
                     | "int"
@@ -5136,10 +5808,27 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
             )
         {
             type_words = &type_words[..type_words.len() - 1];
+            declarator = modifiers;
         }
     }
-    let ty = type_words.join(" ");
-    Some(
+    let mut ty = format!("{}{declarator}", type_words.join(" "));
+    ty = ty.trim().to_string();
+    let mut prefix = String::new();
+    if let Some(unqualified) = ty.strip_prefix("const ") {
+        prefix.push('K');
+        ty = unqualified.to_string();
+    }
+    if let Some(referenced) = ty.strip_suffix("&&") {
+        return Some(format!("{prefix}O{}", cpp_encode_type(referenced)?));
+    }
+    if let Some(referenced) = ty.strip_suffix('&') {
+        return Some(format!("{prefix}R{}", cpp_encode_type(referenced)?));
+    }
+    if let Some(pointed_to) = ty.strip_suffix('*') {
+        return Some(format!("{prefix}P{}", cpp_encode_type(pointed_to)?));
+    }
+    Some(format!(
+        "{prefix}{}",
         match ty.as_str() {
             "void" => "v",
             "bool" => "b",
@@ -5159,8 +5848,28 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
             "long double" => "e",
             other => return cpp_encode_name(other),
         }
-        .to_string(),
-    )
+    ))
+}
+
+fn cpp_reference_candidates(expression: &str) -> Vec<String> {
+    let mut candidates = Vec::new();
+    let mut current = String::new();
+    let mut chars = expression.chars().peekable();
+    while let Some(character) = chars.next() {
+        if character.is_ascii_alphanumeric() || character == '_' {
+            current.push(character);
+        } else if character == ':' && chars.peek() == Some(&':') {
+            chars.next();
+            current.push_str("::");
+        } else if !current.is_empty() {
+            candidates.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        candidates.push(current);
+    }
+    candidates.reverse();
+    candidates
 }
 
 fn apply_python_docfield_transform(tree: &mut Doctree) {
@@ -6130,6 +6839,7 @@ mod tests {
                 NodeKind::ObjectDescription {
                     classes: "module".into(),
                     ids: String::new(),
+                    no_contents_entry: false,
                     sig_text: "module pkg.mod".into(),
                     signature_references: Vec::new(),
                     source_link: None,
@@ -7629,11 +8339,17 @@ chapters:
 
         let mut tree = env.get_doctree("events").unwrap();
         env.resolve_xref_nodes(&mut tree, "events");
+        env.resolve_xref_nodes(&mut tree, "events");
 
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::Reference { refuri, .. } if refuri == "#event-env-purge-doc"
-        )));
+        let links = (0..tree.nodes_len())
+            .filter(|&id| {
+                matches!(
+                    &tree.node(id).kind,
+                    NodeKind::Reference { refuri, .. } if refuri == "#event-env-purge-doc"
+                )
+            })
+            .count();
+        assert_eq!(links, 1, "repeated xref resolution must be idempotent");
     }
 
     #[test]
@@ -8097,6 +8813,7 @@ chapters:
             NodeKind::ObjectDescription {
                 classes: "py py function".into(),
                 ids: "sample".into(),
+                no_contents_entry: false,
                 sig_text: "sample(value: str) -> None".into(),
                 signature_references: Vec::new(),
                 source_link: None,
@@ -8107,6 +8824,7 @@ chapters:
             NodeKind::ObjectDescription {
                 classes: "py py method".into(),
                 ids: "sphinx.events.EventManager.emit".into(),
+                no_contents_entry: false,
                 sig_text: "emit(name: str, *args: Any, allowed_exceptions: tuple[type[Exception], ...] = ()) -> list[Any]".into(),
                 signature_references: Vec::new(),
                 source_link: None,

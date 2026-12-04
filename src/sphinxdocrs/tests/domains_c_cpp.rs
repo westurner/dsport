@@ -1,14 +1,77 @@
 //! Anchor parity tests ported from Sphinx's C and C++ domain tests.
 
 use docutilsrs::doctree::{Doctree, NodeKind};
-use sphinxdocrs::config::SphinxConfig;
+use sphinxdocrs::config::{ConfigVal, SphinxConfig};
 use sphinxdocrs::environment::{BuildEnvironment, EnvProject};
+use sphinxdocrs::intersphinx::{InventoryEntry, dumps};
 use tempfile::TempDir;
 
 fn make_env(source: &str) -> (TempDir, TempDir, BuildEnvironment) {
+    make_env_with_file("index.rst", source)
+}
+
+fn make_env_with_inventory(
+    filename: &str,
+    source: &str,
+    project: &str,
+    entries: &[InventoryEntry],
+) -> (TempDir, TempDir, BuildEnvironment) {
     let src = TempDir::new().unwrap();
     let doctrees = TempDir::new().unwrap();
-    std::fs::write(src.path().join("index.rst"), source).unwrap();
+    std::fs::write(src.path().join(filename), source).unwrap();
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "extensions",
+        ConfigVal::List(vec![ConfigVal::Str("sphinx.ext.intersphinx".into())]),
+    );
+    config.set(
+        "intersphinx_mapping",
+        ConfigVal::Map(vec![(
+            "remote".into(),
+            ConfigVal::List(vec![
+                ConfigVal::Str("https://localhost/intersphinx/".into()),
+                ConfigVal::Str("objects.inv".into()),
+            ]),
+        )]),
+    );
+    let project_env = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+    let env = BuildEnvironment::new(config, project_env, src.path(), doctrees.path());
+    let cache_dir = doctrees.path().join("__intersphinx_cache__");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    std::fs::write(
+        cache_dir.join("remote_objects.inv"),
+        dumps(project, "1.0", entries).unwrap(),
+    )
+    .unwrap();
+    (src, doctrees, env)
+}
+
+fn unresolved_xrefs(tree: &Doctree) -> Vec<String> {
+    (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::PendingXref {
+                refdomain,
+                reftype,
+                reftarget,
+                ..
+            } => Some(format!("{refdomain}:{reftype} {reftarget}")),
+            NodeKind::Inline { classes }
+                if classes.starts_with("xref ")
+                    || classes == "any"
+                    || classes.starts_with("c:")
+                    || classes.starts_with("cpp:") =>
+            {
+                Some(classes.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn make_env_with_file(filename: &str, source: &str) -> (TempDir, TempDir, BuildEnvironment) {
+    let src = TempDir::new().unwrap();
+    let doctrees = TempDir::new().unwrap();
+    std::fs::write(src.path().join(filename), source).unwrap();
     let config = SphinxConfig::new_defaults();
     let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
     let env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
@@ -27,7 +90,7 @@ fn object_ids(tree: &Doctree) -> Vec<String> {
 #[test]
 fn c_function_member_and_var_ids_match_upstream() {
     let source = "\
-.. c:function:: PyObject* PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems)
+.. c:function:: PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems)
 
 .. c:member:: PyObject* PyTypeObject.tp_bases
 
@@ -44,6 +107,22 @@ fn c_function_member_and_var_ids_match_upstream() {
         "c.PyTypeObject.tp_bases",
         "c.PyClass_Type",
     ] {
+        assert!(
+            ids.iter().any(|id| id == expected),
+            "missing {expected}: {ids:?}"
+        );
+    }
+}
+
+#[test]
+fn c_nested_and_anonymous_ids_match_upstream_docs() {
+    let (_src, _doctrees, mut env) = make_env(include_str!("../../sphinx/doc/usage/domains/c.rst"));
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("index").unwrap();
+
+    let ids = object_ids(&tree);
+    for expected in ["c.PyType_GenericAlloc", "c.Data.@data.a", "c.@alias.data"] {
         assert!(
             ids.iter().any(|id| id == expected),
             "missing {expected}: {ids:?}"
@@ -100,5 +179,335 @@ fn cpp_class_id_matches_upstream() {
         object_ids(&tree).iter().any(|id| id == "_CPPv46_class"),
         "expected the canonical C++ class anchor, got {:?}",
         object_ids(&tree)
+    );
+}
+
+#[test]
+fn cpp_template_and_const_member_ids_match_upstream_docs() {
+    let (_src, _doctrees, mut env) =
+        make_env(include_str!("../../sphinx/doc/usage/domains/cpp.rst"));
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("index").unwrap();
+
+    let ids = object_ids(&tree);
+    assert!(
+        !ids.iter().any(|id| id == "cpp-"),
+        "namespace-pop directives must not create anchors: {ids:?}"
+    );
+    let signatures = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                ids,
+                sig_text,
+                ..
+            } if classes.split_whitespace().any(|class| class == "cpp")
+                && (sig_text.contains("Iterator")
+                    || sig_text.contains("overload_example")
+                    || sig_text.contains("double d")
+                    || sig_text.contains("It r")
+                    || sig_text.contains("Outer")
+                    || sig_text.contains("Inner")) =>
+            {
+                let mut parents = Vec::new();
+                let mut parent = tree.node(id).parent;
+                while let Some(parent_id) = parent {
+                    if let NodeKind::ObjectDescription { sig_text, .. } = &tree.node(parent_id).kind
+                    {
+                        parents.push(sig_text.clone());
+                    }
+                    parent = tree.node(parent_id).parent;
+                }
+                Some((ids.clone(), sig_text.clone(), parents, tree.node(id).line))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for expected in [
+        "_CPPv4I0ENSt8IteratorE",
+        "_CPPv4NSt8Iterator1rE",
+        "_CPPv4NK16overload_example1C1fEd",
+        "_CPPv4I0EN7Wrapper5OuterE",
+        "_CPPv4I0EN7Wrapper5Outer5InnerE",
+        "_CPPv4IE5OuterIiE",
+        "_CPPv4IEN5OuterIiE5InnerIbEE",
+        "_CPPv4I0E5OuterIP1TE",
+    ] {
+        assert!(
+            ids.iter().any(|id| id == expected),
+            "missing {expected}: {ids:?}; signatures: {signatures:?}"
+        );
+    }
+
+    let member_links = (0..tree.nodes_len())
+        .filter(|&id| {
+            matches!(
+                &tree.node(id).kind,
+                NodeKind::Reference { refuri, .. } if refuri == "#_CPPv4NSt8Iterator1rE"
+            )
+        })
+        .count();
+    assert_eq!(member_links, 4, "C++ expression roles should resolve");
+}
+
+#[test]
+fn c_function_parameter_references_link_to_the_function_anchor() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-c/function_param_target.rst");
+    let (_src, _doctrees, mut env) = make_env_with_file("function_param_target.rst", source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("function_param_target").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "function_param_target");
+
+    let linked_references = (0..tree.nodes_len())
+        .filter(|&id| {
+            matches!(
+                &tree.node(id).kind,
+                NodeKind::Reference { refuri, .. }
+                    if refuri == "#c.function_param_target.f"
+            )
+        })
+        .count();
+    assert_eq!(linked_references, 2, "{}", docutilsrs::pseudo_xml(&tree));
+    assert!(
+        env.c_domain
+            .objects
+            .contains_key(&("functionParam".into(), "i".into()))
+    );
+}
+
+#[test]
+fn cpp_local_class_xref_and_domain_data_survive_persistence() {
+    let source = ".. cpp:class:: Widget\n\nSee :cpp:class:`Widget`.\n";
+    let (src, doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("index").unwrap();
+    let class_uri = "#_CPPv46Widget";
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Reference { refuri, .. } if refuri == class_uri
+        )),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+
+    let serialized = serde_json::to_vec(&env.to_persisted()).unwrap();
+    let persisted: sphinxdocrs::environment::EnvPersisted =
+        serde_json::from_slice(&serialized).unwrap();
+    let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+    let mut restored = BuildEnvironment::new(
+        SphinxConfig::new_defaults(),
+        project,
+        src.path(),
+        doctrees.path(),
+    );
+    restored.apply_persisted(persisted);
+    assert!(
+        restored
+            .cpp_domain
+            .objects
+            .contains_key(&("class".into(), "Widget".into()))
+    );
+}
+
+#[test]
+fn cpp_qualified_xrefs_do_not_match_unrelated_nested_names() {
+    let source = "\
+.. cpp:class:: Outer
+   :no-contents-entry:
+
+   .. cpp:class:: Inner
+      :no-contents-entry:
+
+See :cpp:class:`Outer::Inner`.
+See :cpp:class:`Unknown::Inner`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Reference { refuri, .. } if refuri == "#_CPPv4N5Outer5InnerE"
+        )),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Inline { classes }
+                if classes.starts_with("xref ")
+                    && tree.node(id).children.iter().any(|&child| matches!(
+                        &tree.node(child).kind,
+                        NodeKind::Text(text) if text == "Unknown::Inner"
+                    ))
+        )),
+        "unrelated qualified names must remain unresolved: {}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
+fn c_intersphinx_role_links_match_upstream_inventory_aliases() {
+    let entries = [
+        ("_enum", "c:enum", "index.html#c.$"),
+        ("_enum._enumerator", "c:enumerator", "index.html#c.$"),
+        ("_enumerator", "c:enumerator", "index.html#c._enum.$"),
+        ("_function", "c:function", "index.html#c.$"),
+        ("_functionParam", "c:function", "index.html#c.$"),
+        (
+            "_functionParam.param",
+            "c:functionParam",
+            "index.html#c._functionParam",
+        ),
+        ("_macro", "c:macro", "index.html#c.$"),
+        ("_member", "c:member", "index.html#c.$"),
+        ("_struct", "c:struct", "index.html#c.$"),
+        ("_type", "c:type", "index.html#c.$"),
+        ("_union", "c:union", "index.html#c.$"),
+        ("_var", "c:member", "index.html#c.$"),
+    ]
+    .map(|(name, item_type, uri)| InventoryEntry {
+        name: name.into(),
+        item_type: item_type.into(),
+        priority: 1,
+        uri: uri.into(),
+        display_name: "-".into(),
+    });
+    let source = include_str!("../../sphinx/tests/roots/test-domain-c-intersphinx/index.rst");
+    let (_src, _doctrees, mut env) =
+        make_env_with_inventory("index.rst", source, "C Intersphinx Test", &entries);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+    let member_uri = "https://localhost/intersphinx/index.html#c._member";
+    let member_links = (0..tree.nodes_len())
+        .filter(|&id| {
+            matches!(
+                &tree.node(id).kind,
+                NodeKind::Reference { refuri, .. } if refuri == member_uri
+            )
+        })
+        .count();
+    assert_eq!(member_links, 4, "{}", docutilsrs::pseudo_xml(&tree));
+}
+
+#[test]
+fn cpp_intersphinx_role_links_match_upstream_inventory_aliases() {
+    let entries = [
+        ("_class", "cpp:class", "index.html#_CPPv46$"),
+        ("_concept", "cpp:concept", "index.html#_CPPv4I0E8$"),
+        (
+            "_concept::T",
+            "cpp:templateParam",
+            "index.html#_CPPv4I0E8_concept",
+        ),
+        ("_enum", "cpp:enum", "index.html#_CPPv45$"),
+        (
+            "_enum::_enumerator",
+            "cpp:enumerator",
+            "index.html#_CPPv4N5_enum11_enumeratorE",
+        ),
+        ("_enumClass", "cpp:enum", "index.html#_CPPv410$"),
+        ("_enumStruct", "cpp:enum", "index.html#_CPPv411$"),
+        (
+            "_enumStruct::_scopedEnumerator",
+            "cpp:enumerator",
+            "index.html#_CPPv4N11_enumStruct17_scopedEnumeratorE",
+        ),
+        (
+            "_enumerator",
+            "cpp:enumerator",
+            "index.html#_CPPv4N5_enum11_enumeratorE",
+        ),
+        ("_function", "cpp:function", "index.html#_CPPv49_functionv"),
+        (
+            "_functionParam",
+            "cpp:function",
+            "index.html#_CPPv414_functionParami",
+        ),
+        (
+            "_functionParam::param",
+            "cpp:functionParam",
+            "index.html#_CPPv414_functionParami",
+        ),
+        ("_member", "cpp:member", "index.html#_CPPv47$"),
+        ("_struct", "cpp:class", "index.html#_CPPv47$"),
+        (
+            "_templateParam",
+            "cpp:function",
+            "index.html#_CPPv4I0E14_templateParamvv",
+        ),
+        (
+            "_templateParam::TParam",
+            "cpp:templateParam",
+            "index.html#_CPPv4I0E14_templateParamvv",
+        ),
+        ("_type", "cpp:type", "index.html#_CPPv45$"),
+        ("_union", "cpp:union", "index.html#_CPPv46$"),
+        ("_var", "cpp:member", "index.html#_CPPv44$"),
+    ]
+    .map(|(name, item_type, uri)| InventoryEntry {
+        name: name.into(),
+        item_type: item_type.into(),
+        priority: 1,
+        uri: uri.into(),
+        display_name: "-".into(),
+    });
+    let source = format!(
+        "{}\nSee :cpp:templateParam:`_templateParam::TParam`.\n",
+        include_str!("../../sphinx/tests/roots/test-domain-cpp-intersphinx/index.rst")
+    );
+    let (_src, _doctrees, mut env) =
+        make_env_with_inventory("index.rst", &source, "C++ Intersphinx Test", &entries);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+    let class_uri = "https://localhost/intersphinx/index.html#_CPPv46_class";
+    let class_links = (0..tree.nodes_len())
+        .filter(|&id| {
+            matches!(
+                &tree.node(id).kind,
+                NodeKind::Reference { refuri, .. } if refuri == class_uri
+            )
+        })
+        .count();
+    assert_eq!(class_links, 5, "{}", docutilsrs::pseudo_xml(&tree));
+    let template_parameter_uri =
+        "https://localhost/intersphinx/index.html#_CPPv4I0E14_templateParamvv";
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Reference { refuri, .. } if refuri == template_parameter_uri
+        )),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
     );
 }

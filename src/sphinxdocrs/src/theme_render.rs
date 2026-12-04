@@ -813,6 +813,13 @@ fn local_toc_from_doctree(
                 continue;
             }
             let entry = match &node.kind {
+                docutilsrs::doctree::NodeKind::ObjectDescription {
+                    no_contents_entry: true,
+                    ..
+                } => {
+                    entries.extend(sections(tree, id, docname, level, document_title));
+                    continue;
+                }
                 docutilsrs::doctree::NodeKind::Section { ids, .. } => {
                     let Some(title) = node.children.iter().find_map(|&child| {
                         let title_node = tree.node(child);
@@ -2601,6 +2608,26 @@ mod tests {
             "got: {titles:?}"
         );
         assert!(!titles.contains(&"--example"), "got: {titles:?}");
+    }
+
+    #[test]
+    fn local_toc_omits_objects_marked_no_contents_entry() {
+        let doctree = docutilsrs::parse_rst_with_options(
+            ".. cpp:class:: Widget\n   :no-contents-entry:\n   :no-index-entry:\n",
+            "usage/domains/cpp",
+            docutilsrs::TitlePromotion::Preserve,
+        );
+        assert!(
+            (0..doctree.nodes_len()).any(|id| matches!(
+                &doctree.node(id).kind,
+                docutilsrs::doctree::NodeKind::ObjectDescription { ids, .. } if !ids.is_empty()
+            )),
+            "the declaration remains linkable"
+        );
+        assert!(
+            local_toc_from_doctree(Some(&doctree), "usage/domains/cpp").is_empty(),
+            "no-contents-entry declarations must not appear in the local TOC"
+        );
     }
 
     #[test]

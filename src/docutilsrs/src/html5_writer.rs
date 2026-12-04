@@ -618,6 +618,7 @@ fn emit_enter(
             sig_text,
             signature_references,
             source_link,
+            ..
         } => {
             if classes.is_empty() {
                 out.push_str("<dl>");

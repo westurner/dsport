@@ -303,14 +303,16 @@ pub fn scan_event_names(source: &str) -> Vec<String> {
 /// title + target; otherwise `content` is the target verbatim.
 ///
 /// **Accepted deviation:** only roles this port resolves are recognized
-/// (`ref`, `doc`, `term`, `numref`, `keyword`; any `rst:*` role; the `py`
-/// domain's `func`/`class`/`meth`/`classmethod`/`staticmethod`/`attr`/
-/// `data`/`exc`/`mod`/`obj`; the `js` domain's `func`/`class`/`meth`/
-/// `attr`/`data`/`mod`); other domain-prefixed or unprefixed roles
-/// (`:option:`, custom roles, ...) are not yet collected — extend the
-/// `KNOWN_*_REFTYPES` lists here as more domains land.
+/// (`ref`, `doc`, `term`, `numref`, `keyword`, `confval`, `any`; any
+/// `rst:*` role; the `py` domain's `func`/`class`/`meth`/`classmethod`/
+/// `staticmethod`/`attr`/`data`/`exc`/`mod`/`obj`; the `js` domain's
+/// `func`/`class`/`meth`/`attr`/`data`/`mod`; and the currently supported
+/// C/C++ object roles); other roles (`:option:`, custom roles, ...) are
+/// not yet collected — extend the `KNOWN_*_REFTYPES` lists as more domains
+/// land.
 pub fn scan_xref_roles(source: &str) -> Vec<PendingXref> {
-    const KNOWN_STD_REFTYPES: &[&str] = &["ref", "doc", "term", "numref", "keyword", "confval"];
+    const KNOWN_STD_REFTYPES: &[&str] =
+        &["ref", "doc", "term", "numref", "keyword", "confval", "any"];
     const KNOWN_PY_REFTYPES: &[&str] = &[
         "func",
         "class",
@@ -324,6 +326,38 @@ pub fn scan_xref_roles(source: &str) -> Vec<PendingXref> {
         "obj",
     ];
     const KNOWN_JS_REFTYPES: &[&str] = &["func", "class", "meth", "attr", "data", "mod"];
+    const KNOWN_C_REFTYPES: &[&str] = &[
+        "data",
+        "enum",
+        "enumerator",
+        "expr",
+        "func",
+        "function",
+        "macro",
+        "member",
+        "struct",
+        "texpr",
+        "type",
+        "union",
+        "var",
+    ];
+    const KNOWN_CPP_REFTYPES: &[&str] = &[
+        "any",
+        "class",
+        "concept",
+        "enum",
+        "enumerator",
+        "expr",
+        "func",
+        "function",
+        "member",
+        "struct",
+        "templateparam",
+        "texpr",
+        "type",
+        "union",
+        "var",
+    ];
     let mut out = Vec::new();
     for (line_idx, line) in source.lines().enumerate() {
         let bytes = line.as_bytes();
@@ -335,14 +369,16 @@ pub fn scan_xref_roles(source: &str) -> Vec<PendingXref> {
             let start = cursor + colon;
             if let Some((role, content, end)) = try_match_role_at(line, start) {
                 let (domain, reftype) = match role.split_once(':') {
-                    Some((d, r)) => (d.to_string(), r.to_string()),
-                    None => ("std".to_string(), role.clone()),
+                    Some((d, r)) => (d.to_ascii_lowercase(), r.to_ascii_lowercase()),
+                    None => ("std".to_string(), role.to_ascii_lowercase()),
                 };
                 let recognized = match domain.as_str() {
                     "std" => KNOWN_STD_REFTYPES.contains(&reftype.as_str()),
                     "rst" => true,
                     "py" => KNOWN_PY_REFTYPES.contains(&reftype.as_str()),
                     "js" => KNOWN_JS_REFTYPES.contains(&reftype.as_str()),
+                    "c" => KNOWN_C_REFTYPES.contains(&reftype.as_str()),
+                    "cpp" => KNOWN_CPP_REFTYPES.contains(&reftype.as_str()),
                     _ => false,
                 };
                 if recognized {
@@ -910,6 +946,26 @@ mod tests {
         assert_eq!(xrefs[0].domain, "rst");
         assert_eq!(xrefs[0].reftype, "dir");
         assert_eq!(xrefs[0].target, "toctree");
+    }
+
+    #[test]
+    fn scan_xref_roles_c_and_cpp_domains() {
+        let src = "See :any:`object`, :c:func:`c_function`, :cpp:any:`CppType`, and :cpp:templateParam:`T`.\n";
+        let xrefs = scan_xref_roles(src);
+
+        assert_eq!(xrefs.len(), 4);
+        assert_eq!(
+            xrefs
+                .iter()
+                .map(|xref| (xref.domain.as_str(), xref.reftype.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("std", "any"),
+                ("c", "func"),
+                ("cpp", "any"),
+                ("cpp", "templateparam"),
+            ]
+        );
     }
 
     #[test]

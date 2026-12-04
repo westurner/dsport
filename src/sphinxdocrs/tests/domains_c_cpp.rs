@@ -252,6 +252,101 @@ fn cpp_template_and_const_member_ids_match_upstream_docs() {
 }
 
 #[test]
+fn cpp_arbitrary_overload_xref_selects_first_matching_declaration() {
+    let source = "\
+.. cpp:namespace-push:: overload_example
+.. cpp:class:: C
+   :no-contents-entry:
+   :no-index-entry:
+
+   .. cpp:function:: void f(double d) const
+      :no-contents-entry:
+      :no-index-entry:
+   .. cpp:function:: void f()
+      :no-contents-entry:
+      :no-index-entry:
+
+Arbitrary overload: :cpp:func:`C::f`
+Also arbitrary overload: :cpp:func:`C::f()`
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        links
+            .iter()
+            .filter(|&&link| link == "#_CPPv4NK16overload_example1C1fEd")
+            .count(),
+        2,
+        "both arbitrary overload spellings should target the first declaration: {links:?}"
+    );
+}
+
+#[test]
+fn cpp_function_signature_xrefs_select_matching_overloads() {
+    let source = "\
+.. cpp:namespace-push:: overload_example
+.. cpp:class:: C
+   :no-contents-entry:
+   :no-index-entry:
+
+   .. cpp:function:: void f(double d) const
+      :no-contents-entry:
+      :no-index-entry:
+   .. cpp:function:: void f(double d)
+      :no-contents-entry:
+      :no-index-entry:
+   .. cpp:function:: void f(int i)
+      :no-contents-entry:
+      :no-index-entry:
+   .. cpp:function:: void f()
+      :no-contents-entry:
+      :no-index-entry:
+
+Exact overloads:
+:cpp:func:`void C::f()`,
+:cpp:func:`void C::f(int)`,
+:cpp:func:`void C::f(double)`,
+:cpp:func:`void C::f(double) const`
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for anchor in [
+        "#_CPPv4N16overload_example1C1fEv",
+        "#_CPPv4N16overload_example1C1fEi",
+        "#_CPPv4N16overload_example1C1fEd",
+        "#_CPPv4NK16overload_example1C1fEd",
+    ] {
+        assert!(
+            links.contains(&anchor),
+            "expected the matching overload anchor {anchor}: {links:?}\n{}",
+            docutilsrs::pseudo_xml(&tree)
+        );
+    }
+}
+
+#[test]
 fn cpp_template_introduction_ids_match_upstream() {
     let source = "\
 .. cpp:function:: std::Iterator{It} void advance(It &it)
@@ -396,6 +491,40 @@ An expression: :c:expr:`a * f(a)` (or as text: :c:texpr:`a * f(a)`).
         links.iter().filter(|uri| **uri == "#c.f").count(),
         2,
         "C expression roles should link function identifiers"
+    );
+}
+
+#[test]
+fn cpp_expression_roles_link_each_declared_identifier() {
+    let source = "\
+.. cpp:var:: int a
+
+.. cpp:function:: int f(int i)
+
+Expression: :cpp:expr:`a * f(a)`. Text expression: :cpp:texpr:`a * f(a)`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        links.iter().filter(|uri| **uri == "#_CPPv41a").count(),
+        4,
+        "C++ expression roles should link each variable occurrence"
+    );
+    assert_eq!(
+        links.iter().filter(|uri| **uri == "#_CPPv41fi").count(),
+        2,
+        "C++ expression roles should link function identifiers"
     );
 }
 

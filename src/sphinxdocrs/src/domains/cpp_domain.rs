@@ -7,12 +7,22 @@ use serde::{Deserialize, Serialize};
 use super::{Domain, ObjectEntry, XrefTarget};
 use crate::environment::BuildEnvironment;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CppFunctionOverload {
+    names: Vec<String>,
+    docname: String,
+    anchor: String,
+    signature: String,
+}
+
 /// C++ declarations and function parameters registered by the read phase.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CPPDomain {
     /// `(objtype, fullname) -> (docname, anchor, signature)`.
     #[serde(with = "crate::domains::tuple_key_map")]
     pub objects: HashMap<(String, String), (String, String, String)>,
+    #[serde(default)]
+    function_overloads: Vec<CppFunctionOverload>,
 }
 
 impl CPPDomain {
@@ -28,10 +38,15 @@ impl CPPDomain {
         anchor: impl Into<String>,
         signature: impl Into<String>,
     ) {
-        self.objects.insert(
-            (objtype.into(), fullname.into()),
-            (docname.into(), anchor.into(), signature.into()),
-        );
+        let objtype = objtype.into();
+        let key = (objtype.clone(), fullname.into());
+        let value = (docname.into(), anchor.into(), signature.into());
+        if objtype == "function" {
+            // An unqualified overload reference selects the first declaration.
+            self.objects.entry(key).or_insert(value);
+        } else {
+            self.objects.insert(key, value);
+        }
     }
 
     /// Register declarations and parameter targets from parsed C++ signatures.
@@ -63,15 +78,9 @@ impl CPPDomain {
                 continue;
             };
             let qualified_name = cpp_qualified_name(tree, id, name);
-            self.note_object(
-                objtype,
-                qualified_name.clone(),
-                docname,
-                ids.clone(),
-                sig_text.clone(),
-            );
+            let mut names = vec![qualified_name.clone()];
             if qualified_name != name {
-                self.note_object(objtype, name, docname, ids.clone(), sig_text.clone());
+                names.push(name.to_string());
             }
             if !name.starts_with('@') {
                 let without_anonymous_scopes = qualified_name
@@ -79,15 +88,25 @@ impl CPPDomain {
                     .filter(|part| !part.starts_with('@'))
                     .collect::<Vec<_>>()
                     .join("::");
-                if without_anonymous_scopes != qualified_name {
-                    self.note_object(
-                        objtype,
-                        without_anonymous_scopes,
-                        docname,
-                        ids.clone(),
-                        sig_text.clone(),
-                    );
+                if without_anonymous_scopes != qualified_name
+                    && !names.contains(&without_anonymous_scopes)
+                {
+                    names.push(without_anonymous_scopes);
                 }
+            }
+            if objtype == "function" {
+                let overload = CppFunctionOverload {
+                    names: names.clone(),
+                    docname: docname.to_string(),
+                    anchor: ids.clone(),
+                    signature: sig_text.clone(),
+                };
+                if !self.function_overloads.contains(&overload) {
+                    self.function_overloads.push(overload);
+                }
+            }
+            for name in names {
+                self.note_object(objtype, name, docname, ids.clone(), sig_text.clone());
             }
             if objtype != "function" {
                 continue;
@@ -156,6 +175,38 @@ impl CPPDomain {
             }
         }
         None
+    }
+
+    fn lookup_function(&self, target: &str) -> Option<(String, String)> {
+        if let Some(requested) = parse_cpp_function_signature(target)
+            && requested.is_signature
+        {
+            return self.function_overloads.iter().find_map(|overload| {
+                let name_matches = overload.names.iter().any(|name| {
+                    name == &requested.name
+                        || name
+                            .strip_suffix(&requested.name)
+                            .is_some_and(|prefix| prefix.ends_with("::"))
+                });
+                if !name_matches {
+                    return None;
+                }
+                let declaration = overload.signature.strip_prefix("cpp:function ")?;
+                let candidate = parse_cpp_function_signature(declaration)?;
+                (candidate.name
+                    == requested
+                        .name
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or(&requested.name)
+                    && candidate.parameters == requested.parameters
+                    && candidate.qualifiers == requested.qualifiers)
+                    .then(|| (overload.docname.clone(), overload.anchor.clone()))
+            });
+        }
+
+        let target = target.strip_suffix("()").unwrap_or(target).trim_end();
+        self.lookup(&["function"], target)
     }
 }
 
@@ -253,6 +304,130 @@ fn strip_template_parameter_prefixes(target: &str) -> String {
     target.to_string()
 }
 
+struct ParsedCppFunctionSignature {
+    name: String,
+    parameters: Vec<String>,
+    qualifiers: String,
+    is_signature: bool,
+}
+
+fn parse_cpp_function_signature(signature: &str) -> Option<ParsedCppFunctionSignature> {
+    let signature = signature.trim();
+    let open = signature.find('(')?;
+    let close = matching_cpp_parenthesis(signature, open)?;
+    let name = signature[..open]
+        .split_whitespace()
+        .last()?
+        .trim()
+        .to_string();
+    let parameters = split_cpp_parameters(&signature[open + 1..close])
+        .into_iter()
+        .map(normalize_cpp_parameter)
+        .collect::<Vec<_>>();
+    let parameters = if parameters.len() == 1 && parameters[0] == "void" {
+        Vec::new()
+    } else {
+        parameters
+    };
+    let qualifiers = signature[close + 1..]
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>();
+    let is_signature = signature[..open].split_whitespace().count() > 1
+        || !parameters.is_empty()
+        || !qualifiers.is_empty();
+    Some(ParsedCppFunctionSignature {
+        name,
+        parameters,
+        qualifiers,
+        is_signature,
+    })
+}
+
+fn matching_cpp_parenthesis(source: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (offset, character) in source[open..].char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(open + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn split_cpp_parameters(parameters: &str) -> Vec<&str> {
+    if parameters.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut result = Vec::new();
+    let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
+    let mut start = 0;
+    for (index, character) in parameters.char_indices() {
+        match character {
+            '<' => angle += 1,
+            '>' => angle = angle.saturating_sub(1),
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            ',' if angle == 0 && paren == 0 && bracket == 0 && brace == 0 => {
+                result.push(parameters[start..index].trim());
+                start = index + character.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    result.push(parameters[start..].trim());
+    result
+}
+
+fn normalize_cpp_parameter(parameter: &str) -> String {
+    const TYPE_WORDS: &[&str] = &[
+        "auto", "bool", "char", "char8_t", "char16_t", "char32_t", "double", "float", "int",
+        "long", "short", "signed", "unsigned", "void", "wchar_t",
+    ];
+
+    let parameter = parameter.split('=').next().unwrap_or(parameter).trim();
+    let mut words = parameter
+        .split_whitespace()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if words.len() > 1 {
+        let last = words.last().cloned().unwrap_or_default();
+        let pointer_prefix = last
+            .chars()
+            .take_while(|ch| matches!(ch, '*' | '&'))
+            .count();
+        let candidate = &last[pointer_prefix..];
+        let is_identifier = candidate
+            .chars()
+            .next()
+            .is_some_and(|ch| ch == '_' || ch.is_ascii_alphabetic())
+            && candidate
+                .chars()
+                .all(|ch| ch == '_' || ch.is_ascii_alphanumeric());
+        if is_identifier && !TYPE_WORDS.contains(&candidate) {
+            words.pop();
+            if pointer_prefix > 0 {
+                if let Some(previous) = words.last_mut() {
+                    previous.push_str(&last[..pointer_prefix]);
+                } else {
+                    words.push(last[..pointer_prefix].to_string());
+                }
+            }
+        }
+    }
+    words.concat()
+}
+
 impl Domain for CPPDomain {
     fn name(&self) -> &'static str {
         "cpp"
@@ -343,7 +518,11 @@ impl Domain for CPPDomain {
             "any" => all_types,
             _ => &[][..],
         };
-        let (docname, anchor) = self.lookup(objtypes, target)?;
+        let (docname, anchor) = if matches!(reftype, "func" | "function") {
+            self.lookup_function(target)?
+        } else {
+            self.lookup(objtypes, target)?
+        };
         Some(XrefTarget {
             docname,
             anchor,
@@ -366,5 +545,18 @@ impl Domain for CPPDomain {
 
     fn clear_doc(&mut self, docname: &str) {
         self.objects.retain(|_, (owner, _, _)| owner != docname);
+        self.function_overloads
+            .retain(|overload| overload.docname != docname);
+        for overload in self.function_overloads.clone() {
+            for name in overload.names {
+                self.note_object(
+                    "function",
+                    name,
+                    overload.docname.clone(),
+                    overload.anchor.clone(),
+                    overload.signature.clone(),
+                );
+            }
+        }
     }
 }

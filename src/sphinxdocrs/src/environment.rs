@@ -3037,13 +3037,25 @@ impl BuildEnvironment {
                 Some(rest) => (rest.to_string(), true),
                 None => (raw_target.clone(), false),
             };
-            if domain == "c" && matches!(reftype.as_str(), "expr" | "texpr") {
-                let resolved_identifiers = c_expression_identifier_ranges(&content)
+            if matches!(domain.as_str(), "c" | "cpp")
+                && matches!(reftype.as_str(), "expr" | "texpr")
+            {
+                let identifier_ranges = if domain == "cpp" {
+                    cpp_expression_identifier_ranges(&content)
+                } else {
+                    c_expression_identifier_ranges(&content)
+                };
+                let resolved_identifiers = identifier_ranges
                     .into_iter()
                     .filter_map(|(start, end)| {
-                        self.c_domain
-                            .resolve_xref(self, docname, "any", &content[start..end])
-                            .map(|target| (start, end, target))
+                        let identifier = &content[start..end];
+                        let target = if domain == "cpp" {
+                            self.cpp_domain
+                                .resolve_xref(self, docname, "any", identifier)
+                        } else {
+                            self.c_domain.resolve_xref(self, docname, "any", identifier)
+                        }?;
+                        Some((start, end, target))
                     })
                     .collect::<Vec<_>>();
                 if !resolved_identifiers.is_empty() {
@@ -3054,7 +3066,7 @@ impl BuildEnvironment {
                     tree.set_kind(
                         id,
                         NodeKind::Inline {
-                            classes: format!("c-{reftype} sig sig-inline c"),
+                            classes: format!("{domain}-{reftype} sig sig-inline {domain}"),
                         },
                     );
                     let mut cursor = 0;
@@ -3082,10 +3094,7 @@ impl BuildEnvironment {
                                 classes: "reference internal".to_string(),
                             },
                         );
-                        tree.append(
-                            reference,
-                            NodeKind::Text(content[start..end].to_string()),
-                        );
+                        tree.append(reference, NodeKind::Text(content[start..end].to_string()));
                         cursor = end;
                     }
                     if cursor < content.len() {
@@ -3918,6 +3927,37 @@ fn sphinx_myst_roles(registered_roles: &HashSet<String>) -> Vec<String> {
         .collect::<Vec<_>>();
     roles.extend(registered_roles.iter().cloned());
     roles
+}
+
+fn cpp_expression_identifier_ranges(expression: &str) -> Vec<(usize, usize)> {
+    let bytes = expression.as_bytes();
+    let mut ranges = Vec::new();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        if !matches!(bytes[cursor], b'_' | b'a'..=b'z' | b'A'..=b'Z') {
+            cursor += 1;
+            continue;
+        }
+        let start = cursor;
+        loop {
+            while cursor < bytes.len()
+                && matches!(bytes[cursor], b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9')
+            {
+                cursor += 1;
+            }
+            if cursor + 2 < bytes.len()
+                && bytes[cursor] == b':'
+                && bytes[cursor + 1] == b':'
+                && matches!(bytes[cursor + 2], b'_' | b'a'..=b'z' | b'A'..=b'Z')
+            {
+                cursor += 2;
+                continue;
+            }
+            break;
+        }
+        ranges.push((start, cursor));
+    }
+    ranges
 }
 
 fn shorten_xref_target(target: &str, domain: &str) -> String {

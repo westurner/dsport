@@ -651,12 +651,23 @@ fn render_annotation(annotation: &Expr) -> String {
 pub fn signature_type_references(signature: &str) -> Vec<SignatureTypeReference> {
     fn collect(
         expression: &Expr,
-        base_offset: usize,
+        source: &str,
+        range_base: usize,
+        source_base: usize,
+        allow_forward_ref: bool,
         references: &mut Vec<SignatureTypeReference>,
     ) {
         let range = expression.range();
-        let start = range.start().to_usize().saturating_sub(base_offset);
-        let end = range.end().to_usize().saturating_sub(base_offset);
+        let start = range
+            .start()
+            .to_usize()
+            .saturating_sub(range_base)
+            .saturating_add(source_base);
+        let end = range
+            .end()
+            .to_usize()
+            .saturating_sub(range_base)
+            .saturating_add(source_base);
         match expression {
             Expr::Name(name) => references.push(SignatureTypeReference {
                 start,
@@ -676,25 +687,105 @@ pub fn signature_type_references(signature: &str) -> Vec<SignatureTypeReference>
                 target: render_expr(expression),
                 reftype: "class".to_string(),
             }),
+            Expr::StringLiteral(literal) if allow_forward_ref => {
+                let value = literal.value.to_str().to_string();
+                let Some(literal_source) = source.get(start..end) else {
+                    return;
+                };
+                let Some(value_offset) = literal_source.find(value.as_str()) else {
+                    return;
+                };
+                let annotation_prefix = "def __annotation(value: ";
+                let wrapped = format!("{annotation_prefix}{value}): pass");
+                let Ok(parsed) = parse_module(&wrapped) else {
+                    return;
+                };
+                let Some(Stmt::FunctionDef(function)) = parsed.suite().first() else {
+                    return;
+                };
+                let Some(annotation) = function.parameters.args[0].parameter.annotation() else {
+                    return;
+                };
+                collect(
+                    annotation,
+                    source,
+                    annotation_prefix.len(),
+                    start + value_offset,
+                    true,
+                    references,
+                );
+            }
+            Expr::StringLiteral(_) => {}
             Expr::Subscript(subscript) => {
-                collect(&subscript.value, base_offset, references);
-                collect(&subscript.slice, base_offset, references);
+                collect(
+                    &subscript.value,
+                    source,
+                    range_base,
+                    source_base,
+                    allow_forward_ref,
+                    references,
+                );
+                let is_literal =
+                    render_expr(&subscript.value).rsplit('.').next() == Some("Literal");
+                collect(
+                    &subscript.slice,
+                    source,
+                    range_base,
+                    source_base,
+                    allow_forward_ref && !is_literal,
+                    references,
+                );
             }
             Expr::Tuple(tuple) => {
                 for element in &tuple.elts {
-                    collect(element, base_offset, references);
+                    collect(
+                        element,
+                        source,
+                        range_base,
+                        source_base,
+                        allow_forward_ref,
+                        references,
+                    );
                 }
             }
             Expr::List(list) => {
                 for element in &list.elts {
-                    collect(element, base_offset, references);
+                    collect(
+                        element,
+                        source,
+                        range_base,
+                        source_base,
+                        allow_forward_ref,
+                        references,
+                    );
                 }
             }
             Expr::BinOp(binary) => {
-                collect(&binary.left, base_offset, references);
-                collect(&binary.right, base_offset, references);
+                collect(
+                    &binary.left,
+                    source,
+                    range_base,
+                    source_base,
+                    allow_forward_ref,
+                    references,
+                );
+                collect(
+                    &binary.right,
+                    source,
+                    range_base,
+                    source_base,
+                    allow_forward_ref,
+                    references,
+                );
             }
-            Expr::UnaryOp(unary) => collect(&unary.operand, base_offset, references),
+            Expr::UnaryOp(unary) => collect(
+                &unary.operand,
+                source,
+                range_base,
+                source_base,
+                allow_forward_ref,
+                references,
+            ),
             _ => {}
         }
     }
@@ -722,7 +813,14 @@ pub fn signature_type_references(signature: &str) -> Vec<SignatureTypeReference>
     let mut references = Vec::new();
     let mut add_parameter = |parameter: &ruff_python_ast::Parameter| {
         if let Some(annotation) = parameter.annotation() {
-            collect(annotation, prefix.len(), &mut references);
+            collect(
+                annotation,
+                signature,
+                prefix.len(),
+                0,
+                true,
+                &mut references,
+            );
         }
     };
     for parameter in function
@@ -736,16 +834,30 @@ pub fn signature_type_references(signature: &str) -> Vec<SignatureTypeReference>
     }
     if let Some(vararg) = &function.parameters.vararg {
         if let Some(annotation) = vararg.annotation.as_deref() {
-            collect(annotation, prefix.len(), &mut references);
+            collect(
+                annotation,
+                signature,
+                prefix.len(),
+                0,
+                true,
+                &mut references,
+            );
         }
     }
     if let Some(kwarg) = &function.parameters.kwarg {
         if let Some(annotation) = kwarg.annotation.as_deref() {
-            collect(annotation, prefix.len(), &mut references);
+            collect(
+                annotation,
+                signature,
+                prefix.len(),
+                0,
+                true,
+                &mut references,
+            );
         }
     }
     if let Some(returns) = &function.returns {
-        collect(returns, prefix.len(), &mut references);
+        collect(returns, signature, prefix.len(), 0, true, &mut references);
     }
     for reference in &mut references {
         reference.start += signature_offset;
@@ -2626,6 +2738,18 @@ def callback(name: 'str', count: 'int') -> 'None':
             names,
             ["str", "Any", "tuple", "type", "Exception", "list", "Any"]
         );
+    }
+
+    #[test]
+    fn signature_type_references_find_names_in_forward_annotations() {
+        let signature = "cut_lines(pre: 'int', what: 'Sequence[str] | None' = None, literal: Literal['event'] = 'event')";
+        let references = signature_type_references(signature);
+        let names = references
+            .iter()
+            .map(|reference| &signature[reference.start..reference.end])
+            .collect::<Vec<_>>();
+
+        assert_eq!(names, ["int", "Sequence", "str", "None", "Literal"]);
     }
 
     // ── H9a static-path fallback (runtime unavailable) ───────────────────

@@ -8996,6 +8996,13 @@ chapters:
                     display_name: "-".into(),
                 },
                 crate::intersphinx::InventoryEntry {
+                    name: "int".into(),
+                    item_type: "py:class".into(),
+                    priority: 1,
+                    uri: "builtins/functions.html#int".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
                     name: "sys.path".into(),
                     item_type: "py:data".into(),
                     priority: 1,
@@ -9079,6 +9086,17 @@ chapters:
                 source_link: None,
             },
         );
+        let forward_signature = tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "py py function".into(),
+                ids: "cut_lines".into(),
+                no_contents_entry: false,
+                sig_text: "cut_lines(pre: 'int', post: 'int' = 0)".into(),
+                signature_references: Vec::new(),
+                source_link: None,
+            },
+        );
 
         env.resolve_xref_nodes(&mut tree, "index");
 
@@ -9152,6 +9170,20 @@ chapters:
                 "{target} should resolve from the nested event signature: {event_references:?}"
             );
         }
+        let forward_references = match &tree.node(forward_signature).kind {
+            NodeKind::ObjectDescription {
+                signature_references,
+                ..
+            } => signature_references,
+            _ => panic!("forward-reference signature changed node kind"),
+        };
+        assert_eq!(forward_references.len(), 2);
+        assert!(
+            forward_references.iter().all(|reference| {
+                reference.uri == "https://docs.python.org/3/builtins/functions.html#int"
+            }),
+            "quoted int annotations should resolve externally: {forward_references:?}"
+        );
     }
 
     #[test]

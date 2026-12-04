@@ -149,7 +149,7 @@ a new coverage report yet.
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
 visible text, link destinations, and heading/anchor IDs. The latest fresh
-comparison reports 131 shared pages, 99.65% visible-text overlap, 98.16% link
+comparison reports 131 shared pages, 99.65% visible-text overlap, 98.19% link
 overlap, and 98.32% heading/anchor overlap. Earlier verified builds advanced
 from 99.50% text, 95.73% links, and 93.26% anchors as case-preserving
 command-option IDs, cached intersphinx lookup, environment-variable IDs, C/C++
@@ -178,7 +178,7 @@ comparisons before broad rebuilds:
   while linking each resolvable C++ object. Add further C/C++ ID cases only
   when the source-level contract is established by upstream fixtures. Then
   resolve Python-only external inventory links
-  (`builtins.int`, `builtins.str`, and PEP references) by implementing the relevant
+  (`builtins.str` and PEP references) by implementing the relevant
   intersphinx inventory lookup/fallback; compare complete URIs, not only
   fragments.
 2. **Generated and title anchors.** Reconcile remaining `idN` links/sections,
@@ -206,7 +206,7 @@ local TOC labels, standard-option TOC exclusion, Sphinx-ordered anonymous
 target IDs, case-preserving command-option/envvar anchors, cached intersphinx
 inventories, and structured signature type spans are implemented and covered
 by focused tests. The latest fresh whole-tree diagnostic reports 131 shared
-pages at 99.65% text, 98.16% links, and 98.32% anchors; this remains below the
+pages at 99.65% text, 98.19% links, and 98.32% anchors; this remains below the
 strict 100% gate. Bare alternate RST directive signatures such as
 `automethod` now register as cross-reference targets. C++ arbitrary overload
 references select the first declaration, while full function signatures
@@ -214,8 +214,10 @@ resolve to their matching overload anchors. Both `:cpp:expr:` and
 `:cpp:texpr:` now link each resolvable identifier, matching the upstream C++
 domain example. Named external hyperlink targets with indented URI
 continuations now resolve, restoring the NumPy links on `napoleon.html`.
-Remaining gaps include builtin/PEP inventory destinations, generated/title
-anchors, and other C/C++ declarations that require the deferred H3f parser. The
+Quoted forward-reference types in autodoc signatures now resolve through
+cached inventories, closing the `builtins.int` gap. Remaining gaps include
+`builtins.str`/PEP destinations, generated/title anchors, and other C/C++
+declarations that require the deferred H3f parser. The
 `usage/domains/cpp.html` gap includes generic declaration labels and extra
 option-field content, so it requires the deferred H3f C++ domain parser rather
 than token-level cleanup.

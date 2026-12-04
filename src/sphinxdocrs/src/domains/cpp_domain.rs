@@ -73,6 +73,22 @@ impl CPPDomain {
             if qualified_name != name {
                 self.note_object(objtype, name, docname, ids.clone(), sig_text.clone());
             }
+            if !name.starts_with('@') {
+                let without_anonymous_scopes = qualified_name
+                    .split("::")
+                    .filter(|part| !part.starts_with('@'))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                if without_anonymous_scopes != qualified_name {
+                    self.note_object(
+                        objtype,
+                        without_anonymous_scopes,
+                        docname,
+                        ids.clone(),
+                        sig_text.clone(),
+                    );
+                }
+            }
             if objtype != "function" {
                 continue;
             }
@@ -265,7 +281,7 @@ impl Domain for CPPDomain {
         ][..];
         let objtypes = match reftype {
             "func" | "function" => &["function"][..],
-            "member" | "var" => &["member", "functionParam", "templateParam"][..],
+            "member" | "var" => &["member", "var", "functionParam", "templateParam"][..],
             "class" => &[
                 "class",
                 "struct",

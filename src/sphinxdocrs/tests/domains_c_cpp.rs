@@ -310,6 +310,35 @@ fn cpp_template_introduction_signatures_link_concepts() {
 }
 
 #[test]
+fn cpp_anonymous_member_xrefs_resolve_with_and_without_scope() {
+    let source = "\
+.. cpp:class:: Data
+
+   .. cpp:union:: @data
+
+      .. cpp:var:: int a
+
+Explicit: :cpp:var:`Data::@data::a`. Short: :cpp:var:`Data::a`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter(|&id| {
+            matches!(
+                &tree.node(id).kind,
+                NodeKind::Reference { refuri, .. } if refuri == "#_CPPv4N4DataUt4_data1aE"
+            )
+        })
+        .count();
+    assert_eq!(links, 2, "both C++ anonymous-member references should resolve");
+}
+
+#[test]
 fn c_function_parameter_references_link_to_the_function_anchor() {
     let source = include_str!("../../sphinx/tests/roots/test-domain-c/function_param_target.rst");
     let (_src, _doctrees, mut env) = make_env_with_file("function_param_target.rst", source);

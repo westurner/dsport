@@ -277,6 +277,39 @@ fn cpp_template_introduction_ids_match_upstream() {
 }
 
 #[test]
+fn cpp_template_introduction_signatures_link_concepts() {
+    let source = "\
+.. cpp:concept:: template<typename It> std::Iterator
+
+.. cpp:function:: std::Iterator{It} void advance(It &it)
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("index").unwrap();
+
+    let references = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                sig_text,
+                signature_references,
+                ..
+            } if classes.split_whitespace().any(|class| class == "cpp")
+                && sig_text.contains("advance") =>
+            {
+                Some((sig_text, signature_references))
+            }
+            _ => None,
+        })
+        .expect("constrained function signature should be present");
+    assert!(references.1.iter().any(|reference| {
+        &references.0[reference.start..reference.end] == "Iterator"
+            && reference.uri == "#_CPPv4I0ENSt8IteratorE"
+    }));
+}
+
+#[test]
 fn c_function_parameter_references_link_to_the_function_anchor() {
     let source = include_str!("../../sphinx/tests/roots/test-domain-c/function_param_target.rst");
     let (_src, _doctrees, mut env) = make_env_with_file("function_param_target.rst", source);

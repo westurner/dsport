@@ -2668,6 +2668,7 @@ impl BuildEnvironment {
     }
 
     fn resolve_signature_references(&self, tree: &mut Doctree, docname: &str) {
+        use crate::domains::Domain as _;
         use crate::builders::Builder as _;
         use crate::builders::html::HtmlBuilder;
         use crate::util_osutil::relative_uri;
@@ -2679,24 +2680,65 @@ impl BuildEnvironment {
                 NodeKind::ObjectDescription {
                     classes, sig_text, ..
                 } if classes.split_whitespace().any(|class| class == "py") => {
-                    Some((node_id, sig_text.clone()))
+                    Some((node_id, sig_text.clone(), "py"))
+                }
+                NodeKind::ObjectDescription {
+                    classes, sig_text, ..
+                } if classes.split_whitespace().any(|class| class == "cpp") => {
+                    Some((node_id, sig_text.clone(), "cpp"))
                 }
                 _ => None,
             })
             .collect::<Vec<_>>();
 
-        for (node_id, sig_text) in candidates {
-            let references = crate::autodoc::signature_type_references(&sig_text)
-                .into_iter()
-                .filter_map(|reference| {
-                    let local = self.resolve_local_signature_xref(
-                        docname,
-                        &reference.reftype,
-                        &reference.target,
-                    );
-                    let (uri, classes) = if let Some(target) = local {
+        for (node_id, sig_text, domain) in candidates {
+            let references = if domain == "py" {
+                crate::autodoc::signature_type_references(&sig_text)
+                    .into_iter()
+                    .filter_map(|reference| {
+                        let local = self.resolve_local_signature_xref(
+                            docname,
+                            &reference.reftype,
+                            &reference.target,
+                        );
+                        let (uri, classes) = if let Some(target) = local {
+                            let target_uri = builder.get_target_uri(&target.docname);
+                            let href = if target.docname == docname && !target.anchor.is_empty() {
+                                format!("#{}", target.anchor)
+                            } else {
+                                let relative = relative_uri(&source_uri, &target_uri);
+                                if target.anchor.is_empty() {
+                                    relative
+                                } else {
+                                    format!("{relative}#{}", target.anchor)
+                                }
+                            };
+                            (href, "reference internal".to_string())
+                        } else if let Some(target) = self.resolve_external_xref(
+                            "py",
+                            &reference.reftype,
+                            &reference.target,
+                        ) {
+                            (target.uri.clone(), "reference external".to_string())
+                        } else {
+                            return None;
+                        };
+                        Some(docutilsrs::doctree::SignatureReference {
+                            start: reference.start,
+                            end: reference.end,
+                            uri,
+                            classes,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                cpp_template_introduction_signature_reference(&sig_text)
+                    .and_then(|(start, end, target)| {
+                        let target =
+                            self.cpp_domain
+                                .resolve_xref(self, docname, "concept", &target)?;
                         let target_uri = builder.get_target_uri(&target.docname);
-                        let href = if target.docname == docname && !target.anchor.is_empty() {
+                        let uri = if target.docname == docname && !target.anchor.is_empty() {
                             format!("#{}", target.anchor)
                         } else {
                             let relative = relative_uri(&source_uri, &target_uri);
@@ -2706,22 +2748,16 @@ impl BuildEnvironment {
                                 format!("{relative}#{}", target.anchor)
                             }
                         };
-                        (href, "reference internal".to_string())
-                    } else if let Some(target) =
-                        self.resolve_external_xref("py", &reference.reftype, &reference.target)
-                    {
-                        (target.uri.clone(), "reference external".to_string())
-                    } else {
-                        return None;
-                    };
-                    Some(docutilsrs::doctree::SignatureReference {
-                        start: reference.start,
-                        end: reference.end,
-                        uri,
-                        classes,
+                        Some(docutilsrs::doctree::SignatureReference {
+                            start,
+                            end,
+                            uri,
+                            classes: "reference internal".to_string(),
+                        })
                     })
-                })
-                .collect::<Vec<_>>();
+                    .into_iter()
+                    .collect()
+            };
             if let NodeKind::ObjectDescription {
                 signature_references,
                 ..
@@ -6021,6 +6057,28 @@ fn c_expression_identifier_ranges(expression: &str) -> Vec<(usize, usize)> {
         ranges.push((start, expression.len()));
     }
     ranges
+}
+
+fn cpp_template_introduction_signature_reference(
+    signature: &str,
+) -> Option<(usize, usize, String)> {
+    let opening_brace = signature.find('{')?;
+    let prefix = signature[..opening_brace].trim_end();
+    let token_start = prefix
+        .rfind(char::is_whitespace)
+        .map_or(0, |index| index + 1);
+    let concept = &prefix[token_start..];
+    let concept_end = concept.find('<').unwrap_or(concept.len());
+    let target = concept[..concept_end].trim();
+    let name_start = target.rfind("::").map_or(0, |index| index + 2);
+    if target.is_empty() || name_start >= target.len() {
+        return None;
+    }
+    Some((
+        token_start + name_start,
+        token_start + concept_end,
+        target.to_string(),
+    ))
 }
 
 fn apply_python_docfield_transform(tree: &mut Doctree) {

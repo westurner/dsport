@@ -14,6 +14,7 @@
 //! | `sphinx.domains.rst.ReSTDomain` | [`RstDomain`] | **H3c** — `rst:directive` / `rst:role` object descriptions |
 //! | `sphinx.domains.python.PythonDomain` | [`py_domain::PyDomain`] | **H3b** — `py:module`/`function`/`class`/`method`/`attribute`/`data` |
 //! | `sphinx.domains.javascript.JavaScriptDomain` | [`js_domain::JsDomain`] | **H3e** — `js:function`/`class`/`method`/`data`/`module` |
+//! | C/C++ declaration IDs | [`crate::environment::BuildEnvironment`] | Partial — simple C IDs, C namespaces, and basic Itanium C++ IDs |
 //! | `sphinx.util.nodes.docname_join` | [`docname_join`] | resolve a `:doc:` target relative to the referring document |
 //! | `sphinx.util.nodes.process_index_entry` | [`scan::scan_index_entries`] | `.. index::` entry splitting (**H3d**/**H5e** input) |
 //!
@@ -30,10 +31,10 @@
 //! nodes are deferred until `docutilsrs` grows a structural role
 //! registry.
 //!
-//! **Deferred** (not yet ported): `c`/`cpp` domains (**H3f** —
-//! recorded as a **keep-python** decision, see the port plan §3),
-//! `:option:`/`:token:`/`:productionlist:` resolution, `numfig`-aware
-//! `:numref:` title formatting.
+//! **Deferred** (not yet ported): full C/C++ declaration parsing, namespace-aware
+//! object lookup, and external C/C++ cross-reference resolution; `:option:`/
+//! `:token:`/`:productionlist:` resolution; `numfig`-aware `:numref:` title
+//! formatting.
 
 pub mod js_domain;
 pub mod py_domain;

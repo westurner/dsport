@@ -945,6 +945,7 @@ impl BuildEnvironment {
         }?;
         apply_module_section_ids(&mut tree, source);
         apply_python_object_ids(&mut tree, source);
+        apply_c_family_object_ids(&mut tree, source);
         apply_python_docfield_transform(&mut tree);
         if self.config.smartquotes() {
             apply_smartquotes(&mut tree);
@@ -4936,6 +4937,230 @@ fn apply_python_object_ids(tree: &mut Doctree, source: &str) {
             *ids = format!("{parent_ids}.{member}");
         }
     }
+}
+
+fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {
+    let c_namespaces = c_namespace_contexts(source);
+    let mut next_c_object = 0;
+    for node_id in 0..tree.nodes_len() {
+        let (domain, object_type, signature, has_id) = match &tree.node(node_id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                ids,
+                sig_text,
+                ..
+            } => {
+                let domain = if classes.split_whitespace().any(|class| class == "cpp") {
+                    "cpp"
+                } else if classes.split_whitespace().any(|class| class == "c") {
+                    "c"
+                } else {
+                    continue;
+                };
+                (
+                    domain,
+                    classes
+                        .split_whitespace()
+                        .last()
+                        .unwrap_or_default()
+                        .to_string(),
+                    sig_text.clone(),
+                    !ids.is_empty(),
+                )
+            }
+            _ => continue,
+        };
+        let c_namespace = if domain == "c" {
+            let namespace = c_namespaces
+                .get(next_c_object)
+                .and_then(|namespace| namespace.as_deref());
+            next_c_object += 1;
+            namespace
+        } else {
+            None
+        };
+        if !has_id {
+            continue;
+        }
+
+        let Some((_, declaration)) = signature.split_once(' ') else {
+            continue;
+        };
+        let declaration = declaration.trim();
+        let is_function = object_type == "function";
+        let canonical_id = if domain == "c" {
+            c_domain_id(declaration, is_function, c_namespace)
+        } else {
+            cpp_domain_id(declaration, is_function)
+        };
+        if let Some(canonical_id) = canonical_id
+            && let NodeKind::ObjectDescription { ids, .. } = &mut tree.node_mut(node_id).kind
+        {
+            *ids = canonical_id;
+        }
+    }
+}
+
+fn c_namespace_contexts(source: &str) -> Vec<Option<String>> {
+    let mut contexts = Vec::new();
+    let mut namespace = None;
+    let mut stack = Vec::new();
+
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        let Some(directive) = trimmed.strip_prefix(".. c:") else {
+            continue;
+        };
+        let Some((name, argument)) = directive.split_once("::") else {
+            continue;
+        };
+        let argument = argument.trim();
+        match name {
+            "namespace" => {
+                namespace = (!argument.is_empty() && argument != "NULL" && argument != "0")
+                    .then(|| argument.to_string());
+            }
+            "namespace-push" => {
+                stack.push(namespace.clone());
+                namespace = (!argument.is_empty() && argument != "NULL" && argument != "0")
+                    .then(|| argument.to_string());
+            }
+            "namespace-pop" => {}
+            _ => {}
+        }
+        contexts.push(namespace.clone());
+        if name == "namespace-pop" {
+            namespace = stack.pop().unwrap_or(None);
+        }
+    }
+
+    contexts
+}
+
+fn c_domain_id(declaration: &str, is_function: bool, namespace: Option<&str>) -> Option<String> {
+    let name = if is_function {
+        declaration.split_once('(')?.0
+    } else {
+        declaration.split(['(', '=']).next()?
+    }
+    .split_whitespace()
+    .last()?;
+    let name = namespace
+        .filter(|namespace| name != *namespace && !name.starts_with(&format!("{namespace}.")))
+        .map_or_else(
+            || name.to_string(),
+            |namespace| format!("{namespace}.{name}"),
+        );
+    Some(format!("c.{name}"))
+}
+
+fn cpp_domain_id(declaration: &str, is_function: bool) -> Option<String> {
+    let (name, parameters) = if is_function {
+        let (before_parameters, parameters) = declaration.split_once('(')?;
+        let parameters = parameters.strip_suffix(')')?;
+        (
+            before_parameters.split_whitespace().last()?,
+            Some(parameters),
+        )
+    } else {
+        (
+            declaration
+                .split(['(', '='])
+                .next()?
+                .split_whitespace()
+                .last()?,
+            None,
+        )
+    };
+    if name.contains('<') || name.contains('>') || name.contains("operator") {
+        return None;
+    }
+
+    let encoded_name = cpp_encode_name(name)?;
+    let encoded_parameters = if let Some(parameters) = parameters {
+        if parameters.trim().is_empty() {
+            "v".to_string()
+        } else {
+            split_cpp_parameters(parameters)
+                .into_iter()
+                .map(cpp_encode_type)
+                .collect::<Option<Vec<_>>>()?
+                .concat()
+        }
+    } else {
+        String::new()
+    };
+    Some(format!("_CPPv4{encoded_name}{encoded_parameters}"))
+}
+
+fn cpp_encode_name(name: &str) -> Option<String> {
+    let parts = name.split("::").collect::<Vec<_>>();
+    if parts.iter().any(|part| part.is_empty()) {
+        return None;
+    }
+    let encoded = parts
+        .iter()
+        .map(|part| format!("{}{part}", part.len()))
+        .collect::<String>();
+    Some(if parts.len() == 1 {
+        encoded
+    } else {
+        format!("N{encoded}E")
+    })
+}
+
+fn split_cpp_parameters(parameters: &str) -> Vec<&str> {
+    parameters.split(',').map(str::trim).collect()
+}
+
+fn cpp_encode_type(parameter: &str) -> Option<String> {
+    let words = parameter.split_whitespace().collect::<Vec<_>>();
+    let mut type_words = words.as_slice();
+    if type_words.len() > 1 {
+        let last = type_words[type_words.len() - 1];
+        if last
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            && !matches!(
+                last,
+                "char"
+                    | "short"
+                    | "int"
+                    | "long"
+                    | "float"
+                    | "double"
+                    | "bool"
+                    | "void"
+                    | "signed"
+                    | "unsigned"
+            )
+        {
+            type_words = &type_words[..type_words.len() - 1];
+        }
+    }
+    let ty = type_words.join(" ");
+    Some(
+        match ty.as_str() {
+            "void" => "v",
+            "bool" => "b",
+            "char" => "c",
+            "signed char" => "a",
+            "unsigned char" => "h",
+            "short" | "short int" | "signed short" | "signed short int" => "s",
+            "unsigned short" | "unsigned short int" => "t",
+            "int" | "signed" | "signed int" => "i",
+            "unsigned" | "unsigned int" => "j",
+            "long" | "long int" | "signed long" | "signed long int" => "l",
+            "unsigned long" | "unsigned long int" => "m",
+            "long long" | "long long int" | "signed long long" | "signed long long int" => "x",
+            "unsigned long long" | "unsigned long long int" => "y",
+            "float" => "f",
+            "double" => "d",
+            "long double" => "e",
+            other => return cpp_encode_name(other),
+        }
+        .to_string(),
+    )
 }
 
 fn apply_python_docfield_transform(tree: &mut Doctree) {

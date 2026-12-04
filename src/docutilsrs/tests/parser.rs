@@ -564,6 +564,30 @@ fn sphinx_duplicate_section_ids_reserve_anonymous_target_ids() {
 }
 
 #[test]
+fn sphinx_named_external_targets_reserve_section_ids() {
+    let source = "Reference GitHub_.\n\n.. _GitHub: https://github.com/\n\nGitHub\n======\n";
+    let tree =
+        docutilsrs::parse_rst_for_sphinx(source, "deploying", TitlePromotion::Preserve, true);
+    let section_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Section { ids, .. } => Some(ids.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let target_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Target { ids, refuri, .. } if refuri == "https://github.com/" => {
+                Some(ids.as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(section_ids, ["id1"]);
+    assert_eq!(target_ids, ["github"]);
+}
+
+#[test]
 fn sphinx_module_directive_emits_only_its_module_anchor() {
     let tree =
         parse_rst(".. module:: sphinx.builders\n   :synopsis: Built-in builders\n\nBody text.\n");
@@ -645,7 +669,7 @@ fn standard_domain_signature_aliases_emit_peer_objects() {
 #[test]
 fn rst_directive_option_keeps_qualified_owner_in_anchor() {
     let tree = parse_rst(
-        ".. rst:directive:option:: @py:function@single-line-parameter-list\n\n.. rst:directive:option:: @toctree@class: class names\n",
+        ".. rst:directive:option:: @py:function@single-line-parameter-list\n\n.. rst:directive:: toctree\n\n   .. rst:directive:option:: @toctree@class: class names\n",
     );
     let objects: Vec<_> = (0..tree.nodes_len())
         .filter_map(|id| match &tree.node(id).kind {

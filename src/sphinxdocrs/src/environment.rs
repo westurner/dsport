@@ -2259,7 +2259,7 @@ impl BuildEnvironment {
         }
 
         for event in scan::scan_event_names(source) {
-            let labelid = crate::domains::normalize_id(&event);
+            let labelid = format!("event-{}", crate::domains::normalize_id(&event));
             self.std_domain
                 .note_object("event", event, docname, labelid);
         }
@@ -2720,6 +2720,51 @@ impl BuildEnvironment {
         // are simply never visited, which is correct — they can't match
         // `KNOWN_STD_REFTYPES` anyway.
         for id in 0..tree.nodes_len() {
+            if matches!(
+                &tree.node(id).kind,
+                NodeKind::Inline { classes } if classes == "pep-reference"
+            ) {
+                let content = flatten_text(tree, id);
+                let (target, explicit_title) = crate::domains::scan::split_phrase(&content);
+                let (number, fragment) = target
+                    .split_once('#')
+                    .map_or((target.as_str(), None), |(number, fragment)| {
+                        (number, Some(fragment))
+                    });
+                let Ok(number) = number.trim().parse::<u32>() else {
+                    continue;
+                };
+                let base_url = self
+                    .config
+                    .raw_config()
+                    .get("pep_base_url")
+                    .and_then(ConfigVal::as_str)
+                    .unwrap_or("https://peps.python.org/");
+                let mut refuri = format!("{base_url}pep-{number:04}/");
+                if let Some(fragment) = fragment {
+                    refuri.push('#');
+                    refuri.push_str(fragment);
+                }
+
+                let old_children = tree.node(id).children.clone();
+                for child in old_children {
+                    tree.detach(child);
+                }
+                tree.set_kind(
+                    id,
+                    NodeKind::Reference {
+                        name: String::new(),
+                        refuri,
+                        anonymous: false,
+                        classes: "pep reference external".to_string(),
+                    },
+                );
+                let title = explicit_title.unwrap_or_else(|| format!("PEP {number}"));
+                let strong = tree.append(id, NodeKind::Strong);
+                tree.append(strong, NodeKind::Text(title));
+                continue;
+            }
+
             // `sphinx.ext.extlinks` roles (e.g. `dudir`, `duref`) take
             // priority over the std/rst-domain dispatch below since their
             // names never collide with a domain-prefixed (`domain:reftype`)
@@ -7362,8 +7407,48 @@ chapters:
 
         assert!((0..tree.nodes_len()).any(|id| matches!(
             &tree.node(id).kind,
-            NodeKind::Reference { refuri, .. } if refuri == "#env-purge-doc"
+            NodeKind::Reference { refuri, .. } if refuri == "#event-env-purge-doc"
         )));
+    }
+
+    #[test]
+    fn pep_role_renders_padded_external_url_with_title_and_fragment() {
+        let (_tmp, mut env) = make_env_with_tempdir();
+        env.config.set(
+            "pep_base_url",
+            ConfigVal::Str("https://peps.example.test/".to_string()),
+        );
+        let source = "See :pep:`695` and :pep:`Type parameters <440#type-parameters>`.\n";
+        env.read_one_with_source("peps", source).unwrap();
+
+        let mut tree = env.get_doctree("peps").unwrap();
+        env.resolve_xref_nodes(&mut tree, "peps");
+
+        let references = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Reference {
+                    refuri, classes, ..
+                } if classes == "pep reference external" => {
+                    let strong = tree.node(id).children.first().copied()?;
+                    let title = tree.node(strong).children.first().copied()?;
+                    let NodeKind::Text(title) = &tree.node(title).kind else {
+                        return None;
+                    };
+                    Some((refuri.as_str(), title.as_str()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            references,
+            [
+                ("https://peps.example.test/pep-0695/", "PEP 695"),
+                (
+                    "https://peps.example.test/pep-0440/#type-parameters",
+                    "Type parameters",
+                ),
+            ]
+        );
     }
 
     #[test]

@@ -537,8 +537,9 @@ mod tests {
                 .lines()
                 .all(|line| line.is_empty() || line.starts_with("# "))
         );
-        let combined = commented_stat.clone()
-            + &format_source_diffs(&source, &output, &[changed], &[".rst".into()], ".txt").unwrap();
+        let diffs =
+            format_source_diffs(&source, &output, &[changed], &[".rst".into()], ".txt").unwrap();
+        let combined = commented_stat.clone() + diffs.as_str();
         assert!(combined.starts_with(&commented_stat));
         assert!(combined.contains("\n\ndiff --git a/index.rst b/index.rst"));
         assert!(combined.contains("+New."));

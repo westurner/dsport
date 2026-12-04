@@ -290,10 +290,12 @@ fn repair_duplicate_target_ids(tree: &mut Doctree) {
 
 fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) {
     let mut reserved = HashSet::new();
+    let mut ids_claimed_by_targets = HashSet::new();
     fn reserve_existing_ids(
         tree: &Doctree,
         parent: NodeId,
         reserved: &mut HashSet<String>,
+        ids_claimed_by_targets: &mut HashSet<String>,
         seen_sections: &mut HashSet<String>,
         reserve_anonymous_target_ids: bool,
     ) {
@@ -306,9 +308,18 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
             NodeKind::Target {
                 anonymous: true, ..
             } if reserve_anonymous_target_ids => {}
-            NodeKind::Target { ids, .. } | NodeKind::ObjectDescription { ids, .. }
+            NodeKind::Target {
+                ids,
+                anonymous: false,
+                ..
+            }
+            | NodeKind::ObjectDescription { ids, .. }
                 if !ids.is_empty() =>
             {
+                reserved.insert(ids.clone());
+                ids_claimed_by_targets.insert(ids.clone());
+            }
+            NodeKind::Target { ids, .. } if !ids.is_empty() => {
                 reserved.insert(ids.clone());
             }
             _ => {}
@@ -318,6 +329,7 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
                 tree,
                 child,
                 reserved,
+                ids_claimed_by_targets,
                 seen_sections,
                 reserve_anonymous_target_ids,
             );
@@ -328,6 +340,7 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
         tree,
         tree.root(),
         &mut reserved,
+        &mut ids_claimed_by_targets,
         &mut HashSet::new(),
         reserve_anonymous_target_ids,
     );
@@ -336,6 +349,7 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
         tree: &mut Doctree,
         parent: NodeId,
         reserved: &mut HashSet<String>,
+        ids_claimed_by_targets: &HashSet<String>,
         seen_sections: &mut HashSet<String>,
         next_id: &mut u32,
         reserve_anonymous_target_ids: bool,
@@ -355,18 +369,19 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
                     *ids = replacement;
                 }
             }
-            NodeKind::Section { ids, .. }
-                if !ids.is_empty() && !seen_sections.insert(ids.clone()) =>
-            {
-                let replacement = loop {
-                    let candidate = format!("id{}", *next_id);
-                    *next_id += 1;
-                    if reserved.insert(candidate.clone()) {
-                        break candidate;
+            NodeKind::Section { ids, .. } if !ids.is_empty() => {
+                let duplicate = !seen_sections.insert(ids.clone());
+                if duplicate || ids_claimed_by_targets.contains(&ids) {
+                    let replacement = loop {
+                        let candidate = format!("id{}", *next_id);
+                        *next_id += 1;
+                        if reserved.insert(candidate.clone()) {
+                            break candidate;
+                        }
+                    };
+                    if let NodeKind::Section { ids, .. } = &mut tree.node_mut(parent).kind {
+                        *ids = replacement;
                     }
-                };
-                if let NodeKind::Section { ids, .. } = &mut tree.node_mut(parent).kind {
-                    *ids = replacement;
                 }
             }
             _ => {}
@@ -377,6 +392,7 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
                 tree,
                 child,
                 reserved,
+                ids_claimed_by_targets,
                 seen_sections,
                 next_id,
                 reserve_anonymous_target_ids,
@@ -388,6 +404,7 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
         tree,
         tree.root(),
         &mut reserved,
+        &ids_claimed_by_targets,
         &mut HashSet::new(),
         &mut 1,
         reserve_anonymous_target_ids,
@@ -4087,6 +4104,8 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                         ids.strip_prefix("directive-option-"),
                     )
                 {
+                    let owner_prefix = format!("{owner}-");
+                    let option = option.strip_prefix(&owner_prefix).unwrap_or(option);
                     ids = format!("directive-option-{owner}-{option}");
                 }
                 let parent_python_class = match &tree.node(parent).kind {

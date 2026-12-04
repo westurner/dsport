@@ -150,7 +150,11 @@ The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
 visible text, link destinations, and heading/anchor IDs. The latest fresh
 comparison reports 131 shared pages, 99.65% visible-text overlap, 98.29% link
-overlap, and 98.32% heading/anchor overlap. Earlier verified builds advanced
+overlap, and 98.28% heading/anchor overlap. Duplicate named external targets
+now consume generated IDs in source order, improving link overlap from 98.25%.
+The generated-title alias on `usage/configuration.html` remains mismatched:
+Python emits `section#cpp-config` plus `span#id5`, while Rust emits
+`section#id5` plus `span#cpp-config`. Earlier verified builds advanced
 from 99.50% text, 95.73% links, and 93.26% anchors as case-preserving
 command-option IDs, cached intersphinx lookup, environment-variable IDs, C/C++
 domain resolution, and generated-anchor handling landed. This remains an
@@ -183,9 +187,11 @@ comparisons before broad rebuilds:
   gap; compare complete URIs for any remaining external-link differences.
 2. **Generated and title anchors.** Sphinx-mode footnote definitions now use
   generated `idN` IDs, and the HTML5 writer renders their back-reference links;
-  focused tests also preserve plain Docutils `footnote-N` IDs. The full docs
-  still expose footnote ID-sequencing gaps on `usage/restructuredtext/directives.html`.
-  Reconcile remaining `idN` links/sections, `module-latex`, and
+  focused tests also preserve plain Docutils `footnote-N` IDs. Repeated named
+  external targets now consume IDs in traversal order, so the footnote
+  references and definitions on `usage/restructuredtext/directives.html`
+  match Python. Reconcile the remaining generated-title alias mismatch on
+  `usage/configuration.html`, `module-latex`, and
   `the-sphinxbox-command`, plus case-sensitive `sphinx-apidoc` command-option
   IDs. Trace each mismatch to its source directive/target and preserve aliases
   where Sphinx emits both a module and title anchor. Do not key behavior to
@@ -211,13 +217,17 @@ target IDs, case-preserving command-option/envvar anchors, cached intersphinx
 inventories, and structured signature type spans are implemented and covered
 by focused tests. Sphinx-mode footnote definitions now receive generated IDs,
 and their HTML labels link back to reference IDs; plain Docutils footnote IDs
-remain unchanged. The `:rfc:` role now uses the configured base URL and
-preserves section fragments. A fresh whole-tree diagnostic reports 131 shared
-pages at 99.65% text, 98.29% links, and 98.32% anchors; this remains below the
-strict 100% gate. Bare alternate RST directive signatures such as
-`automethod` now register as cross-reference targets. C++ arbitrary overload
-references select the first declaration, while full function signatures
-resolve to their matching overload anchors. Both `:cpp:expr:` and
+remain unchanged. Duplicate named external targets now receive Docutils-style
+generated IDs in source order. The `usage/restructuredtext/directives.html`
+footnote reference and definition IDs match Python. The `:rfc:` role now uses
+the configured base URL and preserves section fragments. A fresh whole-tree
+diagnostic reports 131 shared pages at 99.65% text, 98.29% links, and 98.28%
+anchors; this remains below the strict 100% gate. The remaining title-anchor
+case on `usage/configuration.html` reverses the Python section/alias placement
+(`section#cpp-config` plus `span#id5`). Bare alternate RST directive
+signatures such as `automethod` now register as cross-reference targets. C++
+arbitrary overload references select the first declaration, while full
+function signatures resolve to their matching overload anchors. Both `:cpp:expr:` and
 `:cpp:texpr:` now link each resolvable identifier, matching the upstream C++
 domain example. Named external hyperlink targets with indented URI
 continuations now resolve, restoring the NumPy links on `napoleon.html`.

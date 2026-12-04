@@ -323,6 +323,7 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
         ids_claimed_by_targets: &HashSet<String>,
         targets_to_reidentify: &HashSet<NodeId>,
         seen_sections: &mut HashSet<String>,
+        seen_targets: &mut HashSet<String>,
         next_id: &mut u32,
         sphinx_compat: bool,
     ) {
@@ -335,14 +336,20 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
                     *ids = replacement;
                 }
             }
-            NodeKind::Target { names, refuri, .. } if targets_to_reidentify.contains(&parent) => {
-                let replacement = allocate_id(reserved, next_id);
-                tree.node_mut(parent).kind = NodeKind::Target {
-                    ids: replacement,
-                    names,
-                    refuri,
-                    anonymous: false,
-                };
+            NodeKind::Target {
+                ids,
+                names,
+                anonymous: false,
+                ..
+            } => {
+                let duplicate =
+                    !ids.is_empty() && !names.is_empty() && !seen_targets.insert(names.clone());
+                if duplicate || targets_to_reidentify.contains(&parent) {
+                    let replacement = allocate_id(reserved, next_id);
+                    if let NodeKind::Target { ids, .. } = &mut tree.node_mut(parent).kind {
+                        *ids = replacement;
+                    }
+                }
             }
             NodeKind::Section { ids, .. } if !ids.is_empty() => {
                 let duplicate = !seen_sections.insert(ids.clone());
@@ -376,6 +383,7 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
                 ids_claimed_by_targets,
                 targets_to_reidentify,
                 seen_sections,
+                seen_targets,
                 next_id,
                 sphinx_compat,
             );
@@ -440,6 +448,7 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
         &mut reserved,
         &ids_claimed_by_targets,
         &targets_to_reidentify,
+        &mut HashSet::new(),
         &mut HashSet::new(),
         &mut next_id,
         sphinx_compat,

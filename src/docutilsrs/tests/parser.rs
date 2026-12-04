@@ -773,6 +773,56 @@ fn sphinx_footnote_targets_use_generated_ids_and_backlinks() {
 }
 
 #[test]
+fn sphinx_duplicate_external_targets_consume_generated_ids() {
+    let source = "\
+First [#]_ and second [#]_.
+
+.. _shared: https://example.com/first
+.. _shared: https://example.com/second
+
+Third [#]_.
+
+.. [#] First footnote.
+.. [#] Second footnote.
+.. [#] Third footnote.
+";
+    let tree = parse_rst_for_sphinx(source, "index", TitlePromotion::Preserve, true);
+    let target_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Target { ids, refuri, .. } if !refuri.is_empty() => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let footnote_reference_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::FootnoteReference { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let footnote_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Footnote { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(target_ids, ["shared", "id3"]);
+    assert_eq!(footnote_reference_ids, ["id1", "id2", "id4"]);
+    assert_eq!(footnote_ids, ["id5", "id6", "id7"]);
+
+    let docutils_tree = parse_rst(
+        ".. _shared: https://example.com/first\n\n.. _shared: https://example.com/second\n",
+    );
+    let docutils_target_ids = (0..docutils_tree.nodes_len())
+        .filter_map(|id| match &docutils_tree.node(id).kind {
+            NodeKind::Target { ids, refuri, .. } if !refuri.is_empty() => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(docutils_target_ids, ["shared", "id1"]);
+}
+
+#[test]
 fn sphinx_anonymous_target_figure_and_section_share_generated_ids() {
     let source = "\
 Repeated

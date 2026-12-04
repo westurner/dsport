@@ -144,16 +144,18 @@ parsed `width` and `height` attributes. The aggregate LLVM percentages above
 remain the last measured values; these focused tests have not been folded into
 a new coverage report yet.
 
-### Strict upstream documentation HTML gate (2026-10-18)
+### Strict upstream documentation HTML gate (updated 2026-12-04)
 
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
-visible text, link destinations, and heading/anchor IDs. The initial verified
-Rust build reported 99.50% text, 95.73% links, and 93.26% anchors. Case-
-preserving command-option IDs, cached intersphinx lookup, and envvar IDs have
-since advanced links to 95.94% and anchors to 94.15%; visible text remains
-99.50%. This is an active parity gap, not an accepted deviation, and comparator
-thresholds or known-page exclusions must not be relaxed to improve the score.
+visible text, link destinations, and heading/anchor IDs. The latest fresh
+comparison reports 131 shared pages, 99.64% visible-text overlap, 98.02% link
+overlap, and 98.32% heading/anchor overlap. Earlier verified builds advanced
+from 99.50% text, 95.73% links, and 93.26% anchors as case-preserving
+command-option IDs, cached intersphinx lookup, environment-variable IDs, C/C++
+domain resolution, and generated-anchor handling landed. This remains an
+active parity gap, not an accepted deviation; comparator thresholds and
+known-page exclusions must not be relaxed.
 
 For fast iterations, build Rust output under an isolated directory such as
 `src/sphinx/doc/_build_rs_probe/html` and invoke `tools/sphinx_html_diff.py`
@@ -169,11 +171,14 @@ comparisons before broad rebuilds:
 1. **Domain anchors and links.** Start with `usage/domains/cpp.html` and
   `usage/domains/c.html`. Reconcile Python-only Itanium C++ targets and
   Rust-only shortened declaration IDs for templates, overloads, data, and
-  enumerators. Add representative signature-to-anchor tests before changing
-  the scanners/renderers. Then resolve Python-only external inventory links
-  (`builtins.str`, `sys.path`, numpydoc, and PEP references) by implementing
-  the relevant intersphinx inventory lookup/fallback; compare complete URIs,
-  not only fragments.
+  enumerators. The current C++ overload fixture also exposes a concrete
+  arbitrary-overload mismatch: Python links `C::f` to the const-double target
+  `#_CPPv4NK16overload_example1C1fEd`, while Rust selects the no-argument
+  target `#_CPPv4N16overload_example1C1fEv`. Add a focused regression for the
+  upstream selection rule before changing lookup. Then resolve Python-only
+  external inventory links (`builtins.str`, `sys.path`, numpydoc, and PEP
+  references) by implementing the relevant intersphinx inventory
+  lookup/fallback; compare complete URIs, not only fragments.
 2. **Generated and title anchors.** Reconcile remaining `idN` links/sections,
   `module-latex`, and `the-sphinxbox-command`, plus case-sensitive
   `sphinx-apidoc` command-option IDs. Trace each mismatch to its source
@@ -194,15 +199,17 @@ comparisons before broad rebuilds:
   diagnostics; no threshold or exclusion changes are permitted.
 
 deferred H3f C++ domain parser rather than token-level cleanup. Remaining
-**Progress:** dotted Python module anchors, signature-derived local TOC labels,
-standard-option TOC exclusion, Sphinx-ordered anonymous target IDs, and
-case-preserving command-option/envvar anchors are implemented and covered by
-focused tests. Cached intersphinx inventories and structured signature type
-spans are implemented. The latest whole-tree diagnostic reports 99.52% text,
-96.58% links, and 95.17% anchors across all 131 shared source pages, with no
-missing/extra pages or unresolved parser diagnostics. This remains below the
-strict 100% gate. Numpydoc/PEP links, remaining builtin links, C/C++ domain
-anchors, and generated/title anchors are still open. The
+**Progress (2026-12-04):** dotted Python module anchors, signature-derived
+local TOC labels, standard-option TOC exclusion, Sphinx-ordered anonymous
+target IDs, case-preserving command-option/envvar anchors, cached intersphinx
+inventories, and structured signature type spans are implemented and covered
+by focused tests. The latest fresh whole-tree diagnostic reports 131 shared
+pages at 99.64% text, 98.02% links, and 98.32% anchors; this remains below the
+strict 100% gate. A follow-up also registers bare alternate RST directive
+signatures such as `automethod`, closing their missing cross-reference links.
+Remaining gaps include C++ overload reference selection, external inventory
+destinations (including numpydoc/PEP and builtin links), and generated/title
+anchors. The
 `usage/domains/cpp.html` gap includes generic declaration labels and extra
 option-field content, so it requires the deferred H3f C++ domain parser rather
 than token-level cleanup.

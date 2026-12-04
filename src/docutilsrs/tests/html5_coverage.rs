@@ -72,6 +72,58 @@ fn definition_lists_and_code_blocks_use_sphinx_html_spacing() {
 }
 
 #[test]
+fn rst_code_blocks_preserve_field_markers_as_literal_text() {
+    let tree = docutilsrs::parse_rst(
+        ".. code-block:: rst\n\n    :param path: A file path\n    :type path: str\n    :returns: The result\n",
+    );
+    let html = html5(
+        &tree,
+        &Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(html.contains("highlight-rst"), "{html}");
+    assert!(html.contains("param path:"), "{html}");
+    assert!(html.contains("type path:"), "{html}");
+    assert!(html.contains("returns:"), "{html}");
+    assert!(!html.contains("<dl class=\"field-list"), "{html}");
+}
+
+#[test]
+fn object_description_preserves_type_and_default_fields() {
+    let tree = docutilsrs::parse_rst(
+        ".. confval:: setting\n\n   :type: str\n   :default: example\n\n   Configuration setting.\n",
+    );
+    let html = html5(
+        &tree,
+        &Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(html.contains("<dl class=\"field-list"), "{html}");
+    assert!(html.contains("<dt>type</dt>"), "{html}");
+    assert!(html.contains("str"), "{html}");
+    assert!(html.contains("<dt>default</dt>"), "{html}");
+    assert!(html.contains("example"), "{html}");
+}
+
+#[test]
+fn object_description_consumes_index_suppression_options() {
+    let tree = docutilsrs::parse_rst(
+        ".. cpp:type:: Example\n   :no-index-entry:\n   :no-contents-entry:\n\n   An example type.\n",
+    );
+    let html = html5(
+        &tree,
+        &Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(html.contains("An example type."), "{html}");
+    assert!(!html.contains("no-index-entry"), "{html}");
+    assert!(!html.contains("no-contents-entry"), "{html}");
+}
+
+#[test]
 fn inline_literal_at_sign_uses_sphinx_html_escape() {
     let tree = docutilsrs::parse_rst("The ``@graph`` value.\n");
     let html = html5(

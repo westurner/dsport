@@ -8,7 +8,9 @@
 //!    a temporary output directory (via `SPHINXOPTS=-E -d <doctree-tmp>`).
 //! 2. Runs `make -C <docs_root> <builder> SPHINXBUILD=sphinx-build` into a
 //!    separate temporary output directory.
-//! 3. Collects the sorted file-tree of each output dir and asserts equality.
+//! 3. Captures the sorted file-tree of each output dir.
+//! 4. For `src/sphinx/doc`, runs the same strict semantic HTML comparator as
+//!    `make otherdocs-sphinx-diff`.
 //!
 //! **Enable with:**
 //!
@@ -22,7 +24,8 @@
 //!
 //! - The directory does not exist on the current machine.
 //! - The directory is missing a `Makefile` or `conf.py`.
-//! - `sphinx-build` (upstream Python) is not found on `PATH`.
+//! - neither the workspace `src/.venv/bin/sphinx-build` nor a PATH
+//!   `sphinx-build` is available.
 //! - `make` is not found on `PATH`.
 
 #![cfg(feature = "test-build-extdocs")]
@@ -142,6 +145,17 @@ fn has_program(program: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn python_sphinx_build_bin() -> Option<String> {
+    let workspace_bin = workspace_docs_path("src/.venv/bin/sphinx-build");
+    if workspace_bin.is_file() {
+        Some(workspace_bin.to_string_lossy().into_owned())
+    } else if has_program("sphinx-build") {
+        Some("sphinx-build".to_owned())
+    } else {
+        None
+    }
+}
+
 /// Return true if `docs_root` qualifies for the test:
 /// - directory exists
 /// - contains `Makefile`
@@ -234,16 +248,25 @@ fn build_otherdocs_parity(#[case] docs_rel: &str, #[case] builder: &str) {
         return;
     }
 
-    if !has_program("sphinx-build") {
-        eprintln!("SKIP {docs_rel}: `sphinx-build` not found in PATH");
+    let Some(py_sphinx_build) = python_sphinx_build_bin() else {
+        eprintln!("SKIP {docs_rel}: workspace and PATH `sphinx-build` are unavailable");
+        return;
+    };
+    if docs_rel == "src/sphinx/doc" && builder == "html" && !has_program("python3") {
+        eprintln!("SKIP {docs_rel}: `python3` not found for semantic HTML comparison");
         return;
     }
 
     // ── check for missing Python dependencies ──────────────────────────────
     let workspace_root = workspace_docs_path("");
-    if let Some(msg) = check_missing_deps_for_skip(&docs_root, &workspace_root) {
-        eprintln!("SKIP {docs_rel}: missing Python dependencies required for docs build\n{msg}");
-        return;
+    if docs_rel != "src/sphinx/doc" {
+        // Sphinx's built-in extension names are modules, not installable packages.
+        if let Some(msg) = check_missing_deps_for_skip(&docs_root, &workspace_root) {
+            eprintln!(
+                "SKIP {docs_rel}: missing Python dependencies required for docs build\n{msg}"
+            );
+            return;
+        }
     }
 
     // ── locate sphinx-build-rs ─────────────────────────────────────────────
@@ -258,7 +281,7 @@ fn build_otherdocs_parity(#[case] docs_rel: &str, #[case] builder: &str) {
 
     // ── run sphinx-build (Python) ──────────────────────────────────────────
     let (py_code, py_stderr) =
-        sphinx_make_build(&docs_root, "sphinx-build", builder, py_out.path());
+        sphinx_make_build(&docs_root, &py_sphinx_build, builder, py_out.path());
 
     // ── assertions ────────────────────────────────────────────────────────
     // If the Python build itself failed due to missing packages (ImportError /
@@ -304,6 +327,37 @@ fn build_otherdocs_parity(#[case] docs_rel: &str, #[case] builder: &str) {
         py_out.path()
     };
 
+    if docs_rel == "src/sphinx/doc" && builder == "html" {
+        assert_eq!(py_code, 0, "Python Sphinx docs build failed:\n{py_stderr}");
+        assert_eq!(rs_code, 0, "Rust Sphinx docs build failed:\n{rs_stderr}");
+
+        let comparator = workspace_docs_path("tools/sphinx_html_diff.py");
+        let output = Command::new("python3")
+            .arg(&comparator)
+            .arg("--python-html")
+            .arg(py_root)
+            .arg("--rust-html")
+            .arg(rs_root)
+            .arg("--source")
+            .arg(&docs_root)
+            .output()
+            .unwrap_or_else(|error| {
+                panic!(
+                    "failed to run semantic HTML comparator {}: {error}",
+                    comparator.display()
+                )
+            });
+        assert!(
+            output.status.success(),
+            "`make otherdocs-sphinx-diff` semantic HTML gate failed (exit {:?})\n\
+             --- comparator stdout ---\n{}\n\
+             --- comparator stderr ---\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     let rs_tree = list_tree(rs_root);
     let py_tree = list_tree(py_root);
 
@@ -335,7 +389,7 @@ fn build_otherdocs_parity(#[case] docs_rel: &str, #[case] builder: &str) {
 #[test]
 fn docs_html_keeps_sphinx_default_viewport_metadata() {
     let docs_root = workspace_docs_path("docs");
-    if !qualifies(&docs_root) || !has_program("make") || !has_program("sphinx-build") {
+    if !qualifies(&docs_root) || !has_program("make") || python_sphinx_build_bin().is_none() {
         eprintln!("SKIP docs viewport metadata: required docs tooling is unavailable");
         return;
     }
@@ -416,10 +470,9 @@ fn docs_html_keeps_sphinx_default_viewport_metadata() {
 
 // ── index.html content parity ─────────────────────────────────────────────────
 //
-// `build_otherdocs_parity` (above) only compares file *names* — it says
-// nothing about whether the pages Rust does produce match Python's
-// rendered *content*. This test builds the same real doc trees again and
-// compares each side's rendered `index.html` after stripping known-volatile
+// `build_otherdocs_parity` (above) snapshots output trees and runs the full
+// semantic gate for `src/sphinx/doc`. This test builds the same doc trees again
+// and compares each rendered `index.html` after stripping known-volatile
 // substrings (the Sphinx / `sphinxdocrs` generator version strings). The
 // comparison is strict: a snapshot of a known gap is useful for progress
 // tracking, but must not make a parity test pass while content differs.
@@ -531,15 +584,19 @@ fn build_otherdocs_index_html_content_parity(#[case] docs_rel: &str, #[case] bui
         eprintln!("SKIP {docs_rel}: `make` not found in PATH");
         return;
     }
-    if !has_program("sphinx-build") {
-        eprintln!("SKIP {docs_rel}: `sphinx-build` not found in PATH");
+    let Some(py_sphinx_build) = python_sphinx_build_bin() else {
+        eprintln!("SKIP {docs_rel}: workspace and PATH `sphinx-build` are unavailable");
         return;
-    }
+    };
 
     let workspace_root = workspace_docs_path("");
-    if let Some(msg) = check_missing_deps_for_skip(&docs_root, &workspace_root) {
-        eprintln!("SKIP {docs_rel}: missing Python dependencies required for docs build\n{msg}");
-        return;
+    if docs_rel != "src/sphinx/doc" {
+        if let Some(msg) = check_missing_deps_for_skip(&docs_root, &workspace_root) {
+            eprintln!(
+                "SKIP {docs_rel}: missing Python dependencies required for docs build\n{msg}"
+            );
+            return;
+        }
     }
 
     // ── build both sides ────────────────────────────────────────────────────
@@ -549,7 +606,7 @@ fn build_otherdocs_index_html_content_parity(#[case] docs_rel: &str, #[case] bui
 
     let (rs_code, rs_stderr) = sphinx_make_build(&docs_root, rs_bin, builder, rs_out.path());
     let (py_code, py_stderr) =
-        sphinx_make_build(&docs_root, "sphinx-build", builder, py_out.path());
+        sphinx_make_build(&docs_root, &py_sphinx_build, builder, py_out.path());
 
     if py_code != 0
         && (py_stderr.contains("ModuleNotFoundError") || py_stderr.contains("ImportError"))

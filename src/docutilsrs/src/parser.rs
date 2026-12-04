@@ -1853,8 +1853,16 @@ fn parse_object_body(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> (
             body.push(line);
         } else if in_options {
             if let Some((name, _)) = field_marker(trimmed) {
-                saw_option = true;
-                no_index |= matches!(name.as_str(), "no-index" | "noindex");
+                if matches!(
+                    name.as_str(),
+                    "no-index" | "noindex" | "no-index-entry" | "no-contents-entry"
+                ) {
+                    saw_option = true;
+                    no_index |= matches!(name.as_str(), "no-index" | "noindex");
+                } else {
+                    in_options = false;
+                    body.push(line);
+                }
             } else {
                 in_options = false;
                 body.push(line);
@@ -2257,6 +2265,7 @@ fn parse_directive(
             let lang = args.trim();
             *i_ref += 1;
             let mut caption = None;
+            let mut line_numbers = false;
             let mut j = *i_ref;
             while j < lines.len() && lines[j].trim().is_empty() {
                 j += 1;
@@ -2276,8 +2285,10 @@ fn parse_directive(
                     }
                     let stripped = &line[ind..];
                     if let Some((key, value)) = field_marker(stripped) {
-                        if key == "caption" {
-                            caption = Some(value.trim().to_string());
+                        match key.as_str() {
+                            "caption" => caption = Some(value.trim().to_string()),
+                            "linenos" => line_numbers = true,
+                            _ => break,
                         }
                         j += 1;
                     } else {
@@ -2287,11 +2298,14 @@ fn parse_directive(
                 *i_ref = j;
             }
             let inner = consume_indented_text(lines, i_ref, base_indent);
-            let classes = if lang.is_empty() {
+            let mut classes = if lang.is_empty() {
                 "code".to_string()
             } else {
                 format!("code {}", lang)
             };
+            if line_numbers {
+                classes.push_str(" linenos");
+            }
             let text = inner.join("\n");
             let tokens = crate::code_block::tokenize(lang, &text);
             Block::LiteralBlock {

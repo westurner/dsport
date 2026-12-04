@@ -71,7 +71,7 @@ impl Semaphore {
 /// Returns `true` for programs that spawn the full Python/Sphinx stack
 /// and therefore deserve rate-limiting via `PY_SEM`.
 fn is_heavy_process(program: &str) -> bool {
-    program.contains("python") || program == "sphinx-build"
+    program.contains("python") || program.ends_with("sphinx-build")
 }
 
 static PY_SEM: OnceLock<Semaphore> = OnceLock::new();
@@ -4504,7 +4504,7 @@ fn log_warning_prefix_format() {
 //
 // Tests skip cleanly when:
 //   - `src/sphinx/doc/conf.py` is absent (workspace cloned without vendored sources)
-//   - `sphinx-build` is not in PATH (for Python-side assertions)
+//   - neither `src/.venv/bin/sphinx-build` nor a PATH `sphinx-build` is available
 //
 // Enable with:
 //   cargo test -p sphinxdocrs --features test-parity --test parity \
@@ -4520,6 +4520,17 @@ fn sphinx_doc_src() -> PathBuf {
 /// Return `true` when `src/sphinx/doc/conf.py` exists.
 fn has_sphinx_doc_src() -> bool {
     sphinx_doc_src().join("conf.py").exists()
+}
+
+fn sphinx_docs_python_build_bin() -> Option<String> {
+    let workspace_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.venv/bin/sphinx-build");
+    if workspace_bin.is_file() {
+        Some(workspace_bin.to_string_lossy().into_owned())
+    } else if has_sphinx_build() {
+        Some("sphinx-build".to_owned())
+    } else {
+        None
+    }
 }
 
 /// Combined output from building `src/sphinx/doc` with Python and Rust,
@@ -4552,12 +4563,16 @@ fn sphinx_docs_build_shared() -> SphinxDocsBuildShared {
     let rs_bin = env!("CARGO_BIN_EXE_sphinx-build-rs");
 
     // Python: sphinx-build <srcdir> <outdir> -q
-    let (py_exit, py_stdout, py_stderr) = if has_sphinx_doc_src() && has_sphinx_build() {
-        run(
-            "sphinx-build",
-            &[src.to_str().unwrap(), py_out.to_str().unwrap(), "-q"],
-            &src,
-        )
+    let (py_exit, py_stdout, py_stderr) = if has_sphinx_doc_src() {
+        if let Some(py_bin) = sphinx_docs_python_build_bin() {
+            run(
+                &py_bin,
+                &[src.to_str().unwrap(), py_out.to_str().unwrap(), "-q"],
+                &src,
+            )
+        } else {
+            (1, String::new(), String::new())
+        }
     } else {
         (1, String::new(), String::new())
     };
@@ -4608,7 +4623,7 @@ fn sphinx_docs_py_exits_zero(sphinx_docs_build_shared: &SphinxDocsBuildShared) {
     if !has_sphinx_doc_src() {
         return;
     }
-    if !has_sphinx_build() {
+    if sphinx_docs_python_build_bin().is_none() {
         return;
     }
     assert_eq!(
@@ -4624,7 +4639,7 @@ fn sphinx_docs_both_exit_zero(sphinx_docs_build_shared: &SphinxDocsBuildShared) 
     if !has_sphinx_doc_src() {
         return;
     }
-    if !has_sphinx_build() {
+    if sphinx_docs_python_build_bin().is_none() {
         return;
     }
     assert_eq!(

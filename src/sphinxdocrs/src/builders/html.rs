@@ -159,6 +159,7 @@ impl HtmlBuilder {
             link_suffix: ".html".into(),
             layout: HtmlOutputLayout::Flat,
             html5_options: Html5Options {
+                sphinx_compat: true,
                 suppress_system_messages: true,
                 ..Html5Options::default()
             },
@@ -189,6 +190,7 @@ impl HtmlBuilder {
             link_suffix: "/".into(),
             layout: HtmlOutputLayout::Dir,
             html5_options: Html5Options {
+                sphinx_compat: true,
                 suppress_system_messages: true,
                 ..Html5Options::default()
             },

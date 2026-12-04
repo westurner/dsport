@@ -353,6 +353,14 @@ pub struct ManOptions {
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct Html5Options {
+    /// Render upstream Docutils-specific HTML5 markup.
+    #[arg(skip)]
+    pub docutils_compat: bool,
+
+    /// Use Sphinx-specific HTML5 markup for inline literals and links.
+    #[arg(skip)]
+    pub sphinx_compat: bool,
+
     #[arg(skip)]
     pub add_external_link_class: bool,
 

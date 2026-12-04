@@ -56,7 +56,10 @@ fn definition_lists_and_code_blocks_use_sphinx_html_spacing() {
     );
     let html = html5(
         &tree,
-        &Html5Options::default(),
+        &Html5Options {
+            sphinx_compat: true,
+            ..Html5Options::default()
+        },
         &docutilsrs::cli::CommonOptions::default(),
     );
 
@@ -73,7 +76,10 @@ fn inline_literal_at_sign_uses_sphinx_html_escape() {
     let tree = docutilsrs::parse_rst("The ``@graph`` value.\n");
     let html = html5(
         &tree,
-        &Html5Options::default(),
+        &Html5Options {
+            sphinx_compat: true,
+            ..Html5Options::default()
+        },
         &docutilsrs::cli::CommonOptions::default(),
     );
 

@@ -9,6 +9,18 @@ fn render_html(src: &str) -> String {
     )
 }
 
+fn render_sphinx_html(src: &str) -> String {
+    let tree = parse_rst(src);
+    html5(
+        &tree,
+        &docutilsrs::cli::Html5Options {
+            sphinx_compat: true,
+            ..docutilsrs::cli::Html5Options::default()
+        },
+        &docutilsrs::cli::CommonOptions::default(),
+    )
+}
+
 #[test]
 fn test_core_directives_parsing() {
     let src = r#"
@@ -123,7 +135,7 @@ Code and docutils links: :code-py:`x = 1`, :dudir:`include`.
 #[test]
 fn test_inline_literal_ending_with_backtick() {
     let src = "And now, you can write ``:py:func:`io.open``` and ``:ref:`` or ``:doc:``.";
-    let html = render_html(src);
+    let html = render_sphinx_html(src);
 
     assert!(
         html.contains(

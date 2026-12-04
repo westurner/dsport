@@ -577,6 +577,32 @@ fn build_doc_renders_html5_section_and_external_link() {
 }
 
 #[test]
+fn build_doc_preserves_sphinx_html5_literal_and_citation_markup() {
+    let out = TempDir::new().unwrap();
+    HtmlBuilder::new()
+        .build_doc(
+            "index",
+            "Title\n=====\n\nAn ``inline literal``.\n\n.. [CIT2022] A citation.\n",
+            out.path(),
+        )
+        .unwrap();
+    let html = read_html(out.path(), "index");
+
+    assert!(
+        html.contains(
+            "<code class=\"docutils literal notranslate\"><span class=\"pre\">inline literal</span></code>"
+        ),
+        "Sphinx HTML should retain its inline-literal markup: {html}"
+    );
+    assert!(
+        html.contains(
+            "<div role=\"list\" class=\"citation-list\">\n<div class=\"citation\" id=\"cit2022\" role=\"doc-biblioentry\">"
+        ),
+        "Sphinx HTML should render citations as a semantic list: {html}"
+    );
+}
+
+#[test]
 fn html_asset_tags_append_file_checksum_query_strings() {
     let src = TempDir::new().unwrap();
     let out = TempDir::new().unwrap();

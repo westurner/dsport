@@ -165,6 +165,21 @@ fn toctree_level(tree: &Doctree, id: NodeId) -> Option<usize> {
     None
 }
 
+fn citation_group_bounds(tree: &Doctree, id: NodeId) -> (bool, bool) {
+    let Some(parent) = tree.node(id).parent else {
+        return (true, true);
+    };
+    let siblings = &tree.node(parent).children;
+    let Some(index) = siblings.iter().position(|&sibling| sibling == id) else {
+        return (true, true);
+    };
+    let is_citation =
+        |sibling: &NodeId| matches!(tree.node(*sibling).kind, NodeKind::Citation { .. });
+    let first = index == 0 || !is_citation(&siblings[index - 1]);
+    let last = index + 1 == siblings.len() || !is_citation(&siblings[index + 1]);
+    (first, last)
+}
+
 /// Write `id`'s own opening markup (if any) immediately to `out`, then
 /// schedule its closing markup and children as `tasks` rather than
 /// recursing — see the module doc comment.
@@ -180,8 +195,13 @@ fn emit_enter(
         NodeKind::Emphasis => wrap(node, "em", out, tasks),
         NodeKind::Strong => wrap(node, "strong", out, tasks),
         NodeKind::Literal => {
-            out.push_str("<code class=\"docutils literal notranslate\"><span class=\"pre\">");
-            schedule(node, "</span></code>", tasks);
+            if !options.docutils_compat || options.sphinx_compat {
+                out.push_str("<code class=\"docutils literal notranslate\"><span class=\"pre\">");
+                schedule(node, "</span></code>", tasks);
+            } else {
+                out.push_str("<span class=\"docutils literal\">");
+                schedule(node, "</span>", tasks);
+            }
         }
         NodeKind::Abbreviation { explanation } => {
             if explanation.is_empty() {
@@ -266,8 +286,20 @@ fn emit_enter(
             }
         }
         NodeKind::Citation { ids, .. } => {
-            let _ = write!(out, "<aside class=\"citation\" id=\"{ids}\">");
-            schedule(node, "</aside>", tasks);
+            let (first, last) = citation_group_bounds(tree, id);
+            if first {
+                out.push_str("<div role=\"list\" class=\"citation-list\">\n");
+            }
+            let _ = writeln!(
+                out,
+                "<div class=\"citation\" id=\"{}\" role=\"doc-biblioentry\">",
+                escape(ids)
+            );
+            schedule(
+                node,
+                if last { "</div>\n</div>\n" } else { "</div>\n" },
+                tasks,
+            );
         }
         NodeKind::CitationReference { refid, .. } => {
             let _ = write!(out, "<a class=\"citation-reference\" href=\"#{refid}\">");
@@ -479,6 +511,14 @@ fn emit_enter(
             schedule(node, "</span>", tasks);
         }
         NodeKind::Keyboard => wrap_with_class(node, "kbd", "kbd", out, tasks),
+        NodeKind::Label
+            if node.parent.is_some_and(|parent| {
+                matches!(tree.node(parent).kind, NodeKind::Citation { .. })
+            }) =>
+        {
+            out.push_str("<span class=\"label\"><span class=\"fn-bracket\">[</span>");
+            schedule(node, "<span class=\"fn-bracket\">]</span></span>\n", tasks);
+        }
         NodeKind::Label => wrap_with_class(node, "span", "label", out, tasks),
         NodeKind::Legend => wrap_with_class(node, "div", "legend", out, tasks),
         NodeKind::ListItem => {
@@ -693,7 +733,12 @@ fn emit_enter(
             }
             let has_internal_class = classes.split_whitespace().any(|class| class == "internal");
             let has_external_class = classes.split_whitespace().any(|class| class == "external");
-            let link_classes = if !options.add_external_link_class
+            let add_external_link_class = if options.sphinx_compat {
+                options.add_external_link_class
+            } else {
+                options.docutils_compat || options.add_external_link_class
+            };
+            let link_classes = if !add_external_link_class
                 || has_internal_class
                 || has_external_class
                 || refuri.is_empty()
@@ -812,7 +857,12 @@ fn emit_enter(
                 .parent
                 .is_some_and(|parent| matches!(tree.node(parent).kind, NodeKind::Literal));
             if is_literal {
-                out.push_str(&escape(s).replace('@', "&#64;"));
+                let text = escape(s);
+                if !options.docutils_compat || options.sphinx_compat {
+                    out.push_str(&text.replace('@', "&#64;"));
+                } else {
+                    out.push_str(&text);
+                }
             } else {
                 out.push_str(&escape(s));
             }

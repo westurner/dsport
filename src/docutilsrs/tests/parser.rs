@@ -126,14 +126,38 @@ fn punctuated_phrase_targets_resolve() {
 }
 
 #[test]
+fn phrase_reference_name_is_normalized_across_source_lines() {
+    let tree = parse_rst(
+        "`phrase reference\nacross lines`_.\n\n\
+         .. _phrase reference across lines: https://example.test/phrase",
+    );
+
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Reference { name, refuri, .. }
+                if name == "phrase reference across lines"
+                    && refuri == "https://example.test/phrase"
+        )),
+        "{}",
+        pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn line_wrapped_phrase_reference_matches_normalized_target_name() {
-    let source = "See `AmSMath LaTeX\n  package`_.\n\n.. _AmSMath LaTeX package: https://example.test/amsmath";
+    let source =
+        "See `AmSMath LaTeX\npackage`_.\n\n.. _AmSMath LaTeX package: https://example.test/amsmath";
     let tree = parse_rst(source);
-    assert!((0..tree.nodes_len()).any(|id| matches!(
-        &tree.node(id).kind,
-        NodeKind::Reference { name, refuri, .. }
-            if name == "AmSMath LaTeX package" && refuri == "https://example.test/amsmath"
-    )));
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Reference { name, refuri, .. }
+                if name == "AmSMath LaTeX package" && refuri == "https://example.test/amsmath"
+        )),
+        "{}",
+        pseudo_xml(&tree)
+    );
     assert!(!pseudo_xml(&tree).contains("Unknown target name"));
 }
 

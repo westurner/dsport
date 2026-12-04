@@ -1,4 +1,4 @@
-//! Focused ports of the standard cases in
+//! Focused ports of selected cases in
 //! `docutils/test/test_writers/test_html5_polyglot.py`.
 
 use docutilsrs::{
@@ -36,6 +36,10 @@ use rstest::rstest;
 #[case::adjacent_citations(
     ".. [first] First citation.\n.. [second] Second citation.\n",
     "<div role=\"list\" class=\"citation-list\">\n<div class=\"citation\" id=\"first\" role=\"doc-biblioentry\">\n<span class=\"label\"><span class=\"fn-bracket\">[</span>first<span class=\"fn-bracket\">]</span></span>\n<p>First citation.</p>\n</div>\n<div class=\"citation\" id=\"second\" role=\"doc-biblioentry\">\n<span class=\"label\"><span class=\"fn-bracket\">[</span>second<span class=\"fn-bracket\">]</span></span>\n<p>Second citation.</p>\n</div>\n</div>\n"
+)]
+#[case::list_from_no_title_promotion_group(
+    "* bullet\n* list\n",
+    "<ul class=\"simple\">\n<li><p>bullet</p></li>\n<li><p>list</p></li>\n</ul>\n"
 )]
 fn standard_html5_writer_output(#[case] source: &str, #[case] expected: &str) {
     let tree = parse_rst(source);

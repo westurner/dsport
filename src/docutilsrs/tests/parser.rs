@@ -564,6 +564,157 @@ fn sphinx_duplicate_section_ids_reserve_anonymous_target_ids() {
 }
 
 #[test]
+fn sphinx_caption_ids_follow_document_order() {
+    let source = "\
+.. figure:: figure.png
+
+   Figure caption
+
+.. code-block:: text
+   :caption: Code caption
+
+   example
+";
+    let tree = parse_rst_for_sphinx(source, "index", TitlePromotion::Preserve, true);
+    let ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Figure { ids, .. } => Some(ids.clone()),
+            NodeKind::LiteralBlock { ids: Some(ids), .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(ids, ["id1", "id2"]);
+}
+
+#[test]
+fn sphinx_duplicate_section_ids_precede_caption_ids() {
+    let source = "\
+Repeated
+========
+
+.. figure:: figure.png
+
+   Figure caption
+
+Repeated
+========
+";
+    let tree = parse_rst_for_sphinx(source, "index", TitlePromotion::Preserve, true);
+    let section_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Section { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let figure_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Figure { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(section_ids, ["repeated", "id1"]);
+    assert_eq!(figure_ids, ["id2"]);
+}
+
+#[test]
+fn sphinx_footnote_references_share_generated_ids_with_figures_and_sections() {
+    let source = "\
+Repeated
+========
+
+A citation [ABC]_ and a footnote [#]_.
+
+.. [ABC] Citation text.
+.. [#] Footnote text.
+
+.. figure:: figure.png
+
+   Figure caption
+
+Repeated
+========
+";
+    let tree = parse_rst_for_sphinx(source, "index", TitlePromotion::Preserve, true);
+    let footnote_reference_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::FootnoteReference { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let citation_reference_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::CitationReference { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let figure_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Figure { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let section_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Section { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(citation_reference_ids, ["id1"]);
+    assert_eq!(footnote_reference_ids, ["id2"]);
+    assert_eq!(figure_ids, ["id4"]);
+    assert_eq!(section_ids, ["repeated", "id3"]);
+}
+
+#[test]
+fn sphinx_anonymous_target_figure_and_section_share_generated_ids() {
+    let source = "\
+Repeated
+========
+
+`external link`__.
+
+__ https://example.com/
+
+.. figure:: figure.png
+
+   Figure caption
+
+Repeated
+========
+";
+    let tree = parse_rst_for_sphinx(source, "index", TitlePromotion::Preserve, true);
+    let target_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Target {
+                ids,
+                anonymous: true,
+                ..
+            } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let figure_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Figure { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let section_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Section { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(target_ids, ["id1"]);
+    assert_eq!(figure_ids, ["id3"]);
+    assert_eq!(section_ids, ["repeated", "id2"]);
+}
+
+#[test]
 fn sphinx_named_external_targets_reserve_section_ids() {
     let source = "Reference GitHub_.\n\n.. _GitHub: https://github.com/\n\nGitHub\n======\n";
     let tree =

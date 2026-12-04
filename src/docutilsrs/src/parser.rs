@@ -109,10 +109,6 @@ fn parse_rst_impl(
         anon_target_uris: Vec::new(),
         footnote_count: 0,
         citation_count: 0,
-        footnote_ref_count: 0,
-        citation_ref_count: 0,
-        implicit_id_count: 1,
-        figure_count: 0,
         current_program: None,
         current_line: 0,
         show_docutils_links,
@@ -125,8 +121,7 @@ fn parse_rst_impl(
     }
 
     normalize_target_placement(&mut tree);
-    repair_duplicate_target_ids(&mut tree);
-    repair_duplicate_section_ids(&mut tree, reserve_anonymous_target_ids);
+    assign_generated_ids(&mut tree, reserve_anonymous_target_ids);
     resolve_references(&mut tree, &ctx);
     if promote_title {
         promote_document_title(&mut tree);
@@ -203,92 +198,43 @@ fn normalize_target_placement(tree: &mut Doctree) {
     visit(tree, tree.root());
 }
 
-fn repair_duplicate_target_ids(tree: &mut Doctree) {
-    let mut used = HashMap::<String, ()>::new();
-    for id in 0..tree.nodes_len() {
-        match &tree.node(id).kind {
-            NodeKind::Section { ids, .. } | NodeKind::Target { ids, .. } => {
-                if !ids.is_empty() {
-                    used.insert(ids.clone(), ());
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn visit(tree: &mut Doctree, parent: NodeId, used: &mut HashMap<String, ()>) {
+fn assign_generated_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) {
+    let mut targets_to_reidentify = HashSet::new();
+    fn find_duplicate_targets(tree: &Doctree, parent: NodeId, targets: &mut HashSet<NodeId>) {
         let children = tree.node(parent).children.clone();
         let containing_section_id = match &tree.node(parent).kind {
-            NodeKind::Section { ids, .. } => Some(ids.clone()),
+            NodeKind::Section { ids, .. } => Some(ids.as_str()),
             _ => None,
         };
         for window in children.windows(2) {
             let (target_id, target_refuri) = match &tree.node(window[0]).kind {
-                NodeKind::Target { ids, refuri, .. } => (ids.clone(), refuri.clone()),
+                NodeKind::Target { ids, refuri, .. } => (ids.as_str(), refuri.as_str()),
                 _ => continue,
             };
             let section_id = match &tree.node(window[1]).kind {
-                NodeKind::Section { ids, .. } => ids,
+                NodeKind::Section { ids, .. } => ids.as_str(),
                 _ => continue,
             };
-            if target_refuri.is_empty() && !target_id.is_empty() && target_id == *section_id {
-                let mut candidate = 1;
-                let replacement = loop {
-                    let id = format!("id{candidate}");
-                    if !used.contains_key(&id) {
-                        break id;
-                    }
-                    candidate += 1;
-                };
-                tree.node_mut(window[0]).kind = NodeKind::Target {
-                    ids: replacement.clone(),
-                    names: match &tree.node(window[0]).kind {
-                        NodeKind::Target { names, .. } => names.clone(),
-                        _ => String::new(),
-                    },
-                    refuri: String::new(),
-                    anonymous: false,
-                };
-                used.insert(replacement, ());
+            if target_refuri.is_empty() && !target_id.is_empty() && target_id == section_id {
+                targets.insert(window[0]);
             }
         }
-        if let Some(section_id) = containing_section_id {
-            if let Some(&target) = children.first()
-                && let NodeKind::Target { ids, refuri, .. } = &tree.node(target).kind
-                && refuri.is_empty()
-                && !ids.is_empty()
-                && *ids == section_id
-            {
-                let mut candidate = 1;
-                let replacement = loop {
-                    let id = format!("id{candidate}");
-                    if !used.contains_key(&id) {
-                        break id;
-                    }
-                    candidate += 1;
-                };
-                let names = match &tree.node(target).kind {
-                    NodeKind::Target { names, .. } => names.clone(),
-                    _ => String::new(),
-                };
-                tree.node_mut(target).kind = NodeKind::Target {
-                    ids: replacement.clone(),
-                    names,
-                    refuri: String::new(),
-                    anonymous: false,
-                };
-                used.insert(replacement, ());
-            }
+        if let Some(section_id) = containing_section_id
+            && let Some(&target) = children.first()
+            && let NodeKind::Target { ids, refuri, .. } = &tree.node(target).kind
+            && refuri.is_empty()
+            && !ids.is_empty()
+            && ids == section_id
+        {
+            targets.insert(target);
         }
         for child in children {
-            visit(tree, child, used);
+            find_duplicate_targets(tree, child, targets);
         }
     }
 
-    visit(tree, tree.root(), &mut used);
-}
+    find_duplicate_targets(tree, tree.root(), &mut targets_to_reidentify);
 
-fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) {
     let mut reserved = HashSet::new();
     let mut ids_claimed_by_targets = HashSet::new();
     fn reserve_existing_ids(
@@ -296,14 +242,12 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
         parent: NodeId,
         reserved: &mut HashSet<String>,
         ids_claimed_by_targets: &mut HashSet<String>,
-        seen_sections: &mut HashSet<String>,
+        targets_to_reidentify: &HashSet<NodeId>,
         reserve_anonymous_target_ids: bool,
     ) {
         match &tree.node(parent).kind {
             NodeKind::Section { ids, .. } if !ids.is_empty() => {
-                if seen_sections.insert(ids.clone()) {
-                    reserved.insert(ids.clone());
-                }
+                reserved.insert(ids.clone());
             }
             NodeKind::Target {
                 anonymous: true, ..
@@ -317,9 +261,22 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
                 if !ids.is_empty() =>
             {
                 reserved.insert(ids.clone());
-                ids_claimed_by_targets.insert(ids.clone());
+                if !targets_to_reidentify.contains(&parent) {
+                    ids_claimed_by_targets.insert(ids.clone());
+                }
             }
             NodeKind::Target { ids, .. } if !ids.is_empty() => {
+                reserved.insert(ids.clone());
+            }
+            NodeKind::Figure { ids, .. } if !ids.is_empty() => {
+                reserved.insert(ids.clone());
+            }
+            NodeKind::LiteralBlock { ids: Some(ids), .. } if !ids.is_empty() => {
+                reserved.insert(ids.clone());
+            }
+            NodeKind::FootnoteReference { ids, .. } | NodeKind::CitationReference { ids, .. }
+                if !ids.is_empty() =>
+            {
                 reserved.insert(ids.clone());
             }
             _ => {}
@@ -330,7 +287,7 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
                 child,
                 reserved,
                 ids_claimed_by_targets,
-                seen_sections,
+                targets_to_reidentify,
                 reserve_anonymous_target_ids,
             );
         }
@@ -341,15 +298,26 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
         tree.root(),
         &mut reserved,
         &mut ids_claimed_by_targets,
-        &mut HashSet::new(),
+        &targets_to_reidentify,
         reserve_anonymous_target_ids,
     );
+
+    fn allocate_id(reserved: &mut HashSet<String>, next_id: &mut u32) -> String {
+        loop {
+            let candidate = format!("id{}", *next_id);
+            *next_id += 1;
+            if reserved.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
+    }
 
     fn visit(
         tree: &mut Doctree,
         parent: NodeId,
         reserved: &mut HashSet<String>,
         ids_claimed_by_targets: &HashSet<String>,
+        targets_to_reidentify: &HashSet<NodeId>,
         seen_sections: &mut HashSet<String>,
         next_id: &mut u32,
         reserve_anonymous_target_ids: bool,
@@ -358,30 +326,39 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
             NodeKind::Target {
                 anonymous: true, ..
             } if reserve_anonymous_target_ids => {
-                let replacement = loop {
-                    let candidate = format!("id{}", *next_id);
-                    *next_id += 1;
-                    if reserved.insert(candidate.clone()) {
-                        break candidate;
-                    }
-                };
+                let replacement = allocate_id(reserved, next_id);
                 if let NodeKind::Target { ids, .. } = &mut tree.node_mut(parent).kind {
                     *ids = replacement;
                 }
             }
+            NodeKind::Target { names, refuri, .. } if targets_to_reidentify.contains(&parent) => {
+                let replacement = allocate_id(reserved, next_id);
+                tree.node_mut(parent).kind = NodeKind::Target {
+                    ids: replacement,
+                    names,
+                    refuri,
+                    anonymous: false,
+                };
+            }
             NodeKind::Section { ids, .. } if !ids.is_empty() => {
                 let duplicate = !seen_sections.insert(ids.clone());
                 if duplicate || ids_claimed_by_targets.contains(&ids) {
-                    let replacement = loop {
-                        let candidate = format!("id{}", *next_id);
-                        *next_id += 1;
-                        if reserved.insert(candidate.clone()) {
-                            break candidate;
-                        }
-                    };
+                    let replacement = allocate_id(reserved, next_id);
                     if let NodeKind::Section { ids, .. } = &mut tree.node_mut(parent).kind {
                         *ids = replacement;
                     }
+                }
+            }
+            NodeKind::FootnoteReference { ids, .. } if ids.is_empty() => {
+                let replacement = allocate_id(reserved, next_id);
+                if let NodeKind::FootnoteReference { ids, .. } = &mut tree.node_mut(parent).kind {
+                    *ids = replacement;
+                }
+            }
+            NodeKind::CitationReference { ids, .. } if ids.is_empty() => {
+                let replacement = allocate_id(reserved, next_id);
+                if let NodeKind::CitationReference { ids, .. } = &mut tree.node_mut(parent).kind {
+                    *ids = replacement;
                 }
             }
             _ => {}
@@ -393,6 +370,7 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
                 child,
                 reserved,
                 ids_claimed_by_targets,
+                targets_to_reidentify,
                 seen_sections,
                 next_id,
                 reserve_anonymous_target_ids,
@@ -400,15 +378,47 @@ fn repair_duplicate_section_ids(tree: &mut Doctree, reserve_anonymous_target_ids
         }
     }
 
+    fn visit_caption_ids(
+        tree: &mut Doctree,
+        parent: NodeId,
+        reserved: &mut HashSet<String>,
+        next_id: &mut u32,
+    ) {
+        match tree.node(parent).kind.clone() {
+            NodeKind::Figure { ids, .. } if ids.is_empty() => {
+                let replacement = allocate_id(reserved, next_id);
+                if let NodeKind::Figure { ids, .. } = &mut tree.node_mut(parent).kind {
+                    *ids = replacement;
+                }
+            }
+            NodeKind::LiteralBlock { ids: Some(ids), .. } if ids.is_empty() => {
+                let replacement = allocate_id(reserved, next_id);
+                if let NodeKind::LiteralBlock { ids: Some(ids), .. } =
+                    &mut tree.node_mut(parent).kind
+                {
+                    *ids = replacement;
+                }
+            }
+            _ => {}
+        }
+
+        for child in tree.node(parent).children.clone() {
+            visit_caption_ids(tree, child, reserved, next_id);
+        }
+    }
+
+    let mut next_id = 1;
     visit(
         tree,
         tree.root(),
         &mut reserved,
         &ids_claimed_by_targets,
+        &targets_to_reidentify,
         &mut HashSet::new(),
-        &mut 1,
+        &mut next_id,
         reserve_anonymous_target_ids,
     );
+    visit_caption_ids(tree, tree.root(), &mut reserved, &mut next_id);
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -421,10 +431,6 @@ pub struct ParseCtx {
     pub(crate) anon_target_uris: Vec<String>,
     pub(crate) footnote_count: u32,
     pub(crate) citation_count: u32,
-    pub(crate) footnote_ref_count: u32,
-    pub(crate) citation_ref_count: u32,
-    pub(crate) implicit_id_count: u32,
-    pub(crate) figure_count: u32,
     pub(crate) current_program: Option<String>,
     pub(crate) show_docutils_links: bool,
     /// Source line of the paragraph currently being emitted, or 0 when
@@ -451,11 +457,6 @@ impl ParseCtx {
     fn next_anon_target(&mut self) -> u32 {
         self.anon_target_count += 1;
         self.anon_target_count
-    }
-
-    fn next_figure_id(&mut self) -> String {
-        self.figure_count += 1;
-        format!("id{}", self.implicit_id_count + self.figure_count)
     }
 }
 
@@ -3662,10 +3663,6 @@ mod rich_paragraph_tests {
             anon_target_uris: Vec::new(),
             footnote_count: 0,
             citation_count: 0,
-            footnote_ref_count: 0,
-            citation_ref_count: 0,
-            implicit_id_count: 0,
-            figure_count: 0,
             current_program: None,
             current_line: 0,
             show_docutils_links: true,
@@ -3710,10 +3707,6 @@ mod rich_paragraph_tests {
             anon_target_uris: Vec::new(),
             footnote_count: 0,
             citation_count: 0,
-            footnote_ref_count: 0,
-            citation_ref_count: 0,
-            implicit_id_count: 0,
-            figure_count: 0,
             current_program: None,
             current_line: 0,
             show_docutils_links: true,
@@ -3877,7 +3870,7 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                 caption,
                 tokens,
             } => {
-                let ids = caption.as_ref().map(|_| ctx.next_figure_id());
+                let ids = caption.as_ref().map(|_| String::new());
                 let lb = tree.append(
                     parent,
                     NodeKind::LiteralBlock {
@@ -4224,7 +4217,7 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                 let fig = tree.append(
                     parent,
                     NodeKind::Figure {
-                        ids: ctx.next_figure_id(),
+                        ids: String::new(),
                         classes,
                     },
                 );
@@ -5359,14 +5352,12 @@ fn parse_inline(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, raw: &st
                 push_text(tree, parent, &text[text_start..cursor]);
             }
             if is_citation_label(&label) {
-                ctx.citation_ref_count += 1;
-                let ids = format!("citation-reference-{}", ctx.citation_ref_count);
+                let ids = String::new();
                 let refid = label.to_ascii_lowercase();
                 let n = tree.append(parent, NodeKind::CitationReference { ids, refid });
                 push_text(tree, n, &label);
             } else {
-                ctx.footnote_ref_count += 1;
-                let ids = format!("footnote-reference-{}", ctx.footnote_ref_count);
+                let ids = String::new();
                 // Classify autonumber / autosymbol vs manual numeric. Auto
                 // refs get a sentinel refid + the matching `auto` marker;
                 // the post-pass in resolve_footnotes assigns the real id

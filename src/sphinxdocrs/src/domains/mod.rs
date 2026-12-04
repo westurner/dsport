@@ -23,8 +23,10 @@
 //!
 //! `docutilsrs` emits structural `PendingXref` nodes for registered roles;
 //! the text-level scan ([`scan::scan_xref_roles`]) remains the source of the
-//! environment's read-phase xref inventory and supports the roles not yet
-//! emitted structurally.
+//! environment's read-phase xref inventory and also collects roles not yet
+//! emitted structurally, including `:numref:`, `:confval:`, `:keyword:`,
+//! `:any:`, `:py:classmethod:`, `:py:staticmethod:`, `:py:obj:`, and
+//! `:js:func:`.
 //!
 //! **Deferred** (not yet ported): full C/C++ declarator grammar and C++
 //! namespace/overload lookup beyond the currently supported qualified names

@@ -10,8 +10,8 @@
 //! | upstream | Rust target | notes |
 //! | --- | --- | --- |
 //! | `sphinx.domains.Domain` (shape) | [`Domain`] trait | documents the contract; `BuildEnvironment` holds concrete fields rather than a `dyn Domain` registry |
-//! | `sphinx.domains.c.CDomain` | [`c_domain::CDomain`] | Basic object and parameter xref registries; anchors come from parsed doctrees |
-//! | `sphinx.domains.cpp.CPPDomain` | [`cpp_domain::CPPDomain`] | Basic object and parameter xref registries; anchors come from parsed doctrees |
+//! | `sphinx.domains.c.CDomain` | [`c_domain::CDomain`] | Common declarations and parameter targets; C expression roles resolve declared identifiers |
+//! | `sphinx.domains.cpp.CPPDomain` | [`cpp_domain::CPPDomain`] | Common declarations and template/parameter targets; qualified names and anonymous-scope aliases |
 //! | `sphinx.domains.javascript.JavaScriptDomain` | [`js_domain::JsDomain`] | **H3e** — `js:function`/`class`/`method`/`data`/`module` |
 //! | `sphinx.domains.python.PythonDomain` | [`py_domain::PyDomain`] | **H3b** — `py:module`/`function`/`class`/`method`/`attribute`/`data` |
 //! | `sphinx.domains.rst.ReSTDomain` | [`RstDomain`] | **H3c** — `rst:directive` / `rst:role` object descriptions |
@@ -26,8 +26,9 @@
 //! environment's read-phase xref inventory and supports the roles not yet
 //! emitted structurally.
 //!
-//! **Deferred** (not yet ported): full C/C++ declaration parsing and
-//! namespace-aware C++ object lookup; `:option:`/`:token:`/`:productionlist:`
+//! **Deferred** (not yet ported): full C/C++ declarator grammar and C++
+//! namespace/overload lookup beyond the currently supported qualified names
+//! and anonymous-scope aliases; `:option:`/`:token:`/`:productionlist:`
 //! resolution; `numfig`-aware `:numref:` title formatting.
 
 mod py_sig;
@@ -112,8 +113,10 @@ pub struct XrefTarget {
 
 /// A cross-reference recovered from an inline role during the read phase.
 ///
-/// See the module-level accepted-deviation note for why this is a
-/// text-scan result rather than a real `pending_xref` doctree node.
+/// This environment inventory record comes from the text scan; it is
+/// separate from structural `PendingXref` nodes emitted in the doctree.
+/// See the module-level accepted-deviation note for why the scan remains
+/// the source of the read-phase xref inventory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingXref {
     /// Domain prefix (`"std"` for unprefixed roles like `:ref:`, `"rst"`

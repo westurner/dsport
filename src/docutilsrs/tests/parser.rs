@@ -518,6 +518,44 @@ fn rst_directive_alternative_signatures_are_not_nested_directives() {
 }
 
 #[test]
+fn rst_domain_alternative_signatures_emit_peer_objects() {
+    let tree = parse_rst(
+        ".. rst:directive:: .. cpp:class:: class specifier\n                   .. cpp:struct:: class specifier\n\n   Describes both.\n\n.. rst:role:: cpp:any\n              cpp:class\n",
+    );
+    let descriptions: Vec<_> = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                ids,
+                sig_text,
+                ..
+            } if classes == "rst directive" || classes == "rst role" => {
+                Some((classes.as_str(), ids.as_str(), sig_text.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        descriptions,
+        [
+            (
+                "rst directive",
+                "directive-cpp-class",
+                ".. cpp:class:: class specifier"
+            ),
+            (
+                "rst directive",
+                "directive-cpp-struct",
+                ".. cpp:struct:: class specifier"
+            ),
+            ("rst role", "role-cpp-any", ":cpp:any:"),
+            ("rst role", "role-cpp-class", ":cpp:class:"),
+        ]
+    );
+}
+
+#[test]
 fn autodoc_autoattribute_preserves_qualified_anchor() {
     let tree = parse_rst(".. autoattribute:: sphinx.builders.html.StandaloneHTMLBuilder.name\n");
     let object = (0..tree.nodes_len())

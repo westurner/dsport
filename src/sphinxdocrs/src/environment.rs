@@ -3001,6 +3001,63 @@ impl BuildEnvironment {
                 Some(rest) => (rest.to_string(), true),
                 None => (raw_target.clone(), false),
             };
+            if domain == "c" && matches!(reftype.as_str(), "expr" | "texpr") {
+                let resolved_identifiers = c_expression_identifier_ranges(&content)
+                    .into_iter()
+                    .filter_map(|(start, end)| {
+                        self.c_domain
+                            .resolve_xref(self, docname, "any", &content[start..end])
+                            .map(|target| (start, end, target))
+                    })
+                    .collect::<Vec<_>>();
+                if !resolved_identifiers.is_empty() {
+                    let old_children = tree.node(id).children.clone();
+                    for child in old_children {
+                        tree.detach(child);
+                    }
+                    tree.set_kind(
+                        id,
+                        NodeKind::Inline {
+                            classes: format!("c-{reftype} sig sig-inline c"),
+                        },
+                    );
+                    let mut cursor = 0;
+                    for (start, end, resolved) in resolved_identifiers {
+                        if cursor < start {
+                            tree.append(id, NodeKind::Text(content[cursor..start].to_string()));
+                        }
+                        let target_uri = builder.get_target_uri(&resolved.docname);
+                        let href = if resolved.docname == docname && !resolved.anchor.is_empty() {
+                            format!("#{}", resolved.anchor)
+                        } else {
+                            let relative = relative_uri(&base_uri, &target_uri);
+                            if resolved.anchor.is_empty() {
+                                relative
+                            } else {
+                                format!("{relative}#{}", resolved.anchor)
+                            }
+                        };
+                        let reference = tree.append(
+                            id,
+                            NodeKind::Reference {
+                                name: String::new(),
+                                refuri: href,
+                                anonymous: false,
+                                classes: "reference internal".to_string(),
+                            },
+                        );
+                        tree.append(
+                            reference,
+                            NodeKind::Text(content[start..end].to_string()),
+                        );
+                        cursor = end;
+                    }
+                    if cursor < content.len() {
+                        tree.append(id, NodeKind::Text(content[cursor..].to_string()));
+                    }
+                    continue;
+                }
+            }
             let contextual_target = (domain == "py"
                 && matches!(
                     reftype.as_str(),
@@ -3081,6 +3138,8 @@ impl BuildEnvironment {
                 "py" => format!("xref py py-{reftype}"),
                 "rst" => format!("xref rst rst-{reftype}"),
                 "rust" => format!("xref rust rust-{reftype}"),
+                "c" => format!("xref c c-{reftype}"),
+                "cpp" => format!("xref cpp cpp-{reftype}"),
                 _ if reftype == "doc" => {
                     if resolved.is_some() || external.is_some() {
                         "doc".to_string()
@@ -3121,6 +3180,8 @@ impl BuildEnvironment {
                 "py" => format!("py py-{reftype}"),
                 "rst" => format!("rst rst-{reftype}"),
                 "rust" => format!("rust rust-{reftype}"),
+                "c" => format!("c c-{reftype}"),
+                "cpp" => format!("cpp cpp-{reftype}"),
                 _ if reftype == "doc" => "doc".to_string(),
                 _ => format!("std std-{reftype}"),
             };
@@ -5870,6 +5931,22 @@ fn cpp_reference_candidates(expression: &str) -> Vec<String> {
     }
     candidates.reverse();
     candidates
+}
+
+fn c_expression_identifier_ranges(expression: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start = None;
+    for (index, character) in expression.char_indices() {
+        if character.is_ascii_alphanumeric() || character == '_' {
+            start.get_or_insert(index);
+        } else if let Some(start) = start.take() {
+            ranges.push((start, index));
+        }
+    }
+    if let Some(start) = start {
+        ranges.push((start, expression.len()));
+    }
+    ranges
 }
 
 fn apply_python_docfield_transform(tree: &mut Doctree) {

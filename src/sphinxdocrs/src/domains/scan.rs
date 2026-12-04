@@ -263,18 +263,54 @@ pub fn scan_rst_domain_objects(source: &str) -> Vec<(String, String)> {
         sig
     }
 
+    let lines: Vec<&str> = source.lines().collect();
     let mut out = Vec::new();
-    for line in source.lines() {
+    for (line_idx, line) in lines.iter().enumerate() {
+        let line = *line;
         let trimmed = line.trim_start();
-        if let Some(rest) = trimmed.strip_prefix(".. rst:directive::") {
-            let name = bare_directive_name(rest.trim());
-            if !name.is_empty() {
-                out.push(("directive".to_string(), name.to_string()));
+        let line_indent = line.len() - trimmed.len();
+        let (objtype, name, signature_indent) =
+            if let Some(rest) = trimmed.strip_prefix(".. rst:directive::") {
+                (
+                    "directive",
+                    bare_directive_name(rest.trim()),
+                    line_indent + ".. rst:directive:: ".len(),
+                )
+            } else if let Some(rest) = trimmed.strip_prefix(".. rst:role::") {
+                (
+                    "role",
+                    rest.trim(),
+                    line_indent + ".. rst:role:: ".len(),
+                )
+            } else {
+                continue;
+            };
+        if name.is_empty() {
+            continue;
+        }
+
+        let mut names = vec![name.to_string()];
+        out.push((objtype.to_string(), name.to_string()));
+        for continuation in lines.iter().skip(line_idx + 1) {
+            let continuation = *continuation;
+            if continuation.trim().is_empty() {
+                continue;
             }
-        } else if let Some(rest) = trimmed.strip_prefix(".. rst:role::") {
-            let name = rest.trim();
-            if !name.is_empty() {
-                out.push(("role".to_string(), name.to_string()));
+            let indent = continuation.len() - continuation.trim_start().len();
+            if indent < signature_indent {
+                break;
+            }
+            let signature = continuation.trim();
+            let alias = if objtype == "directive" && signature.starts_with(".. ") {
+                bare_directive_name(signature)
+            } else if objtype == "role" && !signature.chars().any(char::is_whitespace) {
+                signature
+            } else {
+                break;
+            };
+            if !alias.is_empty() && !names.iter().any(|existing| existing == alias) {
+                names.push(alias.to_string());
+                out.push((objtype.to_string(), alias.to_string()));
             }
         }
     }
@@ -893,6 +929,20 @@ mod tests {
             vec![
                 ("directive".to_string(), "toctree".to_string()),
                 ("role".to_string(), "ref".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn scan_rst_domain_object_alternative_signatures() {
+        let src = ".. rst:directive:: .. cpp:class:: class specifier\n                   .. cpp:struct:: class specifier\n\n   Body.\n\n.. rst:role:: cpp:any\n              cpp:class\n";
+        assert_eq!(
+            scan_rst_domain_objects(src),
+            vec![
+                ("directive".to_string(), "cpp:class".to_string()),
+                ("directive".to_string(), "cpp:struct".to_string()),
+                ("role".to_string(), "cpp:any".to_string()),
+                ("role".to_string(), "cpp:class".to_string()),
             ]
         );
     }

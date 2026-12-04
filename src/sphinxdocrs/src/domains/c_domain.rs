@@ -140,7 +140,7 @@ impl Domain for CDomain {
     ) -> Option<XrefTarget> {
         let objtypes = match reftype {
             "func" | "function" => &["function"][..],
-            "member" | "var" | "data" => &["member", "functionParam"][..],
+            "member" | "var" | "data" => &["member", "var", "functionParam"][..],
             "type" => &["type", "struct", "union", "enum", "function"][..],
             "struct" => &["struct", "type"][..],
             "union" => &["union", "type"][..],
@@ -150,6 +150,7 @@ impl Domain for CDomain {
             "any" => &[
                 "function",
                 "member",
+                "var",
                 "functionParam",
                 "type",
                 "struct",

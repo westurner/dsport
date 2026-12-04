@@ -279,6 +279,40 @@ fn c_function_parameter_references_link_to_the_function_anchor() {
 }
 
 #[test]
+fn c_expression_roles_link_each_declared_identifier() {
+    let source = "\
+.. c:var:: int a
+
+.. c:function:: int f(int i)
+
+An expression: :c:expr:`a * f(a)` (or as text: :c:texpr:`a * f(a)`).
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        links.iter().filter(|uri| **uri == "#c.a").count(),
+        4,
+        "C expression roles should link each variable occurrence"
+    );
+    assert_eq!(
+        links.iter().filter(|uri| **uri == "#c.f").count(),
+        2,
+        "C expression roles should link function identifiers"
+    );
+}
+
+#[test]
 fn cpp_local_class_xref_and_domain_data_survive_persistence() {
     let source = ".. cpp:class:: Widget\n\nSee :cpp:class:`Widget`.\n";
     let (src, doctrees, mut env) = make_env(source);

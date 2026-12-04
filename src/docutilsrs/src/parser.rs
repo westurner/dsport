@@ -3034,23 +3034,45 @@ fn parse_directive(
             let ids = format!("{objtype}-{}", normalize_id(&bare_name));
             let classes = format!("rst {objtype}");
             *i_ref += 1;
-            if objtype == "directive" {
-                let signature_indent = base_indent + ".. rst:directive:: ".len();
-                let mut next = *i_ref;
-                while next < lines.len() {
-                    if lines[next].trim().is_empty() {
-                        next += 1;
-                        continue;
-                    }
-                    let line = lines[next];
-                    let indent = leading_spaces(line).unwrap_or(0);
-                    if indent < signature_indent || !line[indent..].starts_with(".. ") {
-                        break;
-                    }
+            let signature_indent = base_indent
+                + if objtype == "directive" {
+                    ".. rst:directive:: ".len()
+                } else {
+                    ".. rst:role:: ".len()
+                };
+            let mut aliases: Vec<String> = Vec::new();
+            let mut next = *i_ref;
+            while next < lines.len() {
+                if lines[next].trim().is_empty() {
                     next += 1;
+                    continue;
                 }
-                *i_ref = next;
+                let line = lines[next];
+                let indent = leading_spaces(line).unwrap_or(0);
+                if indent < signature_indent {
+                    break;
+                }
+                let signature = line[indent..].trim();
+                let is_signature = if objtype == "directive" {
+                    signature.starts_with(".. ")
+                } else {
+                    !signature.is_empty() && !signature.chars().any(char::is_whitespace)
+                };
+                if !is_signature {
+                    break;
+                }
+                let (alias_name, _) = parse_domain_object_sig(signature);
+                if alias_name != bare_name
+                    && !aliases.iter().any(|alias| {
+                        let (existing_name, _) = parse_domain_object_sig(alias);
+                        existing_name == alias_name
+                    })
+                {
+                    aliases.push(signature.to_string());
+                }
+                next += 1;
             }
+            *i_ref = next;
             let content_indent = peek_inner_indent(lines, *i_ref, base_indent);
             let mut children = Vec::new();
             if let Some(ci) = content_indent {
@@ -3063,7 +3085,7 @@ fn parse_directive(
                 ids,
                 no_contents_entry: false,
                 sig_text,
-                aliases: Vec::new(),
+                aliases,
                 children,
             }
         }
@@ -4165,19 +4187,39 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                     },
                 );
                 for alias in aliases {
-                    let alias_id = if classes == "std confval" {
-                        format!("confval-{}", normalize_confval_id(&alias))
+                    let (alias_id, alias_sig_text) = if classes == "rst directive" {
+                        let (name, args) = parse_domain_object_sig(&alias);
+                        let sig_text = if args.is_empty() {
+                            format!(".. {name}::")
+                        } else {
+                            format!(".. {name}:: {args}")
+                        };
+                        (format!("directive-{}", normalize_id(&name)), sig_text)
+                    } else if classes == "rst role" {
+                        let (name, _) = parse_domain_object_sig(&alias);
+                        (format!("role-{}", normalize_id(&name)), format!(":{name}:"))
+                    } else if classes == "std confval" {
+                        (
+                            format!("confval-{}", normalize_confval_id(&alias)),
+                            alias.clone(),
+                        )
                     } else if classes == "std event" {
-                        format!("event-{}", normalize_id(&alias))
+                        (
+                            format!("event-{}", normalize_id(&alias)),
+                            alias.clone(),
+                        )
                     } else if classes.starts_with("std ") {
-                        normalize_confval_id(&alias)
+                        (normalize_confval_id(&alias), alias.clone())
                     } else if classes.starts_with("py ") {
-                        parent_python_class
-                            .as_ref()
-                            .map(|parent| format!("{parent}.{alias}"))
-                            .unwrap_or_else(|| alias.clone())
+                        (
+                            parent_python_class
+                                .as_ref()
+                                .map(|parent| format!("{parent}.{alias}"))
+                                .unwrap_or_else(|| alias.clone()),
+                            alias.clone(),
+                        )
                     } else {
-                        normalize_id(&alias)
+                        (normalize_id(&alias), alias.clone())
                     };
                     tree.append(
                         parent,
@@ -4185,7 +4227,7 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                             classes: classes.clone(),
                             ids: alias_id,
                             no_contents_entry: false,
-                            sig_text: alias,
+                            sig_text: alias_sig_text,
                             signature_references: Vec::new(),
                             source_link: None,
                         },

@@ -116,6 +116,8 @@ fn parse_rst_impl(
         current_program: None,
         current_line: 0,
         show_docutils_links,
+        unknown_cite_roles_are_errors: reserve_anonymous_target_ids,
+        unknown_cite_roles: Vec::new(),
         inline_ref_sites: Vec::new(),
     };
     for block in blocks {
@@ -412,11 +414,20 @@ pub struct ParseCtx {
     /// unknown. Used to stamp `line=` on system messages for unresolved
     /// references discovered during inline parsing.
     pub(crate) current_line: u32,
+    /// Sphinx treats an unregistered `:cite:` role as a docutils error,
+    /// rather than preserving it as generic inline markup.
+    pub(crate) unknown_cite_roles_are_errors: bool,
+    pub(crate) unknown_cite_roles: Vec<UnknownCiteRole>,
     /// `(reference_node_id, source_line, name)` for every inline
     /// `Reference` produced; consulted post-resolution to emit
     /// `<problematic>` placeholders and a `system-messages` section for
     /// unresolved targets.
     pub(crate) inline_ref_sites: Vec<(NodeId, u32, String)>,
+}
+
+pub(crate) struct UnknownCiteRole {
+    line: u32,
+    node_id: NodeId,
 }
 
 impl ParseCtx {
@@ -1491,7 +1502,8 @@ fn parse_def_list(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Opti
 
     let mut i = i_start;
     let mut items: Vec<DefItem> = Vec::new();
-    while i < lines.len() {
+    'items: while i < lines.len() {
+        let item_start = i;
         let l = lines[i];
         if l.trim().is_empty() {
             // Lookahead: another term + indented def?
@@ -1528,22 +1540,33 @@ fn parse_def_list(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Opti
                 || field_marker(&term.0).is_some()
                 || is_explicit_start(&term.0)
             {
-                *i_ref = i_start;
-                return None;
+                if items.is_empty() {
+                    *i_ref = i_start;
+                    return None;
+                }
+                break 'items;
             }
             terms.push(term);
             i += 1;
             if i >= lines.len() || lines[i].trim().is_empty() {
-                *i_ref = i_start;
-                return None;
+                if items.is_empty() {
+                    *i_ref = i_start;
+                    return None;
+                }
+                i = item_start;
+                break 'items;
             }
             let indent = leading_spaces(lines[i]).unwrap_or(0);
             if indent > base_indent {
                 break;
             }
             if indent < base_indent {
-                *i_ref = i_start;
-                return None;
+                if items.is_empty() {
+                    *i_ref = i_start;
+                    return None;
+                }
+                i = item_start;
+                break 'items;
             }
         }
         let def_indent = leading_spaces(lines[i]).unwrap_or(base_indent + 1);
@@ -3608,6 +3631,8 @@ mod rich_paragraph_tests {
             current_program: None,
             current_line: 0,
             show_docutils_links: true,
+            unknown_cite_roles_are_errors: false,
+            unknown_cite_roles: Vec::new(),
             inline_ref_sites: Vec::new(),
         };
         emit_block(
@@ -3654,6 +3679,8 @@ mod rich_paragraph_tests {
             current_program: None,
             current_line: 0,
             show_docutils_links: true,
+            unknown_cite_roles_are_errors: false,
+            unknown_cite_roles: Vec::new(),
             inline_ref_sites: Vec::new(),
         };
         emit_block(
@@ -4486,7 +4513,7 @@ pub(crate) fn emit_unresolved_system_messages(tree: &mut Doctree, ctx: &ParseCtx
             }
         }
     }
-    if unresolved.is_empty() {
+    if unresolved.is_empty() && ctx.unknown_cite_roles.is_empty() {
         return;
     }
 
@@ -4507,42 +4534,85 @@ pub(crate) fn emit_unresolved_system_messages(tree: &mut Doctree, ctx: &ParseCtx
     }
 
     let root = tree.root();
-    let sec = tree.append(
-        root,
-        NodeKind::Section {
-            ids: String::new(),
-            names: String::new(),
-            classes: "system-messages".to_string(),
-        },
-    );
-    let title = tree.append(sec, NodeKind::Title);
-    tree.append(
-        title,
-        NodeKind::Text("Docutils System Messages".to_string()),
-    );
-    for (idx, (_ref_id, line, name)) in unresolved.iter().enumerate() {
-        let n = idx + 1;
-        let sm = tree.append(
-            sec,
-            NodeKind::SystemMessage {
-                level: 3,
-                line: if *line > 0 { Some(*line) } else { None },
-                ty: "ERROR",
-                ids: format!("system-message-{n}"),
-                backrefs: format!("problematic-{n}"),
+    if !unresolved.is_empty() {
+        let sec = tree.append(
+            root,
+            NodeKind::Section {
+                ids: String::new(),
+                names: String::new(),
+                classes: "system-messages".to_string(),
             },
         );
-        let p = tree.append(sm, NodeKind::Paragraph);
-        let message = if *line > 0 {
-            format!(
-                "Unknown target name: \"{}\" at line {}.",
-                name.to_lowercase(),
-                line
-            )
-        } else {
-            format!("Unknown target name: \"{}\".", name.to_lowercase())
-        };
-        tree.append(p, NodeKind::Text(message));
+        let title = tree.append(sec, NodeKind::Title);
+        tree.append(
+            title,
+            NodeKind::Text("Docutils System Messages".to_string()),
+        );
+        for (idx, (_ref_id, line, name)) in unresolved.iter().enumerate() {
+            let n = idx + 1;
+            let sm = tree.append(
+                sec,
+                NodeKind::SystemMessage {
+                    level: 3,
+                    line: if *line > 0 { Some(*line) } else { None },
+                    ty: "ERROR",
+                    ids: format!("system-message-{n}"),
+                    backrefs: format!("problematic-{n}"),
+                },
+            );
+            let p = tree.append(sm, NodeKind::Paragraph);
+            let message = if *line > 0 {
+                format!(
+                    "Unknown target name: \"{}\" at line {}.",
+                    name.to_lowercase(),
+                    line
+                )
+            } else {
+                format!("Unknown target name: \"{}\".", name.to_lowercase())
+            };
+            tree.append(p, NodeKind::Text(message));
+        }
+    }
+    let mut document_order = HashMap::new();
+    let mut pending = vec![tree.root()];
+    let mut order = 0;
+    while let Some(node) = pending.pop() {
+        document_order.insert(node, order);
+        order += 1;
+        pending.extend(tree.node(node).children.iter().rev().copied());
+    }
+    let mut unknown_cite_roles: Vec<_> = ctx.unknown_cite_roles.iter().collect();
+    unknown_cite_roles.sort_by_key(|role| {
+        document_order
+            .get(&role.node_id)
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+    for (index, role) in unknown_cite_roles.into_iter().enumerate() {
+        let system_id = format!("id{}", index * 2 + 1);
+        let problematic_id = format!("id{}", index * 2 + 2);
+        tree.set_kind(
+            role.node_id,
+            NodeKind::Problematic {
+                ids: problematic_id.clone(),
+                refid: system_id.clone(),
+            },
+        );
+        let sm = tree.append(
+            root,
+            NodeKind::SystemMessage {
+                level: 3,
+                line: (role.line > 0).then_some(role.line),
+                ty: "ERROR",
+                ids: system_id,
+                backrefs: problematic_id,
+            },
+        );
+        let paragraph = tree.append(sm, NodeKind::Paragraph);
+        tree.append(
+            paragraph,
+            NodeKind::Text("Unknown interpreted text role \"cite\".".to_string()),
+        );
     }
 }
 
@@ -5230,7 +5300,15 @@ fn parse_inline(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, raw: &st
             if cursor > text_start {
                 push_text(tree, parent, &text[text_start..cursor]);
             }
-            emit_role(tree, parent, &role, &content, ctx.show_docutils_links);
+            emit_role(
+                tree,
+                parent,
+                &role,
+                &content,
+                &text[cursor..end],
+                ctx.show_docutils_links,
+                ctx,
+            );
             cursor = end;
             text_start = cursor;
             continue;
@@ -5359,7 +5437,15 @@ fn parse_inline(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, raw: &st
             if cursor > text_start {
                 push_text(tree, parent, &text[text_start..cursor]);
             }
-            emit_role(tree, parent, &role, &content, ctx.show_docutils_links);
+            emit_role(
+                tree,
+                parent,
+                &role,
+                &content,
+                &text[cursor..end],
+                ctx.show_docutils_links,
+                ctx,
+            );
             cursor = end;
             text_start = cursor;
         } else {
@@ -5389,7 +5475,9 @@ fn emit_role(
     parent: NodeId,
     role: &str,
     content: &str,
+    raw_markup: &str,
     show_docutils_links: bool,
+    ctx: &mut ParseCtx,
 ) {
     if let Some(nodes) = crate::plugins::invoke_python_role(role, content) {
         for replacement in nodes.nodes {
@@ -5418,6 +5506,21 @@ fn emit_role(
     let canonical = crate::roles::role(role).unwrap_or_else(|| role.to_lowercase());
     if let Some(node_kind) = crate::plugins::invoke_native_role(&canonical, role, content) {
         tree.append(parent, node_kind);
+        return;
+    }
+    if ctx.unknown_cite_roles_are_errors && canonical == "cite" {
+        let node = tree.append(
+            parent,
+            NodeKind::Problematic {
+                ids: String::new(),
+                refid: String::new(),
+            },
+        );
+        push_text(tree, node, raw_markup);
+        ctx.unknown_cite_roles.push(UnknownCiteRole {
+            line: ctx.current_line,
+            node_id: node,
+        });
         return;
     }
     match canonical.as_str() {

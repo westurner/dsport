@@ -5,8 +5,8 @@
 //! the upstream available.
 
 use docutilsrs::{
-    NodeKind, TitlePromotion, html5, parse_rst, parse_rst_with_options_and_docutils_links,
-    pseudo_xml,
+    NodeKind, TitlePromotion, html5, parse_rst, parse_rst_for_sphinx,
+    parse_rst_with_options_and_docutils_links, pseudo_xml,
 };
 
 #[test]
@@ -323,6 +323,34 @@ fn explicit_sphinx_xref_preserves_explicit_title_state() {
     });
 
     assert_eq!(pending, Some(("target".to_string(), true)));
+}
+
+#[test]
+fn sphinx_unregistered_cite_role_is_problematic() {
+    let tree = parse_rst_for_sphinx(
+        "An example :cite:`docutils`.\n",
+        "guide",
+        TitlePromotion::Preserve,
+        false,
+    );
+    let problematic = (0..tree.nodes_len())
+        .find(|&id| matches!(tree.node(id).kind, NodeKind::Problematic { .. }))
+        .expect("unregistered :cite: should be marked problematic");
+    assert!(matches!(
+        &tree.node(problematic).kind,
+        NodeKind::Problematic { ids, refid }
+            if ids == "id2" && refid == "id1"
+    ));
+    let text = tree.node(problematic).children[0];
+    assert!(matches!(
+        &tree.node(text).kind,
+        NodeKind::Text(markup) if markup == ":cite:`docutils`"
+    ));
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::SystemMessage { ids, backrefs, .. }
+            if ids == "id1" && backrefs == "id2"
+    )));
 }
 
 // ── document title promotion (with leading preamble nodes) ─────────────────

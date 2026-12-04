@@ -227,17 +227,13 @@ fn emit_enter(
             if toctree_level(tree, id).is_some() {
                 out.push_str("<ul>\n");
                 schedule(node, "</ul>\n", tasks);
-            } else if options.epub_compat {
+            } else {
                 if is_compactable(tree, id, options, false) {
                     out.push_str("<ul class=\"simple\">\n");
                 } else {
                     out.push_str("<ul>\n");
                 }
                 schedule(node, "</ul>\n", tasks);
-            } else if is_compactable(tree, id, options, false) {
-                wrap_with_class(node, "ul", "simple", out, tasks)
-            } else {
-                wrap(node, "ul", out, tasks)
             }
         }
         NodeKind::Caption => {
@@ -295,13 +291,17 @@ fn emit_enter(
                 schedule(node, "</div>\n", tasks);
             }
         }
-        NodeKind::Definition => wrap(node, "dd", out, tasks),
+        NodeKind::Definition => {
+            out.push_str("<dd>");
+            schedule(node, "</dd>\n", tasks);
+        }
         NodeKind::DefinitionList => {
             if is_compactable(tree, id, options, false) {
-                wrap_with_class(node, "dl", "simple", out, tasks)
+                out.push_str("<dl class=\"simple\">\n");
             } else {
-                wrap(node, "dl", out, tasks)
+                out.push_str("<dl>\n");
             }
+            schedule(node, "</dl>\n", tasks);
         }
         NodeKind::DefinitionListItem => {
             for &c in node.children.iter().rev() {
@@ -316,10 +316,11 @@ fn emit_enter(
         }
         NodeKind::EnumeratedList { .. } => {
             if is_compactable(tree, id, options, false) {
-                wrap_with_class(node, "ol", "simple", out, tasks)
+                out.push_str("<ol class=\"simple\">\n");
             } else {
-                wrap(node, "ol", out, tasks)
+                out.push_str("<ol>\n");
             }
+            schedule(node, "</ol>\n", tasks);
         }
         NodeKind::Epigraph { classes } => {
             if classes.is_empty() {
@@ -484,11 +485,9 @@ fn emit_enter(
             if let Some(level) = toctree_level(tree, id) {
                 let _ = write!(out, "<li class=\"toctree-l{level}\">");
                 schedule(node, "</li>\n", tasks);
-            } else if options.epub_compat {
+            } else {
                 out.push_str("<li>");
                 schedule(node, "</li>\n", tasks);
-            } else {
-                wrap(node, "li", out, tasks);
             }
         }
         NodeKind::LiteralBlock {
@@ -539,15 +538,11 @@ fn emit_enter(
                     out,
                     "<div class=\"highlight-{language} notranslate\"><div class=\"highlight\"><pre>"
                 );
-                if options.epub_compat {
-                    out.push_str("<span></span>");
-                }
+                out.push_str("<span></span>");
                 let mut close = if line_numbers {
                     "</pre></div></div></td></tr></table>".to_string()
-                } else if options.epub_compat {
-                    "\n</pre></div>\n</div>\n".to_string()
                 } else {
-                    "</pre></div></div>".to_string()
+                    "\n</pre></div>\n</div>\n".to_string()
                 };
                 if caption.is_some() {
                     close.push_str("</div>");
@@ -646,10 +641,9 @@ fn emit_enter(
             schedule(node, "</dd></dl>", tasks);
         }
         NodeKind::Paragraph => {
-            if options.epub_compat
-                && node
-                    .parent
-                    .is_some_and(|parent| matches!(tree.node(parent).kind, NodeKind::ListItem))
+            if node
+                .parent
+                .is_some_and(|parent| matches!(tree.node(parent).kind, NodeKind::ListItem))
             {
                 wrap(node, "p", out, tasks);
             } else {
@@ -674,9 +668,9 @@ fn emit_enter(
         NodeKind::Problematic { refid, ids } => {
             let _ = write!(
                 out,
-                "<a class=\"problematic\" id=\"{ids}\" href=\"#{refid}\">"
+                "<a href=\"#{refid}\"><span class=\"problematic\" id=\"{ids}\">"
             );
-            schedule(node, "</a>", tasks);
+            schedule(node, "</span></a>", tasks);
         }
         NodeKind::Raw { format } => {
             if format == "html" {
@@ -750,11 +744,7 @@ fn emit_enter(
             if classes.is_empty() {
                 let _ = writeln!(out, "<section id=\"{ids}\">");
             } else {
-                let _ = writeln!(
-                    out,
-                    "<section class=\"{}\" id=\"{ids}\">",
-                    escape(classes)
-                );
+                let _ = writeln!(out, "<section class=\"{}\" id=\"{ids}\">", escape(classes));
             }
             schedule(node, "</section>\n", tasks);
         }
@@ -813,10 +803,20 @@ fn emit_enter(
                 let _ = write!(out, "<dt id=\"{}\">", escape(&id));
                 schedule(node, "</dt>", tasks);
             } else {
-                wrap(node, "dt", out, tasks);
+                out.push_str("<dt>");
+                schedule(node, "</dt>", tasks);
             }
         }
-        NodeKind::Text(s) => out.push_str(&escape(s)),
+        NodeKind::Text(s) => {
+            let is_literal = node
+                .parent
+                .is_some_and(|parent| matches!(tree.node(parent).kind, NodeKind::Literal));
+            if is_literal {
+                out.push_str(&escape(s).replace('@', "&#64;"));
+            } else {
+                out.push_str(&escape(s));
+            }
+        }
         NodeKind::Title => {
             let level = heading_level(tree, id);
             let tag = format!("h{level}");
@@ -849,11 +849,13 @@ fn emit_enter(
         NodeKind::Subscript => wrap(node, "sub", out, tasks),
         NodeKind::Superscript => wrap(node, "sup", out, tasks),
         NodeKind::SystemMessage { level, ty, .. } => {
-            let _ = write!(
-                out,
-                "<aside class=\"system-message level-{level} type-{ty}\">"
-            );
-            schedule(node, "</aside>", tasks);
+            if !options.suppress_system_messages {
+                let _ = write!(
+                    out,
+                    "<aside class=\"system-message level-{level} type-{ty}\">"
+                );
+                schedule(node, "</aside>", tasks);
+            }
         }
         NodeKind::VersionModified { kind, version } => {
             if options.epub_compat

@@ -362,6 +362,9 @@ pub struct Html5Options {
     #[arg(skip)]
     pub highlight_object_signatures: bool,
 
+    #[arg(skip)]
+    pub suppress_system_messages: bool,
+
     #[arg(long = "attribution", num_args = 0..=1)]
     pub attribution: Option<String>,
 

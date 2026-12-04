@@ -124,12 +124,24 @@ fn tokenize_bridge(lang: &str, code: &str) -> Option<Vec<Span>> {
 }
 
 /// Normalize pygmentsrs' `(token_repr, value)` stream into Pygments CSS
-/// classes, merge adjacent spans, and strip a final `\n`.
+/// classes, leave line breaks outside token spans, merge adjacent spans,
+/// and strip a final `\n`.
 fn normalize_long(raw: Vec<(String, String)>) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::with_capacity(raw.len());
     for (ttype, value) in raw {
         let class = long_classes(&ttype);
-        out.push((class, value));
+        let mut remaining = value.as_str();
+        while let Some(newline) = remaining.find('\n') {
+            let (before, after) = remaining.split_at(newline);
+            if !before.is_empty() {
+                out.push((class.clone(), before.to_string()));
+            }
+            out.push((None, "\n".to_string()));
+            remaining = &after[1..];
+        }
+        if !remaining.is_empty() {
+            out.push((class, remaining.to_string()));
+        }
     }
     let merged = merge_adjacent(out);
     strip_trailing_newline(merged)
@@ -228,6 +240,25 @@ mod tests {
             vec![
                 (Some("a".into()), "x".into()),
                 (Some("b".into()), "y".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn line_breaks_are_not_wrapped_in_token_spans() {
+        let spans = normalize_long(vec![
+            ("Token.Generic.Output".into(), "output\nnext".into()),
+            ("Token.Text.Whitespace".into(), "\n".into()),
+            ("Token.Name".into(), "end".into()),
+        ]);
+        assert_eq!(
+            spans,
+            vec![
+                (Some("go".into()), "output".into()),
+                (None, "\n".into()),
+                (Some("go".into()), "next".into()),
+                (None, "\n".into()),
+                (Some("n".into()), "end".into()),
             ]
         );
     }

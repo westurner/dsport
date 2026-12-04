@@ -674,7 +674,15 @@ fn render_toc_html_at_depth(
     if entries.is_empty() {
         return String::new();
     }
-    let mut out = String::from("<ul>\n");
+    let list_is_current = !current_docname.is_empty()
+        && entries
+            .iter()
+            .any(|entry| toc_branch_contains(entry, current_docname));
+    let mut out = if list_is_current {
+        String::from("<ul class=\"current\">\n")
+    } else {
+        String::from("<ul>\n")
+    };
     for entry in entries {
         let target_uri = target_uri(path_style, &entry.docname);
         let href = relative_uri(base_uri, &target_uri);
@@ -686,15 +694,20 @@ fn render_toc_html_at_depth(
         } else {
             href
         };
+        let is_current = !current_docname.is_empty() && entry.docname == current_docname;
+        let is_current_branch =
+            !current_docname.is_empty() && toc_branch_contains(entry, current_docname);
+        let current_anchor_class = if is_current { "current " } else { "" };
         if depth_classes {
+            let current_item_class = if is_current_branch { " current" } else { "" };
             out.push_str(&format!(
-                "<li class=\"toctree-l{depth}\"><a class=\"reference internal\" href=\"{}\">{}</a>",
+                "<li class=\"toctree-l{depth}{current_item_class}\"><a class=\"{current_anchor_class}reference internal\" href=\"{}\">{}</a>",
                 html_escape_attr(&href),
                 html_escape_text(&entry.title)
             ));
         } else {
             out.push_str(&format!(
-                "<li><a class=\"reference internal\" href=\"{}\">{}</a>",
+                "<li><a class=\"{current_anchor_class}reference internal\" href=\"{}\">{}</a>",
                 html_escape_attr(&href),
                 html_escape_text(&entry.title)
             ));
@@ -1377,6 +1390,29 @@ impl ThemeRenderer {
         source_suffix: &str,
         doctree: Option<&docutilsrs::doctree::Doctree>,
     ) -> Result<String, String> {
+        self.render_page_with_template(
+            env,
+            docname,
+            title,
+            body_html,
+            source_suffix,
+            doctree,
+            "page.html",
+            serde_json::Map::new(),
+        )
+    }
+
+    fn render_page_with_template(
+        &self,
+        env: &BuildEnvironment,
+        docname: &str,
+        title: &str,
+        body_html: &str,
+        source_suffix: &str,
+        doctree: Option<&docutilsrs::doctree::Doctree>,
+        template_name: &str,
+        extra_context: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<String, String> {
         *self.state.current_docname.lock().unwrap() = docname.to_string();
         self.state.accesskeys.lock().unwrap().clear();
 
@@ -1474,12 +1510,8 @@ impl ThemeRenderer {
         if !singlehtml {
             let theme_name = env.config.html_theme();
             let document_title = env.titles.get(docname).map(String::as_str);
-            toc_entries_for_doc = local_toc_for_theme(
-                &theme_name,
-                docname,
-                document_title,
-                toc_entries_for_doc,
-            );
+            toc_entries_for_doc =
+                local_toc_for_theme(&theme_name, docname, document_title, toc_entries_for_doc);
         }
         // Local TOC: section headings from this document only. The global
         // `toctree()` remains backed by the environment's document tree.
@@ -1511,7 +1543,10 @@ impl ThemeRenderer {
             resolve_sidebars(docname, &self.html_sidebars, &self.default_sidebars).into(),
         );
 
-        let sourcename = if singlehtml || docname.starts_with("_modules/") {
+        let sourcename = if singlehtml
+            || docname.starts_with("_modules/")
+            || matches!(docname, "genindex" | "py-modindex")
+        {
             String::new()
         } else if env.config.html_copy_source() {
             format!(
@@ -1526,6 +1561,7 @@ impl ThemeRenderer {
             "content_root".into(),
             content_root(self.state.path_style, docname).into(),
         );
+        ctx.extend(extra_context);
         for (key, value) in [
             ("logo_url", env.config.html_logo()),
             ("favicon_url", env.config.html_favicon()),
@@ -1555,7 +1591,7 @@ impl ThemeRenderer {
                     "html-page-context",
                     &[EventArg::HtmlPageContext {
                         pagename: docname.to_string(),
-                        templatename: "page.html".to_string(),
+                        templatename: template_name.to_string(),
                         context: context.clone(),
                         doctree: doctree.cloned(),
                     }],
@@ -1567,14 +1603,94 @@ impl ThemeRenderer {
         }
 
         self.env
-            .get_template("page.html")
+            .get_template(template_name)
             .map_err(|e| e.to_string())?
             .render(to_minijinja_context(ctx))
             .map_err(|e| e.to_string())
     }
 
+    /// Render Sphinx's general index using the active theme's own template.
+    pub(crate) fn render_genindex_page(
+        &self,
+        env: &BuildEnvironment,
+        buckets: &[(String, Vec<crate::genindex::GenIndexTerm>)],
+    ) -> Result<String, String> {
+        let base_uri = state_target_uri(&self.state, "genindex");
+        let link_for = |docname: &str, anchor: &str| {
+            let target = state_target_uri(&self.state, docname);
+            let uri = relative_uri(&base_uri, &target);
+            if anchor.is_empty() {
+                uri
+            } else {
+                format!("{uri}#{anchor}")
+            }
+        };
+        let entries = buckets
+            .iter()
+            .map(|(letter, terms)| {
+                let terms = terms
+                    .iter()
+                    .map(|term| {
+                        let links = term
+                            .links
+                            .iter()
+                            .map(|(docname, anchor)| {
+                                serde_json::json!([false, link_for(docname, anchor)])
+                            })
+                            .collect::<Vec<_>>();
+                        let mut subitems = term
+                            .subterms
+                            .iter()
+                            .map(|(name, links)| {
+                                serde_json::json!([
+                                    name,
+                                    links
+                                        .iter()
+                                        .map(|(docname, anchor)| {
+                                            serde_json::json!([false, link_for(docname, anchor)])
+                                        })
+                                        .collect::<Vec<_>>()
+                                ])
+                            })
+                            .collect::<Vec<_>>();
+                        if let Some((target, is_seealso)) = &term.see {
+                            let relation = if *is_seealso { "see also" } else { "see" };
+                            subitems.push(serde_json::json!([format!("{relation} {target}"), []]));
+                        }
+                        serde_json::json!([term.name, [links, subitems, serde_json::Value::Null]])
+                    })
+                    .collect::<Vec<_>>();
+                serde_json::json!([letter, terms])
+            })
+            .collect::<Vec<_>>();
+        let counts = buckets
+            .iter()
+            .map(|(_, terms)| {
+                terms
+                    .iter()
+                    .map(|term| 1 + term.subterms.len() + usize::from(term.see.is_some()))
+                    .sum::<usize>()
+            })
+            .collect::<Vec<_>>();
+        let mut extra_context = serde_json::Map::new();
+        extra_context.insert("genindexentries".into(), serde_json::Value::Array(entries));
+        extra_context.insert("genindexcounts".into(), serde_json::json!(counts));
+        extra_context.insert("split_index".into(), false.into());
+        extra_context.insert("metatags".into(), String::new().into());
+        self.render_page_with_template(
+            env,
+            "genindex",
+            "Index",
+            "",
+            "",
+            None,
+            "genindex.html",
+            extra_context,
+        )
+    }
+
     /// Render the real theme's synthetic search page with page-relative
-    /// asset links and no source/document-local navigation.
+    /// asset links and the theme's configured sidebar templates.
     pub(crate) fn render_search_page(&self, env: &BuildEnvironment) -> Result<String, String> {
         *self.state.current_docname.lock().unwrap() = "search".to_string();
         self.state.accesskeys.lock().unwrap().clear();
@@ -1600,7 +1716,10 @@ impl ThemeRenderer {
         ctx.insert("parents".into(), Vec::<serde_json::Value>::new().into());
         ctx.insert("toc".into(), "".into());
         ctx.insert("display_toc".into(), false.into());
-        ctx.insert("sidebars".into(), serde_json::Value::Null);
+        ctx.insert(
+            "sidebars".into(),
+            resolve_sidebars("search", &self.html_sidebars, &self.default_sidebars).into(),
+        );
         ctx.insert("sourcename".into(), "".into());
         ctx.insert(
             "content_root".into(),
@@ -1670,6 +1789,10 @@ fn to_minijinja_context(ctx: serde_json::Map<String, serde_json::Value>) -> Hash
             "body" | "content_root" | "metatags" | "toc" => {
                 Value::from_safe_string(value.as_str().unwrap_or_default().to_string())
             }
+            "sphinx_version" => Value::from_safe_string(
+                Markup::escape(value.as_str().unwrap_or_default()).into_string(),
+            ),
+            "genindexentries" => genindex_entries_value(&value),
             "next" | "prev" => relation_link_value(&value),
             "parents" => Value::from_serialize(
                 value
@@ -1690,6 +1813,84 @@ fn to_minijinja_context(ctx: serde_json::Map<String, serde_json::Value>) -> Hash
         out.insert(key, converted);
     }
     out
+}
+
+fn genindex_entries_value(value: &serde_json::Value) -> Value {
+    let empty = serde_json::Value::Null;
+    let Some(buckets) = value.as_array() else {
+        return Value::from_iter(std::iter::empty::<Value>());
+    };
+    Value::from_iter(buckets.iter().map(|bucket| {
+        let bucket = bucket.as_array();
+        let key = bucket
+            .and_then(|values| values.first())
+            .map(Value::from_serialize)
+            .unwrap_or_default();
+        let entries = bucket
+            .and_then(|values| values.get(1))
+            .and_then(serde_json::Value::as_array)
+            .map(|entries| {
+                Value::from_iter(entries.iter().map(|entry| {
+                    let entry = entry.as_array();
+                    let name = entry
+                        .and_then(|values| values.first())
+                        .map(Value::from_serialize)
+                        .unwrap_or_default();
+                    let details = entry
+                        .and_then(|values| values.get(1))
+                        .and_then(serde_json::Value::as_array);
+                    let links = details
+                        .and_then(|values| values.first())
+                        .map(genindex_links_value)
+                        .unwrap_or_else(|| Value::from_iter(std::iter::empty::<Value>()));
+                    let subitems = details
+                        .and_then(|values| values.get(1))
+                        .and_then(serde_json::Value::as_array)
+                        .map(|subitems| {
+                            Value::from_iter(subitems.iter().map(|subitem| {
+                                let subitem = subitem.as_array();
+                                let name = subitem
+                                    .and_then(|values| values.first())
+                                    .map(Value::from_serialize)
+                                    .unwrap_or_default();
+                                let links = subitem
+                                    .and_then(|values| values.get(1))
+                                    .map(genindex_links_value)
+                                    .unwrap_or_else(|| {
+                                        Value::from_iter(std::iter::empty::<Value>())
+                                    });
+                                Value::from_iter([name, links])
+                            }))
+                        })
+                        .unwrap_or_else(|| Value::from_iter(std::iter::empty::<Value>()));
+                    let category = details.and_then(|values| values.get(2)).unwrap_or(&empty);
+                    Value::from_iter([
+                        name,
+                        Value::from_iter([links, subitems, Value::from_serialize(category)]),
+                    ])
+                }))
+            })
+            .unwrap_or_else(|| Value::from_iter(std::iter::empty::<Value>()));
+        Value::from_iter([key, entries])
+    }))
+}
+
+fn genindex_links_value(value: &serde_json::Value) -> Value {
+    let Some(links) = value.as_array() else {
+        return Value::from_iter(std::iter::empty::<Value>());
+    };
+    Value::from_iter(links.iter().map(|link| {
+        let link = link.as_array();
+        let is_main = link
+            .and_then(|values| values.first())
+            .map(Value::from_serialize)
+            .unwrap_or_default();
+        let uri = link
+            .and_then(|values| values.get(1))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        Value::from_iter([is_main, Value::from_safe_string(uri.to_string())])
+    }))
 }
 
 fn asset_value(value: &serde_json::Value) -> Value {
@@ -2037,6 +2238,51 @@ mod tests {
         );
         assert!(html.contains("Intro"), "got: {html}");
         assert!(html.contains("guide/sub.html"), "got: {html}");
+    }
+
+    #[test]
+    fn render_toc_html_marks_current_page_and_its_branch() {
+        let entries = vec![
+            TocEntry {
+                docname: "guide".into(),
+                title: "Guide".into(),
+                children: vec![TocEntry {
+                    docname: "guide/current".into(),
+                    title: "Current page".into(),
+                    children: vec![],
+                }],
+            },
+            TocEntry {
+                docname: "reference".into(),
+                title: "Reference".into(),
+                children: vec![],
+            },
+        ];
+
+        let html = render_toc_html_with_options(
+            &entries,
+            "index.html",
+            PathStyle::Flat,
+            0,
+            false,
+            false,
+            true,
+            "guide/current",
+        );
+
+        assert!(html.starts_with("<ul class=\"current\">"), "got: {html}");
+        assert!(
+            html.contains("<li class=\"toctree-l1 current\"><a class=\"reference internal\" href=\"guide.html\">Guide</a>"),
+            "current page should mark its parent branch, got: {html}"
+        );
+        assert!(
+            html.contains("<li class=\"toctree-l2 current\"><a class=\"current reference internal\" href=\"guide/current.html\">Current page</a>"),
+            "current page should mark its list item and link, got: {html}"
+        );
+        assert!(
+            html.contains("<li class=\"toctree-l1\"><a class=\"reference internal\" href=\"reference.html\">Reference</a>"),
+            "unrelated entries should not be marked current, got: {html}"
+        );
     }
 
     #[test]
@@ -2897,6 +3143,81 @@ mod tests {
     }
 
     #[test]
+    fn real_theme_genindex_uses_template_without_source_or_duplicate_viewport() {
+        let mut env = make_test_env(
+            "/tmp/theme-render-genindex-src",
+            "/tmp/theme-render-genindex-doctrees",
+        );
+        env.config
+            .set("html_theme", crate::config::ConfigVal::Str("basic".into()));
+        let outdir = tempfile::TempDir::new().unwrap();
+        let renderer = ThemeRenderer::new(
+            &env,
+            outdir.path(),
+            std::iter::once(&"index".to_string()),
+            PathStyle::Flat,
+        )
+        .expect("basic theme should resolve");
+
+        let empty = renderer
+            .render_genindex_page(&env, &[])
+            .expect("basic genindex should render");
+        assert!(
+            empty.contains("<div class=\"genindex-jumpbox\">"),
+            "{empty}"
+        );
+        assert_eq!(empty.matches("name=\"viewport\"").count(), 1, "{empty}");
+        assert!(!empty.contains("_sources/genindex"), "{empty}");
+
+        let entries = vec![(
+            "G".to_string(),
+            vec![crate::genindex::GenIndexTerm {
+                name: "Guide".to_string(),
+                links: vec![("guide/intro".to_string(), "ref-guide".to_string())],
+                ..Default::default()
+            }],
+        )];
+        let indexed = renderer
+            .render_genindex_page(&env, &entries)
+            .expect("basic genindex with entries should render");
+        assert!(
+            indexed.contains("href=\"guide/intro.html#ref-guide\""),
+            "{indexed}"
+        );
+        assert!(!indexed.contains("guide&#x2f;intro"), "{indexed}");
+        assert!(
+            indexed.contains("<table style=\"width: 100%\" class=\"indextable genindextable\">"),
+            "{indexed}"
+        );
+    }
+
+    #[test]
+    fn real_theme_search_uses_configured_sidebar_templates() {
+        let mut env = make_test_env(
+            "/tmp/theme-render-search-sidebar-src",
+            "/tmp/theme-render-search-sidebar-doctrees",
+        );
+        env.config.set(
+            "html_theme",
+            crate::config::ConfigVal::Str("alabaster".into()),
+        );
+        let outdir = tempfile::TempDir::new().unwrap();
+        let renderer = ThemeRenderer::new(
+            &env,
+            outdir.path(),
+            std::iter::once(&"index".to_string()),
+            PathStyle::Flat,
+        )
+        .expect("Alabaster theme should resolve");
+
+        let html = renderer
+            .render_search_page(&env)
+            .expect("Alabaster search page should render");
+        assert!(html.contains("<h3>Navigation</h3>"), "{html}");
+        assert!(html.contains("sphinxsidebarwrapper"), "{html}");
+    }
+
+    #[test]
     fn real_theme_keeps_default_metatags_alongside_theme_viewport() {
         let mut env = make_test_env(
             "/tmp/theme-render-viewport-src",
@@ -3004,6 +3325,9 @@ mod tests {
 
         let sphinx_version = crate::application::display_sphinx_version();
         assert_eq!(ctx["sphinx_version"], sphinx_version);
+        let converted = to_minijinja_context(ctx);
+        assert!(converted["sphinx_version"].is_safe());
+        assert_eq!(converted["sphinx_version"].to_string(), sphinx_version);
         assert!(sphinx_version.starts_with("9.1.1"), "{sphinx_version}");
     }
 

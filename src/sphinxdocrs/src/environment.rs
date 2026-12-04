@@ -994,10 +994,12 @@ impl BuildEnvironment {
     /// correct as long as no domain has registered a transform.
     pub fn get_and_resolve_doctree(&self, docname: &str) -> Result<Doctree, BuildError> {
         let mut tree = self.get_doctree(docname)?;
-        #[cfg(feature = "csl-citeproc")]
-        self.resolve_bibtex_doctree(docname, &mut tree)?;
-        #[cfg(not(feature = "csl-citeproc"))]
-        Self::resolve_bibtex_placeholders_without_csl(&mut tree);
+        if crate::extensions::bibtex_enabled() {
+            #[cfg(feature = "csl-citeproc")]
+            self.resolve_bibtex_doctree(docname, &mut tree)?;
+            #[cfg(not(feature = "csl-citeproc"))]
+            Self::resolve_bibtex_placeholders_without_csl(&mut tree);
+        }
         Ok(tree)
     }
 

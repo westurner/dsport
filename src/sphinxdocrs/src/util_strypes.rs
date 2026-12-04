@@ -105,24 +105,49 @@ pub fn html_javascript_escape(value: &str) -> String {
 /// Sanitize untrusted text before inserting it into reStructuredText or
 /// Markdown.
 ///
-/// Every ASCII punctuation character and backslash is escaped, control
-/// characters are removed, and leading whitespace is stripped from each line.
-/// This prevents inline markup and block constructs including directives,
-/// comments, lists, block quotes, definition lists, headers, footnotes,
-/// citations, hyperlink targets, and substitutions.
+/// Every ASCII punctuation character and backslash is escaped and control
+/// characters are removed. Leading whitespace is preserved by default.
+/// [`MarkupEscapeMode::SphinxCompat`] opts into the legacy whitespace
+/// stripping behavior. Escaping punctuation prevents inline markup and block
+/// constructs including directives, comments, lists, block quotes, definition
+/// lists, headers, footnotes, citations, hyperlink targets, and substitutions.
 pub fn rst_escape(text: &str) -> String {
-    escape_plaintext_markup(text)
+    rst_escape_with_mode(text, MarkupEscapeMode::PreserveWhitespace)
+}
+
+/// Escape untrusted reStructuredText source using the requested compatibility
+/// behavior.
+pub fn rst_escape_with_mode(text: &str, mode: MarkupEscapeMode) -> String {
+    escape_plaintext_markup(text, mode)
 }
 
 /// Sanitize untrusted text before inserting it into Markdown.
 ///
 /// Markdown and reStructuredText have different parsers, but escaping every
-/// ASCII punctuation character and removing indentation neutralizes the
-/// syntax shared by CommonMark, GFM, and the MyST extensions supported by this
-/// crate. This covers headings, lists, block quotes, fenced code, links,
+/// ASCII punctuation character neutralizes the syntax shared by CommonMark,
+/// GFM, and the MyST extensions supported by this crate. Leading whitespace is
+/// preserved by default; [`MarkupEscapeMode::SphinxCompat`] opts into legacy
+/// stripping. This covers headings, lists, block quotes, fenced code, links,
 /// emphasis, raw HTML, front matter, and MyST roles/directive fences.
 pub fn markdown_escape(text: &str) -> String {
-    escape_plaintext_markup(text)
+    markdown_escape_with_mode(text, MarkupEscapeMode::PreserveWhitespace)
+}
+
+/// Escape untrusted Markdown source using the requested compatibility
+/// behavior.
+pub fn markdown_escape_with_mode(text: &str, mode: MarkupEscapeMode) -> String {
+    escape_plaintext_markup(text, mode)
+}
+
+/// Whitespace handling for markup escaping helpers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkupEscapeMode {
+    /// Preserve source indentation (the default).
+    #[default]
+    PreserveWhitespace,
+    /// Strip leading whitespace from each line for legacy Sphinx-compatible
+    /// output.
+    SphinxCompat,
 }
 
 /// Escape untrusted Markdown source after strict decoding with an explicit
@@ -143,18 +168,22 @@ pub fn markdown_escape_bytes_auto(
     Ok(markdown_escape(&text))
 }
 
-fn escape_plaintext_markup(text: &str) -> String {
+fn escape_plaintext_markup(text: &str, mode: MarkupEscapeMode) -> String {
     python_splitlines(text)
         .into_iter()
-        .map(sanitize_markup_line)
+        .map(|line| sanitize_markup_line(line, mode))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
 /// Sanitize one logical markup line after line-ending normalization.
-fn sanitize_markup_line(line: String) -> String {
+fn sanitize_markup_line(line: String, mode: MarkupEscapeMode) -> String {
     let mut output = String::with_capacity(line.len());
-    for character in line.trim_start().chars() {
+    let source = match mode {
+        MarkupEscapeMode::PreserveWhitespace => line.as_str(),
+        MarkupEscapeMode::SphinxCompat => line.trim_start(),
+    };
+    for character in source.chars() {
         if character.is_control() {
             continue;
         }
@@ -405,6 +434,13 @@ mod tests {
         assert_eq!(rst_escape("__ target_"), r"\_\_ target\_");
         assert_eq!(
             rst_escape("term\n  definition\n    quoted"),
+            "term\n  definition\n    quoted"
+        );
+        assert_eq!(
+            rst_escape_with_mode(
+                "term\n  definition\n    quoted",
+                MarkupEscapeMode::SphinxCompat
+            ),
             "term\ndefinition\nquoted"
         );
     }
@@ -475,10 +511,11 @@ mod tests {
     fn markdown_escape_neutralizes_html_front_matter_and_indentation() {
         assert_eq!(
             markdown_escape("<script>alert(1)</script>\n---\ntitle: value\n    indented"),
-            r"\<script\>alert\(1\)\<\/script\>
-\-\-\-
-title\: value
-indented"
+            "\\<script\\>alert\\(1\\)\\<\\/script\\>\n\\-\\-\\-\ntitle\\: value\n    indented"
+        );
+        assert_eq!(
+            markdown_escape_with_mode("    indented", MarkupEscapeMode::SphinxCompat),
+            "indented"
         );
     }
 

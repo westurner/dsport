@@ -380,7 +380,10 @@ impl SphinxApp {
         for ext_name in app.config.extensions() {
             app.load_extension(&ext_name)?;
         }
-        if matches!(app.buildername.as_str(), "html" | "singlehtml") {
+        let webmcp_setting = std::env::var("SPHINXDOCRS_WEBMCP").ok();
+        if matches!(app.buildername.as_str(), "html" | "singlehtml")
+            && webmcp_extension_enabled(webmcp_setting.as_deref())
+        {
             app.load_extension("sphinxdocrs::extensions::webmcp")?;
         }
         app.verify_needs_extensions()?;
@@ -1079,6 +1082,16 @@ fn console_progress_done(message: &str) -> String {
     format!("{}... {}", tr_console(message), tr_console("done"))
 }
 
+fn webmcp_extension_enabled(setting: Option<&str>) -> bool {
+    let Some(setting) = setting else {
+        return true;
+    };
+    !matches!(
+        setting.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "no" | "off"
+    )
+}
+
 /// Return Sphinx's display version, falling back to this crate's version.
 ///
 /// The vendored Sphinx package is added to Python's import path so callers do
@@ -1167,6 +1180,16 @@ mod tests {
         )
         .unwrap();
         tmp
+    }
+
+    #[test]
+    fn webmcp_extension_can_be_disabled_by_environment_value() {
+        assert!(webmcp_extension_enabled(None));
+        assert!(webmcp_extension_enabled(Some("1")));
+        assert!(webmcp_extension_enabled(Some("true")));
+        for value in ["0", "false", "no", "off", " OFF "] {
+            assert!(!webmcp_extension_enabled(Some(value)), "{value}");
+        }
     }
 
     // ── is_native_builder ─────────────────────────────────────────────────────

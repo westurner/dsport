@@ -1186,14 +1186,18 @@ fn content_parent(
     root: NodeId,
 ) -> NodeId {
     let parent = current_parent(frames, sections, root);
-    if matches!(tree.node(parent).kind, NodeKind::ListItem)
-        && !tree
+    if matches!(tree.node(parent).kind, NodeKind::ListItem) {
+        if let Some(paragraph) = tree
             .node(parent)
             .children
             .iter()
-            .any(|child| matches!(tree.node(*child).kind, NodeKind::Paragraph))
-    {
-        tree.append(parent, NodeKind::Paragraph)
+            .copied()
+            .find(|child| matches!(tree.node(*child).kind, NodeKind::Paragraph))
+        {
+            paragraph
+        } else {
+            tree.append(parent, NodeKind::Paragraph)
+        }
     } else {
         parent
     }
@@ -2252,6 +2256,29 @@ mod tests {
                 .iter()
                 .any(|kind| matches!(kind, NodeKind::Reference { .. }))
         );
+    }
+
+    #[test]
+    fn tight_list_inline_nodes_stay_in_the_list_paragraph() {
+        let tree = parse_to_doctree(
+            "- Creating a project with `sphinx-quickstart-rs`\n  and `sphinx-build-rs`.\n",
+            "index.md",
+            &DoctreeOptions::default(),
+        );
+        let list = tree.node(tree.root()).children[0];
+        let item = tree.node(list).children[0];
+        let item_children = child_kinds(&tree, item);
+        assert_eq!(item_children.len(), 1);
+        assert!(matches!(item_children[0], NodeKind::Paragraph));
+
+        let html = docutilsrs::html5(
+            &tree,
+            &docutilsrs::cli::Html5Options::default(),
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+        assert!(html.contains(
+            "<ul class=\"simple\">\n<li><p>Creating a project with <code class=\"docutils literal notranslate\"><span class=\"pre\">sphinx-quickstart-rs</span></code>\nand <code class=\"docutils literal notranslate\"><span class=\"pre\">sphinx-build-rs</span></code>.</p></li>\n</ul>\n"
+        ));
     }
 
     #[test]

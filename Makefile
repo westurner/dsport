@@ -658,6 +658,7 @@ prek-python-develop-all:
 
 SPHINXBUILDRS=sphinx-build-rs
 SPHINXBUILDRS='cargo run --bin sphinx-build-rs --'
+SPHINXDOCRS_BIBTEX ?= 0
 
 OTHERDOCS_PACKAGES := sphinx sphinxdocrs docutilsrs
 OTHERDOCS_DOCS_sphinx := src/sphinx/doc
@@ -679,27 +680,48 @@ OTHERDOCS_RS_SETUP_docutilsrs = :
 
 OTHERDOCS_PY_SPHINXBUILD = $(abspath src/.venv/bin/sphinx-build)
 
-OTHERDOCS_PY_SPHINXOPTS_sphinx = -E
-OTHERDOCS_PY_SPHINXOPTS_sphinxdocrs = -E -D extensions=sphinxdocrs.bibtex,myst_parser
+OTHERDOCS_PY_SPHINXOPTS_sphinx =
+ifeq ($(filter 0 false,$(SPHINXDOCRS_BIBTEX)),)
+OTHERDOCS_PY_SPHINXOPTS_sphinxdocrs = -D extensions=sphinxdocrs.bibtex,myst_parser
+OTHERDOCS_PY_PREBUILD_sphinxdocrs =
+else
+OTHERDOCS_PY_SPHINXOPTS_sphinxdocrs = -D extensions=myst_parser
+OTHERDOCS_PY_PREBUILD_sphinxdocrs = \
+	@rm -f $(OTHERDOCS_DOCS_sphinxdocrs)/_build_py/html/bibliography.tex \
+		$(OTHERDOCS_DOCS_sphinxdocrs)/_build_py/html/bibliography.jsonld
+endif
 OTHERDOCS_PY_SPHINXOPTS_docutilsrs = -E -D extensions=myst_parser
 
 OTHERDOCS_RS_SPHINXBUILD_sphinx = $(SPHINXBUILDRS)
+OTHERDOCS_RS_SPHINXOPTS_sphinx =
 OTHERDOCS_RS_SPHINXBUILD_sphinxdocrs = \
-	'SPHINXDOCRS_NATIVE=1 cargo run --manifest-path ../../../Cargo.toml -p sphinxdocrs --features csl-citeproc --bin sphinx-build-rs --'
+	'SPHINXDOCRS_NATIVE=1 SPHINXDOCRS_BIBTEX=0 SPHINXDOCRS_WEBMCP=0 cargo run --manifest-path ../../../Cargo.toml -p sphinxdocrs --features csl-citeproc --bin sphinx-build-rs --'
+OTHERDOCS_RS_SPHINXOPTS_sphinxdocrs =
 OTHERDOCS_RS_SPHINXBUILD_docutilsrs = \
-	'SPHINXDOCRS_NATIVE=1 cargo run --manifest-path ../../../Cargo.toml -p sphinxdocrs --bin sphinx-build-rs --'
+	'SPHINXDOCRS_NATIVE=1 SPHINXDOCRS_BIBTEX=0 SPHINXDOCRS_WEBMCP=0 cargo run --manifest-path ../../../Cargo.toml -p sphinxdocrs --bin sphinx-build-rs --'
+OTHERDOCS_RS_SPHINXOPTS_docutilsrs = -E
+
+# If an earlier build enabled WebMCP, clear it once so its generated files and
+# page references cannot survive. Otherwise preserve Sphinx's incremental cache.
+OTHERDOCS_RS_PREBUILD_sphinxdocrs = \
+	@if test -f $(OTHERDOCS_DOCS_sphinxdocrs)/_build_rs/html/_static/webmcp.js || \
+	    test -f $(OTHERDOCS_DOCS_sphinxdocrs)/_build_rs/html/webmcp.json; then \
+	  $(MAKE) -C $(OTHERDOCS_DOCS_sphinxdocrs) clean BUILDDIR=_build_rs; \
+	fi
 
 # The build targets share one recipe; each package supplies its source tree,
 # dependency setup, and Python/Rust Sphinx command above.
 define otherdocs-build-rules
 .PHONY: otherdocs-$(1)-py otherdocs-$(1)-rs
 otherdocs-$(1)-py:
+	$$(OTHERDOCS_PY_PREBUILD_$(1))
 	$$(OTHERDOCS_PY_SETUP_$(1))
 	$$(MAKE) -C $$(OTHERDOCS_DOCS_$(1)) html SPHINXBUILD="$$(OTHERDOCS_PY_SPHINXBUILD)" BUILDDIR=_build_py SPHINXOPTS="$$(OTHERDOCS_PY_SPHINXOPTS_$(1))"
 
 otherdocs-$(1)-rs:
+	$$(OTHERDOCS_RS_PREBUILD_$(1))
 	$$(OTHERDOCS_RS_SETUP_$(1))
-	$$(MAKE) -C $$(OTHERDOCS_DOCS_$(1)) html SPHINXBUILD=$$(OTHERDOCS_RS_SPHINXBUILD_$(1)) BUILDDIR=_build_rs SPHINXOPTS=-E
+	$$(MAKE) -C $$(OTHERDOCS_DOCS_$(1)) html SPHINXBUILD=$$(OTHERDOCS_RS_SPHINXBUILD_$(1)) BUILDDIR=_build_rs SPHINXOPTS="$$(OTHERDOCS_RS_SPHINXOPTS_$(1))"
 endef
 
 $(foreach pkg,$(OTHERDOCS_PACKAGES),$(eval $(call otherdocs-build-rules,$(pkg))))
@@ -750,14 +772,14 @@ define otherdocs-parity-rules
 otherdocs-$(1): otherdocs-$(1)-py otherdocs-$(1)-rs otherdocs-$(1)-diff
 
 otherdocs-$(1)-diff: otherdocs-$(1)-py otherdocs-$(1)-rs
-	@diff -Nur -x .doctrees -x .buildinfo $$(OTHERDOCS_DOCS_$(1))/_build_py/html $$(OTHERDOCS_DOCS_$(1))/_build_rs/html > otherdocs-$(1)-py-rs.diff; status=$$$$?; \
+	diff -Nur -x .doctrees -x .buildinfo $$(OTHERDOCS_DOCS_$(1))/_build_py/html $$(OTHERDOCS_DOCS_$(1))/_build_rs/html > otherdocs-$(1)-py-rs.diff; status=$$$$?; \
 	ls -al otherdocs-$(1)-py-rs.diff; \
 	if test $$$$status -eq 1; then echo "$(1) HTML output differs"; fi; \
 	if test $$$$status -gt 1; then exit $$$$status; fi; \
 	exit $$$$status
 
 otherdocs-$(1)-diffstat: otherdocs-$(1)-py otherdocs-$(1)-rs
-	@diff -Nur -x .doctrees -x .buildinfo $$(OTHERDOCS_DOCS_$(1))/_build_py/html $$(OTHERDOCS_DOCS_$(1))/_build_rs/html > otherdocs-$(1)-py-rs.diff; status=$$$$?; \
+	diff -Nur -x .doctrees -x .buildinfo $$(OTHERDOCS_DOCS_$(1))/_build_py/html $$(OTHERDOCS_DOCS_$(1))/_build_rs/html > otherdocs-$(1)-py-rs.diff; status=$$$$?; \
 	if test $$$$status -gt 1; then exit $$$$status; fi; \
 	$$(DIFFSTAT) otherdocs-$(1)-py-rs.diff --format jsonlines --show-line-ranges > otherdocs-$(1)-py-rs.diffstat.jsonl; stat_status=$$$$?; \
 	if test $$$$stat_status -ne 0; then exit $$$$stat_status; fi; \
@@ -766,7 +788,7 @@ otherdocs-$(1)-diffstat: otherdocs-$(1)-py otherdocs-$(1)-rs
 	exit $$$$status
 
 otherdocs-$(1)-bytes: otherdocs-$(1)-py otherdocs-$(1)-rs
-	@diff -Naur -x .doctrees -x .buildinfo $$(OTHERDOCS_DOCS_$(1))/_build_py/html $$(OTHERDOCS_DOCS_$(1))/_build_rs/html > otherdocs-$(1)-py-rs-bytes.diff; status=$$$$?; \
+	diff -Naur -x .doctrees -x .buildinfo $$(OTHERDOCS_DOCS_$(1))/_build_py/html $$(OTHERDOCS_DOCS_$(1))/_build_rs/html > otherdocs-$(1)-py-rs-bytes.diff; status=$$$$?; \
 	ls -al otherdocs-$(1)-py-rs-bytes.diff; \
 	if test $$$$status -eq 1; then echo "$(1) byte-level output differs"; fi; \
 	if test $$$$status -gt 1; then exit $$$$status; fi; \

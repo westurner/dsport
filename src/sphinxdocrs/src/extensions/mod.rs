@@ -5,6 +5,7 @@
 //! reference packages to be installed.
 
 use crate::application::{AppError, SphinxApp};
+use std::path::Path;
 
 pub mod bibtex;
 #[cfg(feature = "csl-citeproc")]
@@ -21,11 +22,34 @@ pub struct BuiltinMetadata {
     pub parallel_write_safe: bool,
 }
 
+pub(crate) fn bibtex_enabled() -> bool {
+    let setting = std::env::var("SPHINXDOCRS_BIBTEX").ok();
+    bibliography_extension_enabled(setting.as_deref())
+}
+
+fn bibliography_extension_enabled(setting: Option<&str>) -> bool {
+    let Some(setting) = setting else {
+        return true;
+    };
+    !matches!(
+        setting.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "no" | "off"
+    )
+}
+
 pub fn metadata(name: &str) -> Option<BuiltinMetadata> {
+    metadata_with_bibtex_enabled(name, bibtex_enabled())
+}
+
+fn metadata_with_bibtex_enabled(name: &str, bibtex_enabled: bool) -> Option<BuiltinMetadata> {
     match name {
         "sphinxdocrs::extensions::bibtex"
         | "sphinxdocrs.extensions.bibtex"
-        | "sphinxcontrib.bibtex" => Some(bibtex::METADATA),
+        | "sphinxcontrib.bibtex"
+            if bibtex_enabled =>
+        {
+            Some(bibtex::METADATA)
+        }
         "sphinxdocrs::extensions::docindex" | "sphinxdocrs.extensions.docindex" => {
             Some(docindex::METADATA)
         }
@@ -33,6 +57,25 @@ pub fn metadata(name: &str) -> Option<BuiltinMetadata> {
             Some(webmcp::METADATA)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bibliography_extension_enabled, metadata_with_bibtex_enabled};
+
+    #[test]
+    fn bibliography_extension_setting_defaults_on_and_can_be_disabled() {
+        assert!(bibliography_extension_enabled(None));
+        assert!(bibliography_extension_enabled(Some("1")));
+        assert!(!bibliography_extension_enabled(Some("0")));
+    }
+
+    #[test]
+    fn disabled_bibliography_uses_the_python_extension_path() {
+        assert!(metadata_with_bibtex_enabled("sphinxdocrs.bibtex", false).is_none());
+        assert!(metadata_with_bibtex_enabled("sphinxcontrib.bibtex", false).is_none());
+        assert!(metadata_with_bibtex_enabled("sphinxdocrs.extensions.docindex", false).is_some());
     }
 }
 
@@ -57,6 +100,22 @@ pub fn setup(name: &str, app: &mut SphinxApp) -> Result<bool, AppError> {
 }
 
 pub fn build_finished(app: &SphinxApp) -> Result<(), AppError> {
+    let bibliography_requested = app.config.extensions().iter().any(|name| {
+        matches!(
+            name.as_str(),
+            "sphinxdocrs::extensions::bibtex"
+                | "sphinxdocrs.extensions.bibtex"
+                | "sphinxcontrib.bibtex"
+        )
+    });
+    if !bibtex_enabled()
+        && !bibliography_requested
+        && !app
+            .native_extensions
+            .contains("sphinxdocrs::extensions::bibtex")
+    {
+        remove_stale_bibliography_exports(&app.outdir)?;
+    }
     #[cfg(feature = "csl-citeproc")]
     if app
         .native_extensions
@@ -77,4 +136,38 @@ pub fn build_finished(app: &SphinxApp) -> Result<(), AppError> {
         webmcp::build_finished(app)?;
     }
     Ok(())
+}
+
+fn remove_stale_bibliography_exports(outdir: &Path) -> std::io::Result<()> {
+    for filename in ["bibliography.tex", "bibliography.jsonld"] {
+        match std::fs::remove_file(outdir.join(filename)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod stale_export_tests {
+    use super::remove_stale_bibliography_exports;
+
+    #[test]
+    fn removes_only_generated_bibliography_exports() {
+        let outdir = tempfile::tempdir().unwrap();
+        for filename in [
+            "bibliography.html",
+            "bibliography.tex",
+            "bibliography.jsonld",
+        ] {
+            std::fs::write(outdir.path().join(filename), "stale").unwrap();
+        }
+
+        remove_stale_bibliography_exports(outdir.path()).unwrap();
+
+        assert!(outdir.path().join("bibliography.html").exists());
+        assert!(!outdir.path().join("bibliography.tex").exists());
+        assert!(!outdir.path().join("bibliography.jsonld").exists());
+    }
 }

@@ -47,6 +47,7 @@ pub const WIDECHARS_JA: &str = "WFA";
 // ── escape ────────────────────────────────────────────────────────────────────
 
 pub use crate::util_strypes::rst_escape as escape;
+pub use crate::util_strypes::{MarkupEscapeMode, rst_escape_with_mode as escape_with_mode};
 
 // ── textwidth ─────────────────────────────────────────────────────────────────
 

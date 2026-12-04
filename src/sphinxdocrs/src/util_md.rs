@@ -13,6 +13,7 @@
 /// block quotes, fenced code, links, emphasis, raw HTML, front matter, or
 /// MyST roles and directive fences.
 pub use crate::util_strypes::markdown_escape as escape;
+pub use crate::util_strypes::{MarkupEscapeMode, markdown_escape_with_mode as escape_with_mode};
 
 /// Sanitize encoded Markdown after strict decoding with an explicit encoding.
 pub use crate::util_strypes::markdown_escape_bytes as escape_bytes;

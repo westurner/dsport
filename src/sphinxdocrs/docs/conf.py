@@ -2,6 +2,7 @@
 #
 # For the full list of built-in configuration values, see the documentation:
 # https://www.sphinx-doc.org/en/master/usage/configuration.html
+import os
 
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
@@ -16,7 +17,8 @@ release = '0.1.0'
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
 
-extensions = ['sphinxdocrs::extensions::bibtex']
+if str.lower(os.environ.get('SPHINXDOCRS_BIBTEX','')) not in ('0', 'false'):
+    extensions = ['sphinxdocrs::extensions::bibtex']
 
 source_suffix = {
     '.rst': 'restructuredtext',

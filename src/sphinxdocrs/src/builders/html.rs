@@ -158,7 +158,10 @@ impl HtmlBuilder {
             out_suffix: ".html".into(),
             link_suffix: ".html".into(),
             layout: HtmlOutputLayout::Flat,
-            html5_options: Html5Options::default(),
+            html5_options: Html5Options {
+                suppress_system_messages: true,
+                ..Html5Options::default()
+            },
             common_options: CommonOptions::default(),
         }
     }
@@ -185,7 +188,10 @@ impl HtmlBuilder {
             out_suffix: "/index.html".into(),
             link_suffix: "/".into(),
             layout: HtmlOutputLayout::Dir,
-            html5_options: Html5Options::default(),
+            html5_options: Html5Options {
+                suppress_system_messages: true,
+                ..Html5Options::default()
+            },
             common_options: CommonOptions::default(),
         }
     }
@@ -455,7 +461,7 @@ impl HtmlBuilder {
         let mut body = String::new();
         body.push_str("<h1 id=\"index\">Index</h1>\n");
         if buckets.is_empty() {
-            body.push_str("<p><em>No index entries.</em></p>\n");
+            body.push_str("<div class=\"genindex-jumpbox\">\n \n</div>\n");
             return Self::render_embedded_or_wrap("genindex", "Index", &body, meta);
         }
         body.push_str("<div class=\"genindex-jumpbox\">\n");
@@ -809,11 +815,20 @@ impl Builder for HtmlBuilder {
         // unconditionally.
         if env.config.html_use_index() {
             let genindex_buckets = crate::genindex::build_genindex(env);
-            self.write_page(
-                "genindex",
-                &self.render_genindex_page(&genindex_buckets, &meta),
-                outdir,
-            )?;
+            let page = if let Some(renderer) = &real_theme {
+                match renderer.render_genindex_page(env, &genindex_buckets) {
+                    Ok(html) => html,
+                    Err(error) => {
+                        eprintln!(
+                            "Warning: real theme render failed for \"genindex\": {error}; using embedded fallback"
+                        );
+                        self.render_genindex_page(&genindex_buckets, &meta)
+                    }
+                }
+            } else {
+                self.render_genindex_page(&genindex_buckets, &meta)
+            };
+            self.write_page("genindex", &page, outdir)?;
         }
         if env.config.html_domain_indices() {
             let modindex_buckets = crate::genindex::build_modindex(env);
@@ -1189,7 +1204,7 @@ pub(crate) fn write_objects_inventory<B: Builder>(
         });
     }
     entries.sort_by(|left, right| {
-        (&left.item_type, &left.name, &left.uri).cmp(&(&right.item_type, &right.name, &right.uri))
+        (&left.name, &left.item_type, &left.uri).cmp(&(&right.name, &right.item_type, &right.uri))
     });
     let content =
         crate::intersphinx::dumps(&env.config.project(), &env.config.version(), &entries)?;
@@ -2002,7 +2017,8 @@ mod tests {
     #[test]
     fn render_genindex_page_empty_buckets() {
         let html = builder().render_genindex_page(&[], &PageMeta::default());
-        assert!(html.contains("No index entries"));
+        assert!(html.contains("<div class=\"genindex-jumpbox\">"));
+        assert!(!html.contains("No index entries"));
     }
 
     #[test]

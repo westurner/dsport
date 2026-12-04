@@ -206,20 +206,39 @@ struct WordStore {
     title_words: Vec<String>,
     /// Lowercased words found in the document body (outside titles).
     body_words: Vec<String>,
-    /// All section titles (for the `alltitles` map).
-    all_titles: Vec<String>,
+    /// Section titles and their containing section IDs (for `alltitles`).
+    all_titles: Vec<(String, Option<String>)>,
 }
 
 /// Return `true` when `id` is a descendant of any `Title` node.
 fn under_title(tree: &Doctree, id: NodeId) -> bool {
     let mut cur = tree.node(id).parent;
     while let Some(p) = cur {
-        if matches!(tree.node(p).kind, NodeKind::Title) {
+        if matches!(tree.node(p).kind, NodeKind::Title | NodeKind::Caption) {
             return true;
         }
         cur = tree.node(p).parent;
     }
     false
+}
+
+fn under_system_message(tree: &Doctree, id: NodeId) -> bool {
+    let mut cur = tree.node(id).parent;
+    while let Some(parent) = cur {
+        if matches!(tree.node(parent).kind, NodeKind::SystemMessage { .. }) {
+            return true;
+        }
+        cur = tree.node(parent).parent;
+    }
+    false
+}
+
+fn title_anchor(tree: &Doctree, id: NodeId) -> Option<String> {
+    let parent = tree.node(id).parent?;
+    let NodeKind::Section { ids, .. } = &tree.node(parent).kind else {
+        return None;
+    };
+    ids.split_whitespace().next().map(str::to_owned)
 }
 
 /// Collect the full text under a node (all descendant `Text` nodes joined).
@@ -268,11 +287,26 @@ fn collect_words(tree: &Doctree) -> WordStore {
             NodeKind::Title => {
                 let t = node_text(tree, id).trim().to_owned();
                 if !t.is_empty() {
-                    if title.is_empty() {
+                    let is_document_title = title.is_empty();
+                    if is_document_title {
                         title = t.clone();
                     }
-                    all_titles.push(t.clone());
+                    all_titles.push((
+                        t.clone(),
+                        if is_document_title {
+                            None
+                        } else {
+                            title_anchor(tree, id)
+                        },
+                    ));
                     title_words.extend(split_words(&t));
+                }
+            }
+            NodeKind::Caption => {
+                let caption = node_text(tree, id).trim().to_owned();
+                if !caption.is_empty() {
+                    all_titles.push((caption.clone(), None));
+                    title_words.extend(split_words(&caption));
                 }
             }
             NodeKind::VersionModified { kind, version } => {
@@ -283,7 +317,7 @@ fn collect_words(tree: &Doctree) -> WordStore {
                     body_words.extend(split_words("since"));
                 }
             }
-            NodeKind::Text(s) if !under_title(tree, id) => {
+            NodeKind::Text(s) if !under_title(tree, id) && !under_system_message(tree, id) => {
                 body_words.extend(split_words(s));
             }
             _ => {}
@@ -310,7 +344,7 @@ pub struct SearchIndex {
     /// title term → set of docnames.
     title_mapping: BTreeMap<String, BTreeSet<String>>,
     /// title text → set of docnames (for `alltitles`).
-    all_titles: BTreeMap<String, BTreeSet<String>>,
+    all_titles: BTreeMap<String, BTreeSet<(String, Option<String>)>>,
     /// `(domain, ObjectEntry)` pairs from every registered domain
     /// (**H3d** — see [`SearchIndex::set_objects`]).
     objects: Vec<(String, ObjectEntry)>,
@@ -392,10 +426,14 @@ impl SearchIndex {
     /// `docname` is the relative name (no extension); `tree` is its parsed
     /// doctree.
     pub fn feed(&mut self, docname: &str, tree: &Doctree) {
+        self.feed_with_filename(docname, &format!("{docname}.rst"), tree);
+    }
+
+    fn feed_with_filename(&mut self, docname: &str, filename: &str, tree: &Doctree) {
         let ws = collect_words(tree);
         self.titles.insert(docname.to_owned(), ws.title.clone());
         self.filenames
-            .insert(docname.to_owned(), format!("{docname}.rst"));
+            .insert(docname.to_owned(), filename.to_owned());
 
         for word in &ws.title_words {
             // Index the stemmed form, falling back to the surface form: the
@@ -437,11 +475,11 @@ impl SearchIndex {
                 .or_default()
                 .insert(docname.to_owned());
         }
-        for t in &ws.all_titles {
+        for (t, anchor) in &ws.all_titles {
             self.all_titles
                 .entry(t.clone())
                 .or_default()
-                .insert(docname.to_owned());
+                .insert((docname.to_owned(), anchor.clone()));
         }
     }
 
@@ -672,13 +710,16 @@ impl SearchIndex {
         let terms = Self::encode_terms(&self.mapping, &fn2index);
         let titleterms = Self::encode_terms(&self.title_mapping, &fn2index);
 
-        // alltitles: title → [[docindex, null]] (anchors not yet tracked).
+        // alltitles: title → [[docindex, section_anchor]].
         let mut alltitles = serde_json::Map::new();
         for (title, docs) in &self.all_titles {
             let entries: Vec<serde_json::Value> = docs
                 .iter()
-                .filter_map(|d| fn2index.get(d))
-                .map(|&i| serde_json::json!([i, serde_json::Value::Null]))
+                .filter_map(|(docname, anchor)| {
+                    fn2index
+                        .get(docname)
+                        .map(|&i| serde_json::json!([i, anchor]))
+                })
                 .collect();
             alltitles.insert(title.clone(), serde_json::Value::Array(entries));
         }
@@ -798,28 +839,24 @@ impl SearchIndex {
         srcdir: &Path,
         docnames: &[String],
     ) -> Self {
-        use docutilsrs::parse_rst_with_source;
-
         let mut idx = SearchIndex::with_language(&env.config.language());
         for docname in docnames {
-            let src_path = srcdir.join(format!("{docname}.rst"));
-            let Ok(bytes) = std::fs::read(&src_path) else {
-                continue;
-            };
-            let source_encoding = env.config.source_encoding();
-            let source = match docutilsrs::decode_source(&bytes, &source_encoding) {
-                Ok(source) => source,
+            let src_path = env.doc2path(docname);
+            let tree = match env.parse_doc(docname) {
+                Ok(tree) => tree,
                 Err(error) => {
-                    eprintln!(
-                        "WARNING: search index skipped {docname:?}: unable to decode source: {error}"
-                    );
+                    eprintln!("WARNING: search index skipped {docname:?}: {error}");
                     continue;
                 }
             };
-            let tree = parse_rst_with_source(&source, docname);
             let mut tree = tree;
             env.resolve_toctree_nodes(&mut tree, docname);
-            idx.feed(docname, &tree);
+            let filename = src_path
+                .strip_prefix(srcdir)
+                .unwrap_or(&src_path)
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            idx.feed_with_filename(docname, &filename, &tree);
         }
         idx.set_objects(env.domain_objects());
         idx.set_source_objects(env.source_domain_objects());
@@ -831,6 +868,8 @@ impl SearchIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{ConfigVal, SphinxConfig};
+    use crate::environment::{BuildEnvironment, EnvProject};
     use crate::source_docs::{DeclarationKind, SourceLanguage, SourcePosition, SourceSpan};
     use docutilsrs::parse_rst_with_source;
 
@@ -880,6 +919,23 @@ The widget handles rendering and layout.\n";
         idx.feed("guide", &tree);
 
         assert_eq!(idx.to_json()["terms"]["guid"], 0);
+    }
+
+    #[test]
+    fn feed_indexes_toctree_captions_as_titles() {
+        let mut tree = docutilsrs::doctree::Doctree::new_document("index");
+        let caption = tree.append(tree.root(), NodeKind::Caption);
+        tree.append(caption, NodeKind::Text("Package documentation".to_string()));
+        let mut idx = SearchIndex::new();
+        idx.feed("index", &tree);
+        let json = idx.to_json();
+
+        assert_eq!(
+            json["alltitles"]["Package documentation"][0],
+            serde_json::json!([0, null])
+        );
+        assert_eq!(json["titleterms"]["document"], 0);
+        assert!(json["terms"].get("document").is_none());
     }
 
     #[test]
@@ -998,6 +1054,39 @@ The widget handles rendering and layout.\n";
         let content = std::fs::read_to_string(&path).unwrap();
         assert!(content.contains("Search.setIndex("));
         assert!(content.contains("\"docnames\""));
+    }
+
+    #[test]
+    fn env_search_index_reads_markdown_and_preserves_section_anchors() {
+        let src = tempfile::TempDir::new().unwrap();
+        let doctrees = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            src.path().join("index.md"),
+            "# Home\n\n## Bibliography directives\n\nWalnut.\n",
+        )
+        .unwrap();
+        let mut config = SphinxConfig::new_defaults();
+        config.set(
+            "source_suffix",
+            ConfigVal::Map(vec![(
+                ".md".to_string(),
+                ConfigVal::Str("myst".to_string()),
+            )]),
+        );
+        let project = EnvProject::new(src.path(), &[(".md", "myst")]);
+        let mut env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
+        env.find_files().unwrap();
+
+        let index = SearchIndex::build_with_env(&env, src.path(), &["index".to_string()]);
+        let json = index.to_json();
+
+        assert_eq!(json["docnames"], serde_json::json!(["index"]));
+        assert_eq!(json["filenames"], serde_json::json!(["index.md"]));
+        assert_eq!(
+            json["alltitles"]["Bibliography directives"][0],
+            serde_json::json!([0, "bibliography-directives"])
+        );
+        assert!(json["terms"].get("walnut").is_some());
     }
 
     #[test]

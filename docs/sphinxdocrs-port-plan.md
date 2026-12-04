@@ -149,7 +149,7 @@ a new coverage report yet.
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
 visible text, link destinations, and heading/anchor IDs. The latest fresh
-comparison reports 131 shared pages, 99.65% visible-text overlap, 98.25% link
+comparison reports 131 shared pages, 99.65% visible-text overlap, 98.27% link
 overlap, and 98.32% heading/anchor overlap. Earlier verified builds advanced
 from 99.50% text, 95.73% links, and 93.26% anchors as case-preserving
 command-option IDs, cached intersphinx lookup, environment-variable IDs, C/C++
@@ -177,10 +177,10 @@ comparisons before broad rebuilds:
   The `:cpp:expr:`/`:cpp:texpr:` roles now preserve text between identifiers
   while linking each resolvable C++ object. Add further C/C++ ID cases only
   when the source-level contract is established by upstream fixtures. Then
-  resolve Python-only external inventory links
-  (`builtins.str` and PEP references) by implementing the relevant
-  intersphinx inventory lookup/fallback; compare complete URIs, not only
-  fragments.
+  The `builtins.str` links on `usage/domains/python.html` now resolve from
+  canonical type aliases and typed parameter docfields. Continue with remaining
+  Python-only external destinations, including the RFC 3986 reference, and
+  compare complete URIs.
 2. **Generated and title anchors.** Sphinx-mode footnote definitions now use
   generated `idN` IDs, and the HTML5 writer renders their back-reference links;
   focused tests also preserve plain Docutils `footnote-N` IDs. The full docs
@@ -212,7 +212,7 @@ inventories, and structured signature type spans are implemented and covered
 by focused tests. Sphinx-mode footnote definitions now receive generated IDs,
 and their HTML labels link back to reference IDs; plain Docutils footnote IDs
 remain unchanged. A fresh whole-tree diagnostic reports 131 shared pages at
-99.65% text, 98.25% links, and 98.32% anchors; this remains below the
+99.65% text, 98.27% links, and 98.32% anchors; this remains below the
 strict 100% gate. Bare alternate RST directive signatures such as
 `automethod` now register as cross-reference targets. C++ arbitrary overload
 references select the first declaration, while full function signatures
@@ -221,9 +221,11 @@ resolve to their matching overload anchors. Both `:cpp:expr:` and
 domain example. Named external hyperlink targets with indented URI
 continuations now resolve, restoring the NumPy links on `napoleon.html`.
 Quoted forward-reference types in autodoc signatures now resolve through
-cached inventories, closing the `builtins.int` gap. Remaining gaps include
-`builtins.str`/PEP destinations, generated/title anchors, and other C/C++
-declarations that require the deferred H3f parser. The
+cached inventories, closing the `builtins.int` gap. Canonical Python type
+aliases and typed parameter docfields now resolve `builtins.str` links on
+`usage/domains/python.html`. Remaining gaps include the RFC 3986 external
+destination, generated/title anchors, and other C/C++ declarations that
+require the deferred H3f parser. The
 `usage/domains/cpp.html` gap includes generic declaration labels and extra
 option-field content, so it requires the deferred H3f C++ domain parser rather
 than token-level cleanup.

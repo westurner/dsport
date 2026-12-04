@@ -790,6 +790,34 @@ pub fn signature_type_references(signature: &str) -> Vec<SignatureTypeReference>
         }
     }
 
+    if !signature.contains('(')
+        && let Some((alias_name, canonical_type)) = signature.split_once(" = ")
+        && !alias_name.trim().is_empty()
+        && !canonical_type.trim().is_empty()
+    {
+        let prefix = "def _sphinx_type_alias(value: ";
+        let wrapped = format!("{prefix}{canonical_type}): pass");
+        let Ok(parsed) = parse_module(&wrapped) else {
+            return Vec::new();
+        };
+        let Some(Stmt::FunctionDef(function)) = parsed.suite().first() else {
+            return Vec::new();
+        };
+        let Some(annotation) = function.parameters.args[0].parameter.annotation() else {
+            return Vec::new();
+        };
+        let mut references = Vec::new();
+        collect(
+            annotation,
+            signature,
+            prefix.len(),
+            alias_name.len() + 3,
+            true,
+            &mut references,
+        );
+        return references;
+    }
+
     let (signature, signature_offset) =
         if let Some(class_signature) = signature.strip_prefix("class ") {
             let Some(open_paren) = class_signature.find('(') else {
@@ -2750,6 +2778,18 @@ def callback(name: 'str', count: 'int') -> 'None':
             .collect::<Vec<_>>();
 
         assert_eq!(names, ["int", "Sequence", "str", "None", "Literal"]);
+    }
+
+    #[test]
+    fn signature_type_references_find_type_alias_canonical_types() {
+        let signature = "StrPattern = str | re.Pattern[str]";
+        let references = signature_type_references(signature);
+        let names = references
+            .iter()
+            .map(|reference| &signature[reference.start..reference.end])
+            .collect::<Vec<_>>();
+
+        assert_eq!(names, ["str", "re.Pattern", "str"]);
     }
 
     // ── H9a static-path fallback (runtime unavailable) ───────────────────

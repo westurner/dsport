@@ -6167,6 +6167,38 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
 
     for field_list in field_lists {
         let original_fields = tree.node(field_list).children.clone();
+        let parent = tree.node(field_list).parent;
+        let is_python_type_alias = parent.is_some_and(|parent_id| {
+            matches!(
+                &tree.node(parent_id).kind,
+                NodeKind::ObjectDescription { classes, .. }
+                    if classes.split_whitespace().any(|class| class == "py")
+                        && classes.split_whitespace().any(|class| class == "type")
+            )
+        });
+        let canonical_field = if is_python_type_alias {
+            original_fields.iter().find_map(|&field| {
+                let children = &tree.node(field).children;
+                let (&name_id, &body_id) = (children.first()?, children.get(1)?);
+                if !matches!(tree.node(name_id).kind, NodeKind::FieldName)
+                    || !matches!(tree.node(body_id).kind, NodeKind::FieldBody)
+                    || text_content(tree, name_id).trim() != "canonical"
+                {
+                    return None;
+                }
+                let canonical = text_content(tree, body_id).trim().to_string();
+                (!canonical.is_empty()).then_some((field, canonical))
+            })
+        } else {
+            None
+        };
+        if let (Some(parent_id), Some((_, canonical))) = (parent, canonical_field.as_ref())
+            && let NodeKind::ObjectDescription { sig_text, .. } = &mut tree.node_mut(parent_id).kind
+        {
+            sig_text.push_str(" = ");
+            sig_text.push_str(canonical);
+        }
+
         let parameters = original_fields
             .iter()
             .filter_map(|&field| {
@@ -6178,24 +6210,22 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
                     return None;
                 }
                 let name = text_content(tree, name_id);
-                let mut parts = name.split_whitespace().map(str::to_owned);
-                let field_type = parts.next()?;
-                let argument = parts.next()?;
-                if parts.next().is_some()
-                    || !matches!(
-                        field_type.as_str(),
-                        "param"
-                            | "parameter"
-                            | "arg"
-                            | "argument"
-                            | "keyword"
-                            | "kwarg"
-                            | "kwparam"
-                    )
-                {
+                let parts = name.split_whitespace().collect::<Vec<_>>();
+                let field_kind = *parts.first()?;
+                if !matches!(
+                    field_kind,
+                    "param" | "parameter" | "arg" | "argument" | "keyword" | "kwarg" | "kwparam"
+                ) {
                     return None;
                 }
-                Some((field, argument, body_id))
+                let (field_type, argument) = match parts.as_slice() {
+                    [_, argument] => (None, (*argument).to_string()),
+                    [_, field_type, argument] => {
+                        (Some((*field_type).to_string()), (*argument).to_string())
+                    }
+                    _ => return None,
+                };
+                Some((field, argument, field_type, body_id))
             })
             .collect::<Vec<_>>();
 
@@ -6208,11 +6238,27 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
             let body = tree.append(field, NodeKind::FieldBody);
             let bullet_list = tree.append(body, NodeKind::BulletList { bullet: '-' });
 
-            for (_, argument, source_body) in &parameters {
+            for (_, argument, field_type, source_body) in &parameters {
                 let item = tree.append(bullet_list, NodeKind::ListItem);
                 let paragraph = tree.append(item, NodeKind::Paragraph);
                 let strong = tree.append(paragraph, NodeKind::Strong);
                 tree.append(strong, NodeKind::Text(argument.clone()));
+                if let Some(field_type) = field_type {
+                    tree.append(paragraph, NodeKind::Text(" (".into()));
+                    let xref = tree.append(
+                        paragraph,
+                        NodeKind::PendingXref {
+                            reftype: "class".into(),
+                            reftarget: field_type.clone(),
+                            refdoc: String::new(),
+                            refdomain: "py".into(),
+                            refexplicit: false,
+                            warn_missing: true,
+                        },
+                    );
+                    tree.append(xref, NodeKind::Text(field_type.clone()));
+                    tree.append(paragraph, NodeKind::Text(")".into()));
+                }
                 tree.append(paragraph, NodeKind::Text(" -- ".into()));
 
                 let source_children = tree.node(*source_body).children.clone();
@@ -6233,12 +6279,18 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
 
         let parameter_ids = parameters
             .iter()
-            .map(|(field, _, _)| *field)
+            .map(|(field, _, _, _)| *field)
             .collect::<std::collections::HashSet<_>>();
         let mut ordered_fields =
             Vec::with_capacity(original_fields.len() - parameter_ids.len() + 1);
         let mut inserted_parameters = false;
         for field in original_fields {
+            if let Some((canonical_id, _)) = &canonical_field
+                && *canonical_id == field
+            {
+                tree.detach(field);
+                continue;
+            }
             if parameter_ids.contains(&field) {
                 if !inserted_parameters {
                     ordered_fields.push(parameter_list.expect("parameter fields have a group"));
@@ -6259,6 +6311,9 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
             ordered_fields.push(field);
         }
         tree.node_mut(field_list).children = ordered_fields;
+        if tree.node(field_list).children.is_empty() {
+            tree.detach(field_list);
+        }
     }
 }
 
@@ -8996,6 +9051,13 @@ chapters:
                     display_name: "-".into(),
                 },
                 crate::intersphinx::InventoryEntry {
+                    name: "re.Pattern".into(),
+                    item_type: "py:class".into(),
+                    priority: 1,
+                    uri: "library/re.html#re.Pattern".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
                     name: "int".into(),
                     item_type: "py:class".into(),
                     priority: 1,
@@ -9048,6 +9110,39 @@ chapters:
         )
         .unwrap();
         std::fs::write(cache_dir.join("python_objects.inv"), inventory).unwrap();
+
+        let alias_source = ".. py:type:: StrPattern\n   :canonical: str | re.Pattern[str]\n";
+        let mut alias_tree = env.parse_source("type-alias", alias_source).unwrap();
+        env.resolve_xref_nodes(&mut alias_tree, "type-alias");
+        let (alias_signature, alias_references) = (0..alias_tree.nodes_len())
+            .find_map(|id| match &alias_tree.node(id).kind {
+                NodeKind::ObjectDescription {
+                    sig_text,
+                    signature_references,
+                    ..
+                } if sig_text.contains("StrPattern") => Some((sig_text, signature_references)),
+                _ => None,
+            })
+            .expect("canonical Python type alias should be an object description");
+        assert_eq!(alias_signature, "StrPattern = str | re.Pattern[str]");
+        assert!(alias_references.iter().any(|reference| {
+            reference.uri == "https://docs.python.org/3/builtins/stdtypes.html#str"
+        }));
+        assert!(alias_references.iter().any(|reference| {
+            reference.uri == "https://docs.python.org/3/library/re.html#re.Pattern"
+        }));
+
+        let parameter_source =
+            ".. py:function:: send_message(sender)\n\n   :param str sender: The sender.\n";
+        let mut parameter_tree = env
+            .parse_source("typed-parameter", parameter_source)
+            .unwrap();
+        env.resolve_xref_nodes(&mut parameter_tree, "typed-parameter");
+        assert!((0..parameter_tree.nodes_len()).any(|id| matches!(
+            &parameter_tree.node(id).kind,
+            NodeKind::Reference { refuri, .. }
+                if refuri == "https://docs.python.org/3/builtins/stdtypes.html#str"
+        )));
 
         let mut tree = Doctree::new_document("index");
         let builtin = tree.append(

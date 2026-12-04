@@ -252,6 +252,31 @@ fn cpp_template_and_const_member_ids_match_upstream_docs() {
 }
 
 #[test]
+fn cpp_template_introduction_ids_match_upstream() {
+    let source = "\
+.. cpp:function:: std::Iterator{It} void advance(It &it)
+
+.. cpp:class:: std::LessThanComparable{T} MySortedContainer
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("index").unwrap();
+
+    let ids = object_ids(&tree);
+    assert!(
+        ids.iter()
+            .any(|id| id == "_CPPv4I0EXNSt8IteratorEI2ItEE7advancevR2It"),
+        "missing constrained function-template id: {ids:?}"
+    );
+    assert!(
+        ids.iter()
+            .any(|id| id == "_CPPv4I0EXNSt18LessThanComparableEI1TEE17MySortedContainer"),
+        "missing constrained class-template id: {ids:?}"
+    );
+}
+
+#[test]
 fn c_function_parameter_references_link_to_the_function_anchor() {
     let source = include_str!("../../sphinx/tests/roots/test-domain-c/function_param_target.rst");
     let (_src, _doctrees, mut env) = make_env_with_file("function_param_target.rst", source);

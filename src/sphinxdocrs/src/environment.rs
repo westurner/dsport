@@ -5648,14 +5648,28 @@ fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> O
     } else {
         String::new()
     };
+    let encoded_return_type = if is_function && !template_id.is_empty() {
+        let open = declaration.find('(')?;
+        let name_start = declaration[..open].rfind(name.as_str())?;
+        let return_type = declaration[..name_start].trim();
+        if return_type.is_empty() {
+            String::new()
+        } else {
+            cpp_encode_type(return_type)?
+        }
+    } else {
+        String::new()
+    };
     Some(format!(
-        "_CPPv4{template_id}{encoded_name}{encoded_parameters}"
+        "_CPPv4{template_id}{encoded_name}{encoded_return_type}{encoded_parameters}"
     ))
 }
 
 fn cpp_template_prefix(declaration: &str) -> (String, &str) {
-    let Some(rest) = declaration.trim_start().strip_prefix("template") else {
-        return (String::new(), declaration);
+    let trimmed = declaration.trim_start();
+    let Some(rest) = trimmed.strip_prefix("template") else {
+        return cpp_template_introduction_prefix(trimmed)
+            .unwrap_or_else(|| (String::new(), declaration));
     };
     let rest = rest.trim_start();
     let Some(rest) = rest.strip_prefix('<') else {
@@ -5695,12 +5709,72 @@ fn cpp_template_prefix(declaration: &str) -> (String, &str) {
     (template_id, rest[close + 1..].trim_start())
 }
 
+fn cpp_template_introduction_prefix(declaration: &str) -> Option<(String, &str)> {
+    let mut angle_depth = 0;
+    let open = declaration.char_indices().find_map(|(index, character)| {
+        match character {
+            '<' => angle_depth += 1,
+            '>' => angle_depth -= 1,
+            '{' if angle_depth == 0 => return Some(index),
+            _ => {}
+        }
+        None
+    })?;
+    let concept = declaration[..open].trim();
+    let concept_id = cpp_encode_name(concept)?;
+    let close = cpp_matching_brace(declaration, open)?;
+    let parameters = split_cpp_parameters(&declaration[open + 1..close]);
+    if parameters.is_empty() {
+        return None;
+    }
+
+    let mut template_parameters = String::new();
+    let mut template_arguments = String::new();
+    for parameter in parameters {
+        let parameter = parameter.trim();
+        let (is_pack, name) = parameter
+            .strip_prefix("...")
+            .map_or((false, parameter), |name| (true, name.trim()));
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_')
+        {
+            return None;
+        }
+        template_parameters.push_str(if is_pack { "Dp" } else { "0" });
+        if is_pack {
+            template_arguments.push_str("sp");
+        }
+        template_arguments.push_str(&cpp_encode_name(name)?);
+    }
+    let prefix = format!("I{template_parameters}EX{concept_id}I{template_arguments}EE");
+    Some((prefix, declaration[close + 1..].trim_start()))
+}
+
 fn cpp_matching_paren(source: &str, open: usize) -> Option<usize> {
     let mut depth = 0;
     for (offset, character) in source[open..].char_indices() {
         match character {
             '(' => depth += 1,
             ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn cpp_matching_brace(source: &str, open: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (offset, character) in source[open..].char_indices() {
+        match character {
+            '{' => depth += 1,
+            '}' => {
                 depth -= 1;
                 if depth == 0 {
                     return Some(open + offset);

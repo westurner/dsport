@@ -737,6 +737,42 @@ Repeated
 }
 
 #[test]
+fn sphinx_footnote_targets_use_generated_ids_and_backlinks() {
+    let source = "A footnote [#]_.\n\n.. [#] Footnote text.\n";
+    let tree = parse_rst_for_sphinx(source, "index", TitlePromotion::Preserve, true);
+    let (reference_id, target_id) = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::FootnoteReference { ids, refid, .. } => Some((ids.clone(), refid.clone())),
+            _ => None,
+        })
+        .expect("footnote reference should be present");
+    let (footnote_id, backrefs) = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::Footnote { ids, backrefs, .. } => Some((ids.clone(), backrefs.clone())),
+            _ => None,
+        })
+        .expect("footnote definition should be present");
+
+    assert_eq!(reference_id, "id1");
+    assert_eq!(target_id, "id2");
+    assert_eq!(footnote_id, "id2");
+    assert_eq!(backrefs, "id1");
+    let html = html5(&tree, &Default::default(), &Default::default());
+    assert!(html.contains("href=\"#id2\" id=\"id1\" role=\"doc-noteref\""));
+    assert!(html.contains("<aside class=\"footnote\" id=\"id2\">"));
+    assert!(html.contains("role=\"doc-backlink\" href=\"#id1\">1</a>"));
+
+    let docutils_tree = parse_rst(source);
+    let docutils_footnote_id = (0..docutils_tree.nodes_len())
+        .find_map(|id| match &docutils_tree.node(id).kind {
+            NodeKind::Footnote { ids, .. } => Some(ids.as_str()),
+            _ => None,
+        })
+        .expect("Docutils footnote definition should be present");
+    assert_eq!(docutils_footnote_id, "footnote-1");
+}
+
+#[test]
 fn sphinx_anonymous_target_figure_and_section_share_generated_ids() {
     let source = "\
 Repeated

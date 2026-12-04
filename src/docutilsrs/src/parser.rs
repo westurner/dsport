@@ -90,7 +90,7 @@ fn parse_rst_impl(
     source_path: &str,
     promote_title: bool,
     show_docutils_links: bool,
-    reserve_anonymous_target_ids: bool,
+    sphinx_compat: bool,
 ) -> Doctree {
     let _role_lock = crate::roles::lock_global();
     let mut tree = Doctree::new_document(source_path);
@@ -112,7 +112,8 @@ fn parse_rst_impl(
         current_program: None,
         current_line: 0,
         show_docutils_links,
-        unknown_cite_roles_are_errors: reserve_anonymous_target_ids,
+        sphinx_compat,
+        unknown_cite_roles_are_errors: sphinx_compat,
         unknown_cite_roles: Vec::new(),
         inline_ref_sites: Vec::new(),
     };
@@ -121,7 +122,7 @@ fn parse_rst_impl(
     }
 
     normalize_target_placement(&mut tree);
-    assign_generated_ids(&mut tree, reserve_anonymous_target_ids);
+    assign_generated_ids(&mut tree, sphinx_compat);
     resolve_references(&mut tree, &ctx);
     if promote_title {
         promote_document_title(&mut tree);
@@ -198,7 +199,7 @@ fn normalize_target_placement(tree: &mut Doctree) {
     visit(tree, tree.root());
 }
 
-fn assign_generated_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) {
+fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
     let mut targets_to_reidentify = HashSet::new();
     fn find_duplicate_targets(tree: &Doctree, parent: NodeId, targets: &mut HashSet<NodeId>) {
         let children = tree.node(parent).children.clone();
@@ -243,15 +244,18 @@ fn assign_generated_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) 
         reserved: &mut HashSet<String>,
         ids_claimed_by_targets: &mut HashSet<String>,
         targets_to_reidentify: &HashSet<NodeId>,
-        reserve_anonymous_target_ids: bool,
+        sphinx_compat: bool,
     ) {
         match &tree.node(parent).kind {
             NodeKind::Section { ids, .. } if !ids.is_empty() => {
                 reserved.insert(ids.clone());
             }
+            NodeKind::Footnote { ids, .. } if sphinx_compat && !ids.is_empty() => {
+                reserved.insert(ids.clone());
+            }
             NodeKind::Target {
                 anonymous: true, ..
-            } if reserve_anonymous_target_ids => {}
+            } if sphinx_compat => {}
             NodeKind::Target {
                 ids,
                 anonymous: false,
@@ -288,7 +292,7 @@ fn assign_generated_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) 
                 reserved,
                 ids_claimed_by_targets,
                 targets_to_reidentify,
-                reserve_anonymous_target_ids,
+                sphinx_compat,
             );
         }
     }
@@ -299,7 +303,7 @@ fn assign_generated_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) 
         &mut reserved,
         &mut ids_claimed_by_targets,
         &targets_to_reidentify,
-        reserve_anonymous_target_ids,
+        sphinx_compat,
     );
 
     fn allocate_id(reserved: &mut HashSet<String>, next_id: &mut u32) -> String {
@@ -320,12 +324,12 @@ fn assign_generated_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) 
         targets_to_reidentify: &HashSet<NodeId>,
         seen_sections: &mut HashSet<String>,
         next_id: &mut u32,
-        reserve_anonymous_target_ids: bool,
+        sphinx_compat: bool,
     ) {
         match tree.node(parent).kind.clone() {
             NodeKind::Target {
                 anonymous: true, ..
-            } if reserve_anonymous_target_ids => {
+            } if sphinx_compat => {
                 let replacement = allocate_id(reserved, next_id);
                 if let NodeKind::Target { ids, .. } = &mut tree.node_mut(parent).kind {
                     *ids = replacement;
@@ -373,7 +377,7 @@ fn assign_generated_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) 
                 targets_to_reidentify,
                 seen_sections,
                 next_id,
-                reserve_anonymous_target_ids,
+                sphinx_compat,
             );
         }
     }
@@ -407,6 +411,28 @@ fn assign_generated_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) 
         }
     }
 
+    fn visit_sphinx_footnote_ids(
+        tree: &mut Doctree,
+        parent: NodeId,
+        reserved: &mut HashSet<String>,
+        next_id: &mut u32,
+    ) {
+        let is_generated_footnote = matches!(
+            &tree.node(parent).kind,
+            NodeKind::Footnote { ids, .. } if ids.is_empty()
+        );
+        if is_generated_footnote {
+            let replacement = allocate_id(reserved, next_id);
+            if let NodeKind::Footnote { ids, .. } = &mut tree.node_mut(parent).kind {
+                *ids = replacement;
+            }
+        }
+
+        for child in tree.node(parent).children.clone() {
+            visit_sphinx_footnote_ids(tree, child, reserved, next_id);
+        }
+    }
+
     let mut next_id = 1;
     visit(
         tree,
@@ -416,9 +442,12 @@ fn assign_generated_ids(tree: &mut Doctree, reserve_anonymous_target_ids: bool) 
         &targets_to_reidentify,
         &mut HashSet::new(),
         &mut next_id,
-        reserve_anonymous_target_ids,
+        sphinx_compat,
     );
     visit_caption_ids(tree, tree.root(), &mut reserved, &mut next_id);
+    if sphinx_compat {
+        visit_sphinx_footnote_ids(tree, tree.root(), &mut reserved, &mut next_id);
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -433,6 +462,7 @@ pub struct ParseCtx {
     pub(crate) citation_count: u32,
     pub(crate) current_program: Option<String>,
     pub(crate) show_docutils_links: bool,
+    pub(crate) sphinx_compat: bool,
     /// Source line of the paragraph currently being emitted, or 0 when
     /// unknown. Used to stamp `line=` on system messages for unresolved
     /// references discovered during inline parsing.
@@ -3732,6 +3762,7 @@ mod rich_paragraph_tests {
             current_program: None,
             current_line: 0,
             show_docutils_links: true,
+            sphinx_compat: false,
             unknown_cite_roles_are_errors: false,
             unknown_cite_roles: Vec::new(),
             inline_ref_sites: Vec::new(),
@@ -3776,6 +3807,7 @@ mod rich_paragraph_tests {
             current_program: None,
             current_line: 0,
             show_docutils_links: true,
+            sphinx_compat: false,
             unknown_cite_roles_are_errors: false,
             unknown_cite_roles: Vec::new(),
             inline_ref_sites: Vec::new(),
@@ -4366,41 +4398,41 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                 // order is known.
                 let (ids, names, auto, label_text) = if label == "#" {
                     ctx.footnote_count += 1;
-                    (
-                        format!("footnote-{}", ctx.footnote_count),
-                        String::new(),
-                        Some("1"),
-                        "#".to_string(),
-                    )
+                    let ids = if ctx.sphinx_compat {
+                        String::new()
+                    } else {
+                        format!("footnote-{}", ctx.footnote_count)
+                    };
+                    (ids, String::new(), Some("1"), "#".to_string())
                 } else if let Some(name) = label.strip_prefix('#') {
                     if !name.is_empty() {
                         let n = name.to_ascii_lowercase();
                         (n.clone(), n, Some("1"), label.clone())
                     } else {
                         ctx.footnote_count += 1;
-                        (
-                            format!("footnote-{}", ctx.footnote_count),
-                            label.to_ascii_lowercase(),
-                            None,
-                            label.clone(),
-                        )
+                        let ids = if ctx.sphinx_compat {
+                            String::new()
+                        } else {
+                            format!("footnote-{}", ctx.footnote_count)
+                        };
+                        (ids, label.to_ascii_lowercase(), None, label.clone())
                     }
                 } else if label == "*" {
                     ctx.footnote_count += 1;
-                    (
-                        format!("footnote-{}", ctx.footnote_count),
-                        String::new(),
-                        Some("*"),
-                        "*".to_string(),
-                    )
+                    let ids = if ctx.sphinx_compat {
+                        String::new()
+                    } else {
+                        format!("footnote-{}", ctx.footnote_count)
+                    };
+                    (ids, String::new(), Some("*"), "*".to_string())
                 } else {
                     ctx.footnote_count += 1;
-                    (
-                        format!("footnote-{}", ctx.footnote_count),
-                        label.to_ascii_lowercase(),
-                        None,
-                        label.clone(),
-                    )
+                    let ids = if ctx.sphinx_compat {
+                        String::new()
+                    } else {
+                        format!("footnote-{}", ctx.footnote_count)
+                    };
+                    (ids, label.to_ascii_lowercase(), None, label.clone())
                 };
                 let f = tree.append(
                     parent,

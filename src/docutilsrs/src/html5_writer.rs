@@ -519,6 +519,38 @@ fn emit_enter(
             out.push_str("<span class=\"label\"><span class=\"fn-bracket\">[</span>");
             schedule(node, "<span class=\"fn-bracket\">]</span></span>\n", tasks);
         }
+        NodeKind::Label
+            if node.parent.is_some_and(|parent| {
+                matches!(
+                    &tree.node(parent).kind,
+                    NodeKind::Footnote { backrefs, .. } if !backrefs.is_empty()
+                )
+            }) =>
+        {
+            let backref = node
+                .parent
+                .and_then(|parent| match &tree.node(parent).kind {
+                    NodeKind::Footnote { backrefs, .. } => backrefs.split_whitespace().next(),
+                    _ => None,
+                })
+                .expect("footnote label guard requires a back-reference");
+            let style = options.footnote_references.as_deref().unwrap_or("brackets");
+            out.push_str("<span class=\"label\">");
+            if style == "brackets" {
+                out.push_str("<span class=\"fn-bracket\">[</span>");
+            }
+            let _ = write!(
+                out,
+                "<a role=\"doc-backlink\" href=\"#{}\">",
+                escape(backref)
+            );
+            let close = if style == "brackets" {
+                "</a><span class=\"fn-bracket\">]</span></span>\n"
+            } else {
+                "</a></span>\n"
+            };
+            schedule(node, close, tasks);
+        }
         NodeKind::Label => wrap_with_class(node, "span", "label", out, tasks),
         NodeKind::Legend => wrap_with_class(node, "div", "legend", out, tasks),
         NodeKind::ListItem => {

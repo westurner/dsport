@@ -29,6 +29,10 @@ use rstest::rstest;
     "A simple `named reference`_ with stuff in between the\nreference and the target.\n\n.. _`named reference`: http://www.test.com/test_url\n",
     "<p>A simple <a class=\"reference external\" href=\"http://www.test.com/test_url\">named reference</a> with stuff in between the\nreference and the target.</p>\n"
 )]
+#[case::named_reference_multiline_target(
+    "A simple `named reference`_.\n\n.. _`named reference`:\n   https://www.test.com/test_url\n",
+    "<p>A simple <a class=\"reference external\" href=\"https://www.test.com/test_url\">named reference</a>.</p>\n"
+)]
 #[case::citation(
     ".. [CIT2022] A citation.\n",
     "<div role=\"list\" class=\"citation-list\">\n<div class=\"citation\" id=\"cit2022\" role=\"doc-biblioentry\">\n<span class=\"label\"><span class=\"fn-bracket\">[</span>CIT2022<span class=\"fn-bracket\">]</span></span>\n<p>A citation.</p>\n</div>\n</div>\n"

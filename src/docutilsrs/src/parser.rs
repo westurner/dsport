@@ -1665,9 +1665,15 @@ fn parse_explicit(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Opti
     };
     let rest = rest.as_str();
 
-    // Hyperlink target: `.. _name: refuri` or anonymous `.. __ refuri`.
-    if let Some((name, refuri, anonymous)) = parse_target_inline(rest) {
+    // Hyperlink target: `.. _name: refuri` or a URI on indented lines.
+    if let Some((name, mut refuri, anonymous)) = parse_target_inline(rest) {
         *i_ref = i + 1;
+        if refuri.is_empty() && !anonymous {
+            refuri = consume_indented_text(lines, i_ref, base_indent)
+                .iter()
+                .map(|line| line.trim())
+                .collect();
+        }
         return Some(Block::Target {
             name,
             refuri,

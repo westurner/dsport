@@ -1116,6 +1116,38 @@ fn rst_directive_option_keeps_qualified_owner_in_anchor() {
 }
 
 #[test]
+fn rst_directive_option_signature_aliases_emit_peer_objects() {
+    let tree = parse_rst(
+        ".. rst:directive:: doctest\n\n   .. rst:directive:option:: trim-doctest-flags\n                              no-trim-doctest-flags\n\n      Controls flag trimming.\n",
+    );
+    let objects: Vec<_> = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                ids,
+                sig_text,
+                ..
+            } if classes == "rst directive:option" => Some((ids.as_str(), sig_text.as_str())),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        objects,
+        [
+            (
+                "directive-option-doctest-trim-doctest-flags",
+                ":trim-doctest-flags:"
+            ),
+            (
+                "directive-option-doctest-no-trim-doctest-flags",
+                ":no-trim-doctest-flags:"
+            )
+        ]
+    );
+}
+
+#[test]
 fn python_domain_ids_preserve_object_name_case_and_underscores() {
     let tree = parse_rst(
         ".. py:type:: UInt64\n\n.. py:function:: send_message(sender)\n\n.. py:function:: generic[T](value)\n",

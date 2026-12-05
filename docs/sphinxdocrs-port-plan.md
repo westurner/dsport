@@ -149,12 +149,15 @@ a new coverage report yet.
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
 visible text, link destinations, and heading/anchor IDs. The latest fresh
-comparison reports 131 shared pages, 99.65% visible-text overlap, 98.46% link
-overlap, and 98.41% heading/anchor overlap. Duplicate named external targets
+comparison reports 131 shared pages, 99.66% visible-text overlap, 98.52% link
+overlap, and 98.57% heading/anchor overlap. Duplicate named external targets
 now consume generated IDs in source order, improving link overlap from 98.25%.
 Program-scoped `:option:` references now resolve aliases to their primary,
 case-preserving command-option anchors; `#cmdoption-sphinx-apidoc-F` is no
 longer a Python-only link destination.
+Nested `rst:directive:option` definitions and continuation aliases are now
+registered under their directive names; `:rst:dir:` references such as
+`doctest:no-trim-doctest-flags` resolve to the matching alias anchor.
 The generated-title alias on `usage/configuration.html` now matches: both
 Python and Rust emit `section#cpp-config` plus `span#id5`, and the mismatch no
 longer appears in the anchor-only report. Earlier verified builds advanced
@@ -225,13 +228,16 @@ remain unchanged. Duplicate named external targets now receive Docutils-style
 generated IDs in source order. The `usage/restructuredtext/directives.html`
 footnote reference and definition IDs match Python. The `:rfc:` role now uses
 the configured base URL and preserves section fragments. A fresh whole-tree
-diagnostic reports 131 shared pages at 99.65% text, 98.46% links, and 98.41%
+diagnostic reports 131 shared pages at 99.66% text, 98.52% links, and 98.57%
 anchors; this remains below the strict 100% gate. The section/title alias on
 `usage/configuration.html` now matches Python (`section#cpp-config` plus
 `span#id5`). Generated section IDs now use parsed inline title text, fixing
 the role-derived `the-sphinxbox-command` anchor on `latex.html`. Bare
 alternate RST directive signatures such as `automethod` now register as
-cross-reference targets. C++
+cross-reference targets. Nested `rst:directive:option` definitions and
+continuation aliases now register under their directive names, resolving
+`:rst:dir:` references such as `doctest:no-trim-doctest-flags` to their anchors.
+C++
 arbitrary overload references select the first declaration, while full
 function signatures resolve to their matching overload anchors. Both `:cpp:expr:` and
 `:cpp:texpr:` now link each resolvable identifier, matching the upstream C++
@@ -790,7 +796,7 @@ types, directives, roles, and index.
 | --- | --- | --- |
 | **H3a** | ✅ `std` | labels/anonlabels (`:ref:`/`:numref:`/`:keyword:`), `:doc:`, glossary terms (`:term:`) — the three virtual `genindex`/`modindex`/`search` labels are seeded but their pages aren't generated yet. **Deferred**: `:option:`/`progoptions` (needs `.. program::` context), `:token:`/`productionlist`, citations, `numfig`-aware `:numref:` titles (→ **H5d**) |
 | **H3b** | ✅ `py` | `py:module`/`currentmodule`/`currentclass`/`function`/`class`/`method`/`classmethod`/`staticmethod`/`attribute`/`property`/`data`/`exception` object registration with indentation-tracked module/class nesting; `:py:func:`/`class`/`meth`/`classmethod`/`staticmethod`/`attr`/`data`/`exc`/`mod`/`obj` xref resolution incl. `~`-shortening and a leading-`.` relative-suffix lookup. Signatures are parsed with `ruff_python_parser` (`domains/py_sig.rs`), not hand-rolled paren splitting. **Deferred**: overload sets, type-hint cross-linking, multi-module index merge semantics |
-| **H3c** | ✅ `rst` | `rst:directive` / `rst:role` object descriptions + xref resolution — small, and validated the trait shape as planned. **Deferred**: `rst:directive:option` sub-objects |
+| **H3c** | ✅ `rst` | `rst:directive` / `rst:directive:option` / `rst:role` object descriptions + xref resolution; nested directive-option aliases register under qualified owner names and resolve through `:rst:dir:` |
 | **H3d** | ✅ search objects | `BuildEnvironment::domain_objects()` aggregates every domain's `get_objects()`; `search.rs`'s `objects`/`objtypes`/`objnames` now mirror `IndexBuilder.get_objects`'s schema (prefix-grouped `[docindex, typeindex, priority, shortanchor, name]` tuples), and `indexentries` is populated from a new `.. index::` scanner (`domains/scan.rs::scan_index_entries`, `env.indexentries`). **Accepted deviation**: every object is treated as default priority (`0`) since `ObjectEntry` doesn't carry per-object priority, and `objnames`' human-readable type name is just the raw `objtype` string rather than a localized display name |
 | **H3e** | ✅ `js` | `js:module`/`function`/`class`/`method`/`attribute`/`data`, reusing the same nesting scanner as `py` but with a manual (non-`ruff`) paren-balance signature splitter (`domains/js_domain.rs`) since JS isn't Python; `:js:func:`/`class`/`meth`/`attr`/`data`/`mod` xref resolution. No `currentclass`-equivalent directive, matching upstream's smaller `js` domain surface |
 | **H3f** | ❌ `c` / `cpp` — **keep-python decision** | Upstream `sphinx.domains.{c,cpp}` are real declaration-grammar parsers (thousands of combined lines: template arguments, operator overloads, `noexcept`/`constexpr` qualifiers, overload sets, ...) with no "one directive line → one signature" shortcut the text-scan pattern the other domains use relies on. Porting cost is disproportionate without a concrete downstream project needing C/C++ domain support. **Decision**: stay on the Python bridge indefinitely; reopen as its own dedicated H-tier item if a real doc tree requires it |

@@ -240,9 +240,8 @@ pub fn scan_glossary_terms(source: &str) -> Vec<String> {
     terms
 }
 
-/// Scan `.. rst:directive:: name` / `.. rst:role:: name` object
-/// descriptions, returning `(objtype, name)` pairs (`objtype` is
-/// `"directive"` or `"role"`).
+/// Scan reStructuredText directive, directive-option, and role object
+/// descriptions, returning `(objtype, name)` pairs.
 ///
 /// A directive's `name` may be given either bare (`toctree`) or in full
 /// `.. name::` syntax (`.. attention::`, used for admonition-style
@@ -259,6 +258,16 @@ pub fn scan_rst_domain_objects(source: &str) -> Vec<(String, String)> {
             if let Some(idx) = rest.find("::") {
                 return rest[..idx].trim();
             }
+        }
+        sig
+    }
+
+    fn bare_option_name(sig: &str) -> &str {
+        let sig = sig.trim();
+        if let Some((name, description)) = sig.split_once(':')
+            && description.chars().next().is_some_and(char::is_whitespace)
+        {
+            return name.trim();
         }
         sig
     }
@@ -315,6 +324,61 @@ pub fn scan_rst_domain_objects(source: &str) -> Vec<(String, String)> {
             if !alias.is_empty() && !names.iter().any(|existing| existing == alias) {
                 names.push(alias.to_string());
                 out.push((objtype.to_string(), alias.to_string()));
+            }
+        }
+    }
+
+    let mut directive_stack: Vec<(usize, String)> = Vec::new();
+    for (line_idx, line) in lines.iter().enumerate() {
+        let line = *line;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let trimmed = line.trim_start();
+        let line_indent = line.len() - trimmed.len();
+        while directive_stack
+            .last()
+            .is_some_and(|(indent, _)| line_indent <= *indent)
+        {
+            directive_stack.pop();
+        }
+
+        if let Some(rest) = trimmed.strip_prefix(".. rst:directive::") {
+            let name = bare_directive_name(rest.trim());
+            if !name.is_empty() {
+                directive_stack.push((line_indent, name.to_string()));
+            }
+            continue;
+        }
+
+        let Some(rest) = trimmed.strip_prefix(".. rst:directive:option::") else {
+            continue;
+        };
+        let signature = rest.trim();
+        let name = bare_option_name(signature);
+        if name.is_empty() {
+            continue;
+        }
+        let owner = directive_stack.last().map(|(_, name)| name.as_str());
+        let qualify =
+            |name: &str| owner.map_or_else(|| name.to_string(), |owner| format!("{owner}:{name}"));
+        out.push(("directive:option".to_string(), qualify(name)));
+
+        let signature_indent = line_indent + ".. rst:directive:option:: ".len();
+        for continuation in lines.iter().skip(line_idx + 1) {
+            let continuation = *continuation;
+            if continuation.trim().is_empty() {
+                continue;
+            }
+            let indent = continuation.len() - continuation.trim_start().len();
+            if indent < signature_indent {
+                break;
+            }
+            let alias = bare_option_name(continuation.trim());
+            if !alias.is_empty() && !alias.chars().any(char::is_whitespace) {
+                out.push(("directive:option".to_string(), qualify(alias)));
+            } else {
+                break;
             }
         }
     }

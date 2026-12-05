@@ -3211,13 +3211,14 @@ fn parse_directive(
                 format!("directive-option-{}", normalize_id(option))
             };
             *i_ref += 1;
+            let aliases = collect_signature_aliases(lines, i_ref, base_indent, &name);
             let (children, _, no_contents_entry) = parse_object_body(lines, i_ref, base_indent);
             Block::ObjectDescription {
                 classes: "rst directive:option".to_string(),
                 ids,
                 no_contents_entry,
                 sig_text,
-                aliases: Vec::new(),
+                aliases,
                 children,
             }
         }
@@ -4273,7 +4274,7 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                     parent,
                     NodeKind::ObjectDescription {
                         classes: classes.clone(),
-                        ids,
+                        ids: ids.clone(),
                         no_contents_entry,
                         sig_text: sig_text.clone(),
                         signature_references: Vec::new(),
@@ -4302,6 +4303,32 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                             format!("event-{}", normalize_id(&alias)),
                             alias.clone(),
                         )
+                    } else if classes == "rst directive:option" {
+                        let (name, description) = alias.split_once(':').map_or(
+                            (alias.as_str(), ""),
+                            |(name, description)| {
+                                if description.chars().next().is_some_and(char::is_whitespace) {
+                                    (name.trim(), description.trim())
+                                } else {
+                                    (alias.as_str(), "")
+                                }
+                            },
+                        );
+                        let primary_name = sig_text
+                            .strip_prefix(':')
+                            .and_then(|signature| signature.split(':').next())
+                            .unwrap_or(&sig_text)
+                            .trim();
+                        let primary_suffix = format!("-{}", normalize_id(primary_name));
+                        let id_prefix = ids
+                            .strip_suffix(&primary_suffix)
+                            .unwrap_or("directive-option");
+                        let sig_text = if description.is_empty() {
+                            format!(":{name}:")
+                        } else {
+                            format!(":{name}: {description}")
+                        };
+                        (format!("{id_prefix}-{}", normalize_id(name)), sig_text)
                     } else if classes.starts_with("std ") {
                         (normalize_confval_id(&alias), alias.clone())
                     } else if classes.starts_with("py ") {

@@ -352,6 +352,33 @@ fn resolve_xref_nodes_resolves_program_option_alias() {
 }
 
 #[test]
+fn resolve_xref_nodes_resolves_nested_rst_directive_option() {
+    let source = "\
+.. rst:directive:: doctest
+
+   .. rst:directive:option:: trim-doctest-flags
+                              no-trim-doctest-flags
+
+See :rst:dir:`doctest:no-trim-doctest-flags`.
+";
+    let (_src, _dt, mut env) = make_disk_env(&[("index", source)]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let html = docutilsrs::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(
+        html.contains("href=\"#directive-option-doctest-no-trim-doctest-flags\""),
+        "HTML output: {html}"
+    );
+}
+
+#[test]
 fn read_all_persists_resolved_pending_xrefs() {
     let (_src, _dt, mut env) = make_disk_env(&[
         ("index", "Welcome\n=======\n\nSee :doc:`about`.\n"),

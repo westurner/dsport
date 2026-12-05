@@ -7,8 +7,6 @@
 //! A good second validation of the [`Domain`] trait shape after
 //! [`super::StdDomain`].
 //!
-//! **Deferred**: `directive:option` sub-objects (`.. rst:directive:option::`).
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -19,8 +17,7 @@ use crate::environment::BuildEnvironment;
 /// Rust port of `sphinx.domains.rst.ReSTDomain`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RstDomain {
-    /// `(objtype, name) -> (docname, labelid)`, objtype one of
-    /// `"directive"` / `"role"`.
+    /// `(objtype, name) -> (docname, labelid)`.
     #[serde(with = "crate::domains::tuple_key_map")]
     pub objects: HashMap<(String, String), (String, String)>,
 }
@@ -30,8 +27,8 @@ impl RstDomain {
         Self::default()
     }
 
-    /// Note a `.. rst:directive::`/`.. rst:role::` description. Mirrors
-    /// `ReSTDomain.note_object`/the shared `ObjectDescription.add_target_and_index`.
+    /// Note a reStructuredText domain object. Mirrors `ReSTDomain.note_object`
+    /// and the shared `ObjectDescription.add_target_and_index`.
     pub fn note_object(
         &mut self,
         objtype: impl Into<String>,
@@ -58,10 +55,10 @@ impl Domain for RstDomain {
         reftype: &str,
         target: &str,
     ) -> Option<XrefTarget> {
-        let objtype = match reftype {
-            "dir" => "directive",
-            "role" => "role",
-            other => other,
+        let objtypes: Vec<&str> = match reftype {
+            "dir" => vec!["directive", "directive:option"],
+            "role" => vec!["role"],
+            other => vec![other],
         };
         // Directive cross-references may include a leading `.` or
         // trailing `::` (e.g. `` :rst:dir:`.. toctree::` ``); normalize
@@ -71,13 +68,15 @@ impl Domain for RstDomain {
             .trim_start_matches('.')
             .trim()
             .trim_end_matches("::");
-        let (docname, anchor) = self
-            .objects
-            .get(&(objtype.to_string(), target.to_string()))?;
-        Some(XrefTarget {
-            docname: docname.clone(),
-            anchor: anchor.clone(),
-            title: target.to_string(),
+        objtypes.iter().find_map(|objtype| {
+            let (docname, anchor) = self
+                .objects
+                .get(&(objtype.to_string(), target.to_string()))?;
+            Some(XrefTarget {
+                docname: docname.clone(),
+                anchor: anchor.clone(),
+                title: target.to_string(),
+            })
         })
     }
 

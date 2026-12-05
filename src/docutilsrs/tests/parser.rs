@@ -1284,6 +1284,23 @@ fn command_option_ids_preserve_short_option_case_and_aliases() {
 }
 
 #[test]
+fn option_cross_references_keep_the_active_program() {
+    let tree = parse_rst(".. program:: sphinx-apidoc\n\nSee :option:`--full`.\n");
+    let program = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::PendingXref {
+                reftype,
+                refprogram,
+                ..
+            } if reftype == "option" => refprogram.as_deref(),
+            _ => None,
+        })
+        .expect("option cross-reference should retain its program context");
+
+    assert_eq!(program, "sphinx-apidoc");
+}
+
+#[test]
 fn rst_role_renders_as_object_description() {
     let src = ".. rst:role:: ref\n\n   Cross-reference an arbitrary location.\n";
     insta::assert_snapshot!("rst_role", pseudo_xml(&parse_rst(src)));

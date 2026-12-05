@@ -32,6 +32,9 @@ pub struct StdDomain {
     /// `(objtype, name) -> (docname, labelid)`. Mirrors `StandardDomain.objects`.
     #[serde(with = "crate::domains::tuple_key_map")]
     pub objects: HashMap<(String, String), (String, String)>,
+    /// `(program, option) -> (docname, labelid)`, mirroring `progoptions`.
+    #[serde(default, with = "crate::domains::tuple_key_map")]
+    pub progoptions: HashMap<(Option<String>, String), (String, String)>,
     /// `term.lower() -> (docname, labelid)`. Mirrors `StandardDomain._terms`.
     pub terms: HashMap<String, (String, String)>,
 }
@@ -56,6 +59,7 @@ impl Default for StdDomain {
             labels,
             anonlabels,
             objects: HashMap::new(),
+            progoptions: HashMap::new(),
             terms: HashMap::new(),
         }
     }
@@ -102,6 +106,58 @@ impl StdDomain {
         let name = name.into();
         self.objects
             .insert((objtype, name), (docname.into(), labelid.into()));
+    }
+
+    /// Note one spelling of a command-line option for a program.
+    pub fn note_program_option(
+        &mut self,
+        program: Option<&str>,
+        option: impl Into<String>,
+        docname: impl Into<String>,
+        labelid: impl Into<String>,
+    ) {
+        self.progoptions
+            .entry((program.map(str::to_string), option.into()))
+            .or_insert((docname.into(), labelid.into()));
+    }
+
+    /// Resolve `:option:` using the active `.. program::` context.
+    pub fn resolve_option_xref(&self, program: Option<&str>, target: &str) -> Option<XrefTarget> {
+        let target = target.trim();
+        let program = program.map(str::to_string);
+        let lookup = |program: &Option<String>, option: &str| {
+            self.progoptions.get(&(program.clone(), option.to_string()))
+        };
+        let mut found = lookup(&program, target);
+        if found.is_none() {
+            for separator in ["[=", "=", " "] {
+                if let Some((stem, _)) = target.split_once(separator) {
+                    found = lookup(&program, stem);
+                    if found.is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+        if found.is_none() {
+            let mut command = Vec::new();
+            let mut remainder = target;
+            while let Some((subcommand, tail)) = remainder.split_once(char::is_whitespace) {
+                command.push(subcommand);
+                remainder = tail.trim_start();
+                let program = Some(command.join("-"));
+                found = lookup(&program, remainder);
+                if found.is_some() {
+                    break;
+                }
+            }
+        }
+        let (docname, anchor) = found?;
+        Some(XrefTarget {
+            docname: docname.clone(),
+            anchor: anchor.clone(),
+            title: target.to_string(),
+        })
     }
 
     /// Note a glossary term. Mirrors `StandardDomain._note_term`.
@@ -241,6 +297,22 @@ impl Domain for StdDomain {
                 docname: docname.clone(),
                 anchor: anchor.clone(),
             })
+            .chain(
+                self.progoptions
+                    .iter()
+                    .map(|((program, option), (docname, anchor))| {
+                        let name = program
+                            .as_ref()
+                            .map(|program| format!("{program}.{option}"))
+                            .unwrap_or_else(|| option.clone());
+                        ObjectEntry {
+                            obj_type: "cmdoption".to_string(),
+                            name,
+                            docname: docname.clone(),
+                            anchor: anchor.clone(),
+                        }
+                    }),
+            )
             .collect()
     }
 
@@ -248,6 +320,7 @@ impl Domain for StdDomain {
         self.labels.retain(|_, (d, _, _)| d != docname);
         self.anonlabels.retain(|_, (d, _)| d != docname);
         self.objects.retain(|_, (d, _)| d != docname);
+        self.progoptions.retain(|_, (d, _)| d != docname);
         self.terms.retain(|_, (d, _)| d != docname);
     }
 }
@@ -338,6 +411,30 @@ mod tests {
     }
 
     #[test]
+    fn resolves_program_options_to_primary_anchor() {
+        let mut domain = StdDomain::new();
+        domain.note_program_option(
+            Some("sphinx-apidoc"),
+            "--full",
+            "man/sphinx-apidoc",
+            "cmdoption-sphinx-apidoc-F",
+        );
+
+        let target = domain
+            .resolve_option_xref(Some("sphinx-apidoc"), "--full")
+            .unwrap();
+
+        assert_eq!(target.docname, "man/sphinx-apidoc");
+        assert_eq!(target.anchor, "cmdoption-sphinx-apidoc-F");
+        assert_eq!(target.title, "--full");
+        assert!(
+            domain
+                .resolve_option_xref(Some("sphinx-build"), "--full")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn resolve_ref_missing_is_none() {
         let env = make_env();
         assert!(
@@ -386,10 +483,12 @@ mod tests {
         let mut domain = StdDomain::new();
         domain.note_label("a", "docA", "a", "A");
         domain.note_term("t", "docA", "term-t");
+        domain.note_program_option(Some("prog"), "-x", "docA", "cmdoption-prog-x");
         domain.clear_doc("docA");
         assert!(!domain.labels.contains_key("a"));
         assert!(!domain.anonlabels.contains_key("a"));
         assert!(domain.terms.is_empty());
+        assert!(domain.progoptions.is_empty());
     }
 
     #[test]

@@ -333,6 +333,52 @@ pub fn scan_event_names(source: &str) -> Vec<String> {
         .collect()
 }
 
+/// Scan standard-domain command options and map each spelling to its
+/// primary definition anchor. Each result is `(program, option, anchor)`.
+pub fn scan_program_options(source: &str) -> Vec<(Option<String>, String, String)> {
+    let mut current_program = None;
+    let mut options = Vec::new();
+
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        if let Some(program) = trimmed.strip_prefix(".. program::") {
+            current_program = Some(program.trim().to_string());
+            continue;
+        }
+        let Some(signature) = trimmed.strip_prefix(".. option::") else {
+            continue;
+        };
+        let spellings = signature
+            .split(',')
+            .map(str::trim)
+            .filter(|option| !option.is_empty())
+            .collect::<Vec<_>>();
+        let Some(primary) = spellings.first() else {
+            continue;
+        };
+        let program = current_program
+            .as_deref()
+            .filter(|program| !program.is_empty());
+        let anchor = docutilsrs::command_option_id(program, primary);
+        for spelling in spellings {
+            let option = spelling
+                .split(['=', ' '])
+                .next()
+                .unwrap_or(spelling)
+                .trim();
+            if !option.is_empty() {
+                options.push((
+                    program.map(str::to_string),
+                    option.to_string(),
+                    anchor.clone(),
+                ));
+            }
+        }
+    }
+
+    options
+}
+
 /// Scan for inline cross-reference roles (`` :ref:`target` ``,
 /// `` :doc:`Title <target>` ``, `` :rst:dir:`toctree` ``, ...) that this
 /// port knows how to resolve.
@@ -343,16 +389,16 @@ pub fn scan_event_names(source: &str) -> Vec<String> {
 /// title + target; otherwise `content` is the target verbatim.
 ///
 /// **Accepted deviation:** only roles this port resolves are recognized
-/// (`ref`, `doc`, `term`, `numref`, `keyword`, `confval`, `any`; any
+/// (`ref`, `doc`, `term`, `numref`, `keyword`, `confval`, `option`, `any`; any
 /// `rst:*` role; the `py` domain's `func`/`class`/`meth`/`classmethod`/
 /// `staticmethod`/`attr`/`data`/`exc`/`mod`/`obj`; the `js` domain's
 /// `func`/`class`/`meth`/`attr`/`data`/`mod`; and the currently supported
-/// C/C++ object roles); other roles (`:option:`, custom roles, ...) are
+/// C/C++ object roles); other roles (custom roles, ...) are
 /// not yet collected — extend the `KNOWN_*_REFTYPES` lists as more domains
 /// land.
 pub fn scan_xref_roles(source: &str) -> Vec<PendingXref> {
     const KNOWN_STD_REFTYPES: &[&str] =
-        &["ref", "doc", "term", "numref", "keyword", "confval", "any"];
+        &["ref", "doc", "term", "numref", "keyword", "confval", "option", "any"];
     const KNOWN_PY_REFTYPES: &[&str] = &[
         "func",
         "class",
@@ -399,7 +445,15 @@ pub fn scan_xref_roles(source: &str) -> Vec<PendingXref> {
         "var",
     ];
     let mut out = Vec::new();
+    let mut current_program = None;
     for (line_idx, line) in source.lines().enumerate() {
+        if let Some(program) = line
+            .trim_start()
+            .strip_prefix(".. program::")
+            .map(str::trim)
+        {
+            current_program = Some(program.to_string());
+        }
         let bytes = line.as_bytes();
         let mut cursor = 0usize;
         while cursor < bytes.len() {
@@ -431,10 +485,14 @@ pub fn scan_xref_roles(source: &str) -> Vec<PendingXref> {
                         Some(rest) => (rest.to_string(), true),
                         None => (raw_target, false),
                     };
+                    let program = (domain == "std" && reftype == "option")
+                        .then(|| current_program.clone())
+                        .flatten();
                     out.push(PendingXref {
                         domain,
                         reftype,
                         target,
+                        program,
                         explicit_title,
                         line: line_idx + 1,
                         shorten,
@@ -925,6 +983,42 @@ mod tests {
     }
 
     #[test]
+    fn scan_program_options_maps_aliases_to_primary_anchor() {
+        let src = "\
+.. program:: sphinx-apidoc
+
+.. option:: -F, --full
+.. option:: -t, --templatedir=TEMPLATEDIR
+";
+
+        assert_eq!(
+            scan_program_options(src),
+            vec![
+                (
+                    Some("sphinx-apidoc".to_string()),
+                    "-F".to_string(),
+                    "cmdoption-sphinx-apidoc-F".to_string()
+                ),
+                (
+                    Some("sphinx-apidoc".to_string()),
+                    "--full".to_string(),
+                    "cmdoption-sphinx-apidoc-F".to_string()
+                ),
+                (
+                    Some("sphinx-apidoc".to_string()),
+                    "-t".to_string(),
+                    "cmdoption-sphinx-apidoc-t".to_string()
+                ),
+                (
+                    Some("sphinx-apidoc".to_string()),
+                    "--templatedir".to_string(),
+                    "cmdoption-sphinx-apidoc-t".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn scan_rst_domain_objects_basic() {
         let src = ".. rst:directive:: toctree\n\n   Body.\n\n.. rst:role:: ref\n\n   Body.\n";
         let objs = scan_rst_domain_objects(src);
@@ -985,6 +1079,17 @@ mod tests {
     }
 
     #[test]
+    fn scan_xref_roles_captures_program_for_option_role() {
+        let src = ".. program:: sphinx-apidoc\n\nSee :option:`--full`.\n";
+        let xrefs = scan_xref_roles(src);
+
+        assert_eq!(xrefs.len(), 1);
+        assert_eq!(xrefs[0].reftype, "option");
+        assert_eq!(xrefs[0].target, "--full");
+        assert_eq!(xrefs[0].program.as_deref(), Some("sphinx-apidoc"));
+    }
+
+    #[test]
     fn scan_xref_roles_phrase_form() {
         let src = "See :doc:`the setup guide <guide/setup>` first.\n";
         let xrefs = scan_xref_roles(src);
@@ -1026,7 +1131,7 @@ mod tests {
 
     #[test]
     fn scan_xref_roles_ignores_unknown_roles() {
-        let src = "This is :emphasis:`not a xref` and :option:`also skipped`.\n";
+        let src = "This is :emphasis:`not a xref` and :customrole:`also skipped`.\n";
         assert!(scan_xref_roles(src).is_empty());
     }
 

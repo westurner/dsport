@@ -144,14 +144,17 @@ parsed `width` and `height` attributes. The aggregate LLVM percentages above
 remain the last measured values; these focused tests have not been folded into
 a new coverage report yet.
 
-### Strict upstream documentation HTML gate (updated 2026-12-04)
+### Strict upstream documentation HTML gate (updated 2026-12-05)
 
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
 visible text, link destinations, and heading/anchor IDs. The latest fresh
-comparison reports 131 shared pages, 99.65% visible-text overlap, 98.33% link
+comparison reports 131 shared pages, 99.65% visible-text overlap, 98.46% link
 overlap, and 98.41% heading/anchor overlap. Duplicate named external targets
 now consume generated IDs in source order, improving link overlap from 98.25%.
+Program-scoped `:option:` references now resolve aliases to their primary,
+case-preserving command-option anchors; `#cmdoption-sphinx-apidoc-F` is no
+longer a Python-only link destination.
 The generated-title alias on `usage/configuration.html` now matches: both
 Python and Rust emit `section#cpp-config` plus `span#id5`, and the mismatch no
 longer appears in the anchor-only report. Earlier verified builds advanced
@@ -191,7 +194,8 @@ comparisons before broad rebuilds:
   external targets now consume IDs in traversal order, so the footnote
   references and definitions on `usage/restructuredtext/directives.html`
   match Python. Reconcile the remaining generated-title alias mismatch on
-  `module-latex` plus case-sensitive `sphinx-apidoc` command-option IDs. The
+  `module-latex` generated-title alias. Program-scoped `:option:` references
+  now resolve to the primary case-preserving command-option anchor. The
   `usage/configuration.html` section/title alias and `the-sphinxbox-command`
   alias now match Python. Trace each remaining mismatch to its source
   directive/target and preserve aliases where Sphinx emits both a module and
@@ -221,7 +225,7 @@ remain unchanged. Duplicate named external targets now receive Docutils-style
 generated IDs in source order. The `usage/restructuredtext/directives.html`
 footnote reference and definition IDs match Python. The `:rfc:` role now uses
 the configured base URL and preserves section fragments. A fresh whole-tree
-diagnostic reports 131 shared pages at 99.65% text, 98.33% links, and 98.41%
+diagnostic reports 131 shared pages at 99.65% text, 98.46% links, and 98.41%
 anchors; this remains below the strict 100% gate. The section/title alias on
 `usage/configuration.html` now matches Python (`section#cpp-config` plus
 `span#id5`). Generated section IDs now use parsed inline title text, fixing

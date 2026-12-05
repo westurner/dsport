@@ -70,27 +70,32 @@ use crate::environment::BuildEnvironment;
 /// the live domain structs instead of maintaining a parallel snapshot type.
 pub mod tuple_key_map {
     use std::collections::HashMap;
+    use std::hash::Hash;
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    pub fn serialize<S, V>(
-        map: &HashMap<(String, String), V>,
+    pub fn serialize<S, K, V>(
+        map: &HashMap<(K, String), V>,
         serializer: S,
     ) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
+        K: Serialize + Eq + Hash,
         V: Serialize,
     {
-        let entries: Vec<(&(String, String), &V)> = map.iter().collect();
+        let entries: Vec<(&(K, String), &V)> = map.iter().collect();
         entries.serialize(serializer)
     }
 
-    pub fn deserialize<'de, D, V>(deserializer: D) -> Result<HashMap<(String, String), V>, D::Error>
+    pub fn deserialize<'de, D, K, V>(
+        deserializer: D,
+    ) -> Result<HashMap<(K, String), V>, D::Error>
     where
+        K: Deserialize<'de> + Eq + Hash,
         D: Deserializer<'de>,
         V: Deserialize<'de>,
     {
-        let entries: Vec<((String, String), V)> = Vec::deserialize(deserializer)?;
+        let entries: Vec<((K, String), V)> = Vec::deserialize(deserializer)?;
         Ok(entries.into_iter().collect())
     }
 }
@@ -126,6 +131,9 @@ pub struct PendingXref {
     pub domain: String,
     /// Role name within the domain (`"ref"`, `"doc"`, `"term"`, `"dir"`, ...).
     pub reftype: String,
+    /// Active ``.. program::`` context for standard-domain option roles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// The raw cross-reference target text.
     pub target: String,
     /// Explicit title given via the `` `Title <target>` `` phrase form.
@@ -358,6 +366,7 @@ mod tests {
     #[test]
     fn dangling_warning_text() {
         let xref = PendingXref {
+            program: None,
             domain: "std".into(),
             reftype: "ref".into(),
             target: "missing".into(),

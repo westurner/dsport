@@ -2332,6 +2332,11 @@ impl BuildEnvironment {
                 .note_object("event", event, docname, labelid);
         }
 
+        for (program, option, labelid) in scan::scan_program_options(source) {
+            self.std_domain
+                .note_program_option(program.as_deref(), option, docname, labelid);
+        }
+
         for (objtype, name) in scan::scan_rst_domain_objects(source) {
             // Mirrors real Sphinx's `make_id(env, document, objtype, name)`
             // anchor scheme (e.g. `directive-toctree`, `role-ref`), not a
@@ -2447,6 +2452,9 @@ impl BuildEnvironment {
                                 xref.explicit_title.is_some(),
                             )
                         }),
+                    "std" if xref.reftype == "option" => self
+                        .std_domain
+                        .resolve_option_xref(xref.program.as_deref(), &xref.target),
                     "std" => self.std_domain.resolve_xref_explicit(
                         self,
                         docname,
@@ -2846,7 +2854,7 @@ impl BuildEnvironment {
         use crate::util_osutil::relative_uri;
 
         const KNOWN_STD_REFTYPES: &[&str] = &[
-            "ref", "doc", "term", "numref", "keyword", "confval", "event", "any",
+            "ref", "doc", "term", "numref", "keyword", "confval", "event", "option", "any",
         ];
         const KNOWN_RST_REFTYPES: &[&str] = &["dir", "role"];
 
@@ -3047,14 +3055,20 @@ impl BuildEnvironment {
             // `domain` is `"std"` for a bare std-domain reftype
             // (`Inline{classes: "ref"}`), `"rst"` for a domain-prefixed one,
             // or explicitly stored on a `NodeKind::PendingXref`.
-            let (is_pending_xref, domain, reftype, raw_target, explicit_title) = match &tree
-                .node(id)
-                .kind
+            let (
+                is_pending_xref,
+                domain,
+                reftype,
+                raw_target,
+                explicit_title,
+                program,
+            ) = match &tree.node(id).kind
             {
                 NodeKind::PendingXref {
                     reftype,
                     reftarget,
                     refdomain,
+                    refprogram,
                     refexplicit,
                     ..
                 } => {
@@ -3065,7 +3079,14 @@ impl BuildEnvironment {
                     } else {
                         refdomain.clone()
                     };
-                    (true, dom, reftype.clone(), reftarget.clone(), exp_title)
+                    (
+                        true,
+                        dom,
+                        reftype.clone(),
+                        reftarget.clone(),
+                        exp_title,
+                        refprogram.clone(),
+                    )
                 }
                 NodeKind::Inline { classes } if KNOWN_STD_REFTYPES.contains(&classes.as_str()) => {
                     let content = flatten_text(tree, id);
@@ -3076,6 +3097,7 @@ impl BuildEnvironment {
                         classes.clone(),
                         raw_target,
                         explicit_title,
+                        None,
                     )
                 }
                 NodeKind::Inline { classes }
@@ -3090,6 +3112,7 @@ impl BuildEnvironment {
                         "event".to_string(),
                         raw_target,
                         explicit_title,
+                        None,
                     )
                 }
                 NodeKind::Inline { classes } => match classes.split_once(':') {
@@ -3103,6 +3126,7 @@ impl BuildEnvironment {
                             rt.to_string(),
                             raw_target,
                             explicit_title,
+                            None,
                         )
                     }
                     Some((dom, rt)) => {
@@ -3115,6 +3139,7 @@ impl BuildEnvironment {
                             rt.to_string(),
                             raw_target,
                             explicit_title,
+                            None,
                         )
                     }
                     _ => continue,
@@ -3230,6 +3255,9 @@ impl BuildEnvironment {
                 };
 
             let resolved = match domain.as_str() {
+                "std" if reftype == "option" => self
+                    .std_domain
+                    .resolve_option_xref(program.as_deref(), &target),
                 "std" | "" if reftype == "any" => self
                     .c_domain
                     .resolve_xref(self, docname, &reftype, &target)
@@ -6354,6 +6382,7 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
                             reftarget: field_type.clone(),
                             refdoc: String::new(),
                             refdomain: "py".into(),
+                            refprogram: None,
                             refexplicit: false,
                             warn_missing: true,
                         },
@@ -8851,6 +8880,7 @@ chapters:
                     domain: "std".into(),
                     reftype: "ref".into(),
                     target: "target".into(),
+                    program: None,
                     explicit_title: Some("Custom title".into()),
                     line: 1,
                     shorten: false,
@@ -8859,6 +8889,7 @@ chapters:
                     domain: "std".into(),
                     reftype: "ref".into(),
                     target: "pkg.target".into(),
+                    program: None,
                     explicit_title: None,
                     line: 2,
                     shorten: true,
@@ -8867,6 +8898,7 @@ chapters:
                     domain: "std".into(),
                     reftype: "ref".into(),
                     target: "pkg.missing".into(),
+                    program: None,
                     explicit_title: None,
                     line: 3,
                     shorten: true,
@@ -8875,6 +8907,7 @@ chapters:
                     domain: "unknown".into(),
                     reftype: "ref".into(),
                     target: "missing".into(),
+                    program: None,
                     explicit_title: None,
                     line: 4,
                     shorten: false,
@@ -8989,6 +9022,7 @@ chapters:
                     reftarget: target.into(),
                     refdoc: "index".into(),
                     refdomain: String::new(),
+                    refprogram: None,
                     refexplicit: explicit,
                     warn_missing: false,
                 },

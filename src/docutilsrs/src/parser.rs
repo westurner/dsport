@@ -4687,7 +4687,7 @@ fn normalize_confval_id(name: &str) -> String {
     out
 }
 
-fn command_option_id(program: Option<&str>, option: &str) -> String {
+pub fn command_option_id(program: Option<&str>, option: &str) -> String {
     let option = option.trim().split(['=', ' ']).next().unwrap_or(option);
     let prefix = program
         .map(|program| format!("cmdoption-{program}"))
@@ -5925,6 +5925,7 @@ fn emit_role(
                     reftarget: target,
                     refdoc: String::new(),
                     refdomain: domain,
+                    refprogram: ctx.current_program.clone(),
                     refexplicit,
                     warn_missing: true,
                 },

@@ -328,6 +328,30 @@ fn resolve_xref_nodes_resolves_doc_pending_xref() {
 }
 
 #[test]
+fn resolve_xref_nodes_resolves_program_option_alias() {
+    let (_src, _dt, mut env) = make_disk_env(&[(
+        "index",
+        "Options\n=======\n\n.. program:: sphinx-apidoc\n\n.. option:: -F, --full\n\n   Generate a full project.\n\nSee :option:`--full`.\n",
+    )]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let html = docutilsrs::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(
+        html.contains(
+            "<a class=\"reference internal\" href=\"#cmdoption-sphinx-apidoc-F\"><span class=\"std std-option\">--full</span></a>"
+        ),
+        "HTML output: {html}"
+    );
+}
+
+#[test]
 fn read_all_persists_resolved_pending_xrefs() {
     let (_src, _dt, mut env) = make_disk_env(&[
         ("index", "Welcome\n=======\n\nSee :doc:`about`.\n"),

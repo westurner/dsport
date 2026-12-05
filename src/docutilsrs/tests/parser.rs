@@ -991,6 +991,23 @@ fn sphinx_configuration_label_remains_section_anchor() {
 }
 
 #[test]
+fn section_ids_use_visible_inline_title_text() {
+    let source = "The :code:`\\\\sphinxbox` command\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n";
+    let tree = parse_rst_for_sphinx(source, "latex", TitlePromotion::Preserve, true);
+    let section_id = (0..tree.nodes_len()).find_map(|id| match &tree.node(id).kind {
+        NodeKind::Section { ids, .. } => Some(ids.clone()),
+        _ => None,
+    });
+
+    assert_eq!(
+        section_id.as_deref(),
+        Some("the-sphinxbox-command"),
+        "tree:\n{}",
+        pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn sphinx_module_directive_emits_only_its_module_anchor() {
     let tree =
         parse_rst(".. module:: sphinx.builders\n   :synopsis: Built-in builders\n\nBody text.\n");

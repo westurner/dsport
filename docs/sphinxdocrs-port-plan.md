@@ -149,8 +149,8 @@ a new coverage report yet.
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
 visible text, link destinations, and heading/anchor IDs. The latest fresh
-comparison reports 131 shared pages, 99.65% visible-text overlap, 98.30% link
-overlap, and 98.32% heading/anchor overlap. Duplicate named external targets
+comparison reports 131 shared pages, 99.65% visible-text overlap, 98.33% link
+overlap, and 98.41% heading/anchor overlap. Duplicate named external targets
 now consume generated IDs in source order, improving link overlap from 98.25%.
 The generated-title alias on `usage/configuration.html` now matches: both
 Python and Rust emit `section#cpp-config` plus `span#id5`, and the mismatch no
@@ -191,9 +191,9 @@ comparisons before broad rebuilds:
   external targets now consume IDs in traversal order, so the footnote
   references and definitions on `usage/restructuredtext/directives.html`
   match Python. Reconcile the remaining generated-title alias mismatch on
-  `module-latex` and `the-sphinxbox-command`, plus case-sensitive
-  `sphinx-apidoc` command-option IDs. The `usage/configuration.html`
-  section/title alias now matches. Trace each remaining mismatch to its source
+  `module-latex` plus case-sensitive `sphinx-apidoc` command-option IDs. The
+  `usage/configuration.html` section/title alias and `the-sphinxbox-command`
+  alias now match Python. Trace each remaining mismatch to its source
   directive/target and preserve aliases where Sphinx emits both a module and
   title anchor. Do not key behavior to page names.
 3. **Visible text.** Use the comparator's per-page token counts and aligned
@@ -221,11 +221,13 @@ remain unchanged. Duplicate named external targets now receive Docutils-style
 generated IDs in source order. The `usage/restructuredtext/directives.html`
 footnote reference and definition IDs match Python. The `:rfc:` role now uses
 the configured base URL and preserves section fragments. A fresh whole-tree
-diagnostic reports 131 shared pages at 99.65% text, 98.30% links, and 98.32%
+diagnostic reports 131 shared pages at 99.65% text, 98.33% links, and 98.41%
 anchors; this remains below the strict 100% gate. The section/title alias on
 `usage/configuration.html` now matches Python (`section#cpp-config` plus
-`span#id5`). Bare alternate RST directive signatures such as `automethod` now
-register as cross-reference targets. C++
+`span#id5`). Generated section IDs now use parsed inline title text, fixing
+the role-derived `the-sphinxbox-command` anchor on `latex.html`. Bare
+alternate RST directive signatures such as `automethod` now register as
+cross-reference targets. C++
 arbitrary overload references select the first declaration, while full
 function signatures resolve to their matching overload anchors. Both `:cpp:expr:` and
 `:cpp:texpr:` now link each resolvable identifier, matching the upstream C++

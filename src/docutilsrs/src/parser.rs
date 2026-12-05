@@ -4051,17 +4051,23 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                 classes,
                 children,
             } => {
-                let ids = normalize_id(&title);
                 let sec = tree.append(
                     parent,
                     NodeKind::Section {
-                        ids: ids.clone(),
+                        ids: String::new(),
                         names: title.to_ascii_lowercase(),
                         classes,
                     },
                 );
                 let t = tree.append(sec, NodeKind::Title);
                 parse_inline(tree, t, ctx, &title);
+                let ids = normalize_id(&inline_text(tree, t));
+                if let NodeKind::Section {
+                    ids: section_ids, ..
+                } = &mut tree.node_mut(sec).kind
+                {
+                    *section_ids = ids;
+                }
                 for b in children.into_iter().rev() {
                     tasks.push((sec, b));
                 }
@@ -4644,6 +4650,23 @@ fn normalize_id(name: &str) -> String {
         out.pop();
     }
     out
+}
+
+fn inline_text(tree: &Doctree, id: NodeId) -> String {
+    let mut text = String::new();
+    let mut pending = vec![id];
+    while let Some(node_id) = pending.pop() {
+        let node = tree.node(node_id);
+        match &node.kind {
+            NodeKind::Text(value) | NodeKind::Math { latex: value } => text.push_str(value),
+            NodeKind::Image {
+                alt: Some(value), ..
+            } => text.push_str(value),
+            _ => {}
+        }
+        pending.extend(node.children.iter().rev().copied());
+    }
+    text
 }
 
 fn normalize_confval_id(name: &str) -> String {

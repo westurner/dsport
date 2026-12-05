@@ -1,5 +1,5 @@
 [
-  {"id":"python-basic","language":"python","source":"def answer():\n    return 42\n","spans":[["k","def"],["w"," "],["nf","answer"],["p","():"],["w","\n"],[null,"    "],["k","return"],[null," "],["mi","42"]]},
+  {"id":"python-basic","language":"python","source":"def answer():\n    return 42\n","spans":[["k","def"],["w"," "],["nf","answer"],["p","():"],[null,"\n    "],["k","return"],[null," "],["mi","42"]]},
   {"id":"javascript-basic","language":"javascript","source":"function answer() { return 42; }\n","spans":[["kd","function"],["w"," "],["nx","answer"],["p","()"],["w"," "],["p","{"],["w"," "],["k","return"],["w"," "],["mf","42"],["p",";"],["w"," "],["p","}"]]},
   {"id":"rust-basic","language":"rust","source":"fn answer() -> i32 { 42 }\n","spans":[["k","fn"],["w"," "],["nf","answer"],["p","()"],["w"," "],["p","->"],["w"," "],["kt","i32"],["w"," "],["p","{"],["w"," "],["mi","42"],["w"," "],["p","}"]]},
   {"id":"json-basic","language":"json","source":"{\"answer\": 42}\n","spans":[["p","{"],["nt","\"answer\""],["p",":"],["w"," "],["mi","42"],["p","}"]]},

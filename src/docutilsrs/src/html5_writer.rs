@@ -1178,9 +1178,12 @@ mod tests {
                 "<section id=\"section\">\n<h1>Section<a class=\"headerlink\" href=\"#section\" title=\"Link to this heading\">¶</a></h1>\n"
             )
         );
-        assert!(rendered.contains(
-            "<div class=\"literal-block-wrapper docutils container\" id=\"id2\"><div class=\"code-block-caption\"><span class=\"caption-text\">example.py</span><a class=\"headerlink\" href=\"#id2\" title=\"Link to this code\">¶</a></div>"
-        ));
+        assert!(
+            rendered.contains(
+                "<div class=\"literal-block-wrapper docutils container\" id=\"id1\"><div class=\"code-block-caption\"><span class=\"caption-text\">example.py</span><a class=\"headerlink\" href=\"#id1\" title=\"Link to this code\">¶</a></div>"
+            ),
+            "{rendered}"
+        );
         assert!(!rendered.contains("<span class=\"n\">caption</span>"));
         assert!(rendered.contains(
             "<div class=\"highlight-python notranslate\"><div class=\"highlight\"><pre>"
@@ -1274,6 +1277,7 @@ mod tests {
                 ids: "rust-type-<report>".into(),
                 sig_text: "rust:struct <Report>".into(),
                 signature_references: Vec::new(),
+                no_contents_entry: false,
                 source_link: None,
             },
         );
@@ -1304,6 +1308,7 @@ mod tests {
                     uri: "https://docs.python.org/3/library/stdtypes.html#str".into(),
                     classes: "reference external".into(),
                 }],
+                no_contents_entry: false,
                 source_link: None,
             },
         );
@@ -1328,6 +1333,7 @@ mod tests {
                 ids: "pkg.Widget.run".into(),
                 sig_text: "run()".into(),
                 signature_references: Vec::new(),
+                no_contents_entry: false,
                 source_link: Some("../_modules/pkg.html#Widget.run".into()),
             },
         );
@@ -1354,6 +1360,7 @@ mod tests {
                 ids: "rust-function-answer".into(),
                 sig_text: "rust:function fn answer() -> i32".into(),
                 signature_references: Vec::new(),
+                no_contents_entry: false,
                 source_link: None,
             },
         );

@@ -114,7 +114,7 @@ fn parse_rst_impl(
         show_docutils_links,
         sphinx_compat,
         unknown_cite_roles_are_errors: sphinx_compat,
-        unknown_cite_roles: Vec::new(),
+        unknown_roles: Vec::new(),
         inline_ref_sites: Vec::new(),
     };
     for block in blocks {
@@ -351,11 +351,49 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
                     }
                 }
             }
-            NodeKind::Section { ids, .. } if !ids.is_empty() => {
+            NodeKind::Section { ids, names, .. } if !ids.is_empty() => {
                 let duplicate = !seen_sections.insert(ids.clone());
                 if duplicate || ids_claimed_by_targets.contains(&ids) {
                     let replacement = allocate_id(reserved, next_id);
-                    if let NodeKind::Section { ids, .. } = &mut tree.node_mut(parent).kind {
+                    let explicit_label = if sphinx_compat {
+                        tree.node(parent)
+                            .children
+                            .first()
+                            .copied()
+                            .and_then(|target| match &tree.node(target).kind {
+                                NodeKind::Target {
+                                    ids,
+                                    names,
+                                    refuri,
+                                    anonymous: false,
+                                } if !ids.is_empty() && !names.is_empty() && refuri.is_empty() => {
+                                    Some((target, ids.clone(), names.clone()))
+                                }
+                                _ => None,
+                            })
+                    } else {
+                        None
+                    };
+                    if let Some((target, label_id, label_name)) = explicit_label {
+                        if let NodeKind::Section {
+                            ids,
+                            names: section_name,
+                            ..
+                        } = &mut tree.node_mut(parent).kind
+                        {
+                            *ids = label_id;
+                            *section_name = label_name.replace("\\ ", " ");
+                        }
+                        if let NodeKind::Target {
+                            ids: target_id,
+                            names: target_name,
+                            ..
+                        } = &mut tree.node_mut(target).kind
+                        {
+                            *target_id = replacement;
+                            *target_name = names.split_whitespace().collect::<Vec<_>>().join("\\ ");
+                        }
+                    } else if let NodeKind::Section { ids, .. } = &mut tree.node_mut(parent).kind {
                         *ids = replacement;
                     }
                 }
@@ -479,7 +517,7 @@ pub struct ParseCtx {
     /// Sphinx treats an unregistered `:cite:` role as a docutils error,
     /// rather than preserving it as generic inline markup.
     pub(crate) unknown_cite_roles_are_errors: bool,
-    pub(crate) unknown_cite_roles: Vec<UnknownCiteRole>,
+    pub(crate) unknown_roles: Vec<UnknownInterpretedRole>,
     /// `(reference_node_id, source_line, name)` for every inline
     /// `Reference` produced; consulted post-resolution to emit
     /// `<problematic>` placeholders and a `system-messages` section for
@@ -487,9 +525,10 @@ pub struct ParseCtx {
     pub(crate) inline_ref_sites: Vec<(NodeId, u32, String)>,
 }
 
-pub(crate) struct UnknownCiteRole {
+pub(crate) struct UnknownInterpretedRole {
     line: u32,
     node_id: NodeId,
+    name: String,
 }
 
 impl ParseCtx {
@@ -3773,7 +3812,7 @@ mod rich_paragraph_tests {
             show_docutils_links: true,
             sphinx_compat: false,
             unknown_cite_roles_are_errors: false,
-            unknown_cite_roles: Vec::new(),
+            unknown_roles: Vec::new(),
             inline_ref_sites: Vec::new(),
         };
         emit_block(
@@ -3818,7 +3857,7 @@ mod rich_paragraph_tests {
             show_docutils_links: true,
             sphinx_compat: false,
             unknown_cite_roles_are_errors: false,
-            unknown_cite_roles: Vec::new(),
+            unknown_roles: Vec::new(),
             inline_ref_sites: Vec::new(),
         };
         emit_block(
@@ -4676,7 +4715,7 @@ pub(crate) fn emit_unresolved_system_messages(tree: &mut Doctree, ctx: &ParseCtx
             }
         }
     }
-    if unresolved.is_empty() && ctx.unknown_cite_roles.is_empty() {
+    if unresolved.is_empty() && ctx.unknown_roles.is_empty() {
         return;
     }
 
@@ -4744,14 +4783,14 @@ pub(crate) fn emit_unresolved_system_messages(tree: &mut Doctree, ctx: &ParseCtx
         order += 1;
         pending.extend(tree.node(node).children.iter().rev().copied());
     }
-    let mut unknown_cite_roles: Vec<_> = ctx.unknown_cite_roles.iter().collect();
-    unknown_cite_roles.sort_by_key(|role| {
+    let mut unknown_roles: Vec<_> = ctx.unknown_roles.iter().collect();
+    unknown_roles.sort_by_key(|role| {
         document_order
             .get(&role.node_id)
             .copied()
             .unwrap_or(usize::MAX)
     });
-    for (index, role) in unknown_cite_roles.into_iter().enumerate() {
+    for (index, role) in unknown_roles.into_iter().enumerate() {
         let system_id = format!("id{}", index * 2 + 1);
         let problematic_id = format!("id{}", index * 2 + 2);
         tree.set_kind(
@@ -4774,7 +4813,10 @@ pub(crate) fn emit_unresolved_system_messages(tree: &mut Doctree, ctx: &ParseCtx
         let paragraph = tree.append(sm, NodeKind::Paragraph);
         tree.append(
             paragraph,
-            NodeKind::Text("Unknown interpreted text role \"cite\".".to_string()),
+            NodeKind::Text(format!(
+                "Unknown interpreted text role \"{}\".",
+                role.name
+            )),
         );
     }
 }
@@ -5664,7 +5706,10 @@ fn emit_role(
     // Resolve language-dependent aliases (`:t:` → `title-reference`) through
     // the registry, mirroring `roles.role()`. An unregistered name is kept
     // as-is and rendered as a generic `<inline>`, as before.
-    let canonical = crate::roles::role(role).unwrap_or_else(|| role.to_lowercase());
+    let registered_role = crate::roles::role(role);
+    let canonical = registered_role
+        .clone()
+        .unwrap_or_else(|| role.to_lowercase());
     if let Some(node_kind) = crate::plugins::invoke_native_role(&canonical, role, content) {
         tree.append(parent, node_kind);
         return;
@@ -5678,9 +5723,26 @@ fn emit_role(
             },
         );
         push_text(tree, node, raw_markup);
-        ctx.unknown_cite_roles.push(UnknownCiteRole {
+        ctx.unknown_roles.push(UnknownInterpretedRole {
             line: ctx.current_line,
             node_id: node,
+            name: canonical,
+        });
+        return;
+    }
+    if ctx.unknown_cite_roles_are_errors && registered_role.is_none() {
+        let node = tree.append(
+            parent,
+            NodeKind::Problematic {
+                ids: String::new(),
+                refid: String::new(),
+            },
+        );
+        push_text(tree, node, raw_markup);
+        ctx.unknown_roles.push(UnknownInterpretedRole {
+            line: ctx.current_line,
+            node_id: node,
+            name: canonical,
         });
         return;
     }

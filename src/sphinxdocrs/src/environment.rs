@@ -918,6 +918,7 @@ impl BuildEnvironment {
             let markdown = nbconvertrs::notebook_to_markdown(&notebook);
             let mut options = myst_md_rs::DoctreeOptions::default();
             options.source_root = Some(self.srcdir.clone());
+            options.sphinx_eval_rst = true;
             return Ok(myst_md_rs::parse_to_doctree_with_registered_roles(
                 &markdown,
                 path.to_string_lossy().into_owned(),
@@ -938,6 +939,7 @@ impl BuildEnvironment {
             "myst" | "markdown" => {
                 let mut options = myst_md_rs::DoctreeOptions::default();
                 options.source_root = Some(self.srcdir.clone());
+                options.sphinx_eval_rst = true;
                 Ok(myst_md_rs::parse_to_doctree_with_registered_roles(
                     source,
                     path.to_string_lossy().into_owned(),
@@ -2181,17 +2183,29 @@ impl BuildEnvironment {
         let mut language = self.config.highlight_language();
         let mut output = Vec::new();
         let mut changed = false;
+        let lines = source.split('\n').collect::<Vec<_>>();
+        let mut index = 0;
+        let indented_block_end = |mut index: usize, base_indent: usize| {
+            while index < lines.len() {
+                let line = lines[index];
+                if !line.trim().is_empty() {
+                    let indent = line.len() - line.trim_start().len();
+                    if indent <= base_indent {
+                        break;
+                    }
+                }
+                index += 1;
+            }
+            index
+        };
 
-        for line in source.lines() {
+        while index < lines.len() {
+            let line = lines[index];
             let trimmed = line.trim_start();
             let indent = line.len() - trimmed.len();
-            if indent > 0
-                && (trimmed.starts_with(".. highlight::")
-                    || ["code", "code-block", "sourcecode"]
-                        .iter()
-                        .any(|name| trimmed.starts_with(&format!(".. {name}::"))))
-            {
+            if indent > 0 && trimmed.starts_with(".. highlight::") {
                 output.push(line.to_string());
+                index += 1;
                 continue;
             }
             if let Some(rest) = trimmed.strip_prefix(".. highlight::") {
@@ -2201,6 +2215,7 @@ impl BuildEnvironment {
                 }
                 output.push(line.to_string());
                 changed = true;
+                index += 1;
                 continue;
             }
 
@@ -2210,21 +2225,64 @@ impl BuildEnvironment {
             if let Some(name) = directive {
                 let prefix = format!(".. {name}::");
                 let args = trimmed[prefix.len()..].trim();
-                if args.is_empty() && !language.is_empty() && language != "none" {
+                if indent == 0 && args.is_empty() && !language.is_empty() && language != "none" {
                     let prefix_indent = &line[..line.len() - trimmed.len()];
                     output.push(format!("{prefix_indent}{prefix} {language}"));
                     changed = true;
-                    continue;
+                } else {
+                    output.push(line.to_string());
+                }
+                let end = indented_block_end(index + 1, indent);
+                output.extend(lines[index + 1..end].iter().map(|line| line.to_string()));
+                index = end;
+                continue;
+            }
+
+            let marker = trimmed.trim_end();
+            if language != "none"
+                && !language.is_empty()
+                && !marker.starts_with(".. ")
+                && marker.ends_with("::")
+            {
+                let mut body_start = index + 1;
+                while body_start < lines.len() && lines[body_start].trim().is_empty() {
+                    body_start += 1;
+                }
+                if body_start < lines.len() {
+                    let body_indent =
+                        lines[body_start].len() - lines[body_start].trim_start().len();
+                    if body_indent > indent {
+                        let paragraph = marker.strip_suffix("::").unwrap_or(marker);
+                        if paragraph.trim().is_empty() {
+                            output.push(line[..indent].to_string());
+                        } else {
+                            output.push(format!("{}{}:", &line[..indent], paragraph.trim_end()));
+                        }
+                        output.extend(
+                            lines[index + 1..body_start]
+                                .iter()
+                                .map(|line| line.to_string()),
+                        );
+                        output.push(format!("{}.. code-block:: {language}", &line[..indent]));
+                        output.push(String::new());
+
+                        index = indented_block_end(body_start, indent);
+                        output.extend(lines[body_start..index].iter().map(|line| line.to_string()));
+                        changed = true;
+                        continue;
+                    }
                 }
             }
+
             output.push(line.to_string());
+            index += 1;
         }
 
         if !changed {
             return None;
         }
         let mut rewritten = output.join("\n");
-        if source.ends_with('\n') {
+        if source.ends_with('\n') && !rewritten.ends_with('\n') {
             rewritten.push('\n');
         }
         Some(rewritten)

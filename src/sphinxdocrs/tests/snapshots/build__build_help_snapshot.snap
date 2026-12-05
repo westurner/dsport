@@ -16,6 +16,9 @@ Options:
   -j, --jobs <N>                  run in parallel with N processes, when possible. 'auto' uses the number of CPU cores [default: 1]
   -a, --write-all                 write all files (default: only write new and changed files)
   -E, --fresh-env                 don't use a saved environment, always read all files
+      --stat                      print diffstat for generated output files changed by this build
+      --diff                      print unified diffs for generated output files changed by this build
+      --diff-output <FILE>        write the generated output diff to FILE
   -d, --doctree-dir <PATH>        directory for doctree and environment files (default: OUTPUT_DIR/.doctrees)
   -c, --conf-dir <PATH>           directory for the configuration file (conf.py) (default: SOURCE_DIR)
   -C, --isolated                  use no configuration file, only use settings from -D options

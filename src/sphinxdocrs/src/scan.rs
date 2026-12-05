@@ -8,12 +8,13 @@
 //! 2. Top-level `import X` / `from X import Y` statements, excluding stdlib
 //!    and `sphinx` / `docutils`.
 //!
-//! For each candidate the module is probed with `python3 -c "import <name>"`.
+//! For each candidate the module is probed with the workspace Python interpreter.
 //!
 //! In addition, common dependency files (`requirements.txt`, `pyproject.toml`,
 //! `setup.py`, …) are located by walking from the docs root up toward the
 //! supplied project root.
 
+use crate::cli::io::python_executable;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -285,9 +286,9 @@ pub fn parse_conf_third_party_imports(conf_py: &Path) -> Vec<String> {
 
 // ── importability check ───────────────────────────────────────────────────────
 
-/// Return `true` if `module` is importable by the current `python3`.
+/// Return `true` if `module` is importable by the workspace's Python interpreter.
 pub fn python_module_importable(module: &str) -> bool {
-    Command::new("python3")
+    Command::new(python_executable())
         // Cargo runs integration tests from the package root, where the
         // local `locale` module can shadow Python's standard-library module.
         .current_dir(std::env::temp_dir())

@@ -40,13 +40,19 @@ fn extracts_list_definition_field_and_image_messages() {
         .build_all(src.path(), out.path(), &env)
         .unwrap();
     let pot = std::fs::read_to_string(out.path().join("index.pot")).unwrap();
-    for message in ["List item.", "Field", "Field value.", "Image description."] {
+    for message in [
+        "List item.",
+        "Term",
+        "Definition text.",
+        "Field",
+        "Field value.",
+        "Image description.",
+    ] {
         assert!(
             pot.contains(&format!("msgid \"{message}\"")),
             "missing {message}"
         );
     }
-    assert!(pot.contains("msgid \"Term\\n  Definition text.\""));
 }
 
 #[test]

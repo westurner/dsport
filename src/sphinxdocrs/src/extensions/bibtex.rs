@@ -1176,7 +1176,7 @@ Escaped\ whitespace stays joined.
 .. bibliography::
 
 See :footcite:t:`1987:nelson` for an introduction to non-standard analysis.
-Non-standard analysis is fun\ :footcite:p:`1987:nelson`.
+Non-standard analysis is fun :footcite:p:`1987:nelson`.
 
 .. footbibliography::"#,
             "index",

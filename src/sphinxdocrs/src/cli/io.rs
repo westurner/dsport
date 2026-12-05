@@ -5,7 +5,7 @@
 //! filesystem. Production `main()` fns wire the `Real*` impls.
 
 use std::io::{self, BufRead};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 // ── Terminal ────────────────────────────────────────────────────────────────
@@ -235,6 +235,27 @@ pub(crate) fn python_main_import_code(mod_path: &str) -> String {
     )
 }
 
+pub(crate) fn python_executable() -> PathBuf {
+    let venv_python = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sphinxdocrs should be inside src")
+        .join(".venv")
+        .join(if cfg!(windows) {
+            "Scripts/python.exe"
+        } else {
+            "bin/python"
+        });
+    if venv_python.is_file() {
+        venv_python
+    } else {
+        if cfg!(windows) {
+            "python".into()
+        } else {
+            "python3".into()
+        }
+    }
+}
+
 /// Run the upstream Python entry-point for `mod_path` (e.g.
 /// `"sphinx.cmd.quickstart"`) with the given `argv`, forwarding its
 /// exit code. Strips `--use-python-impl` from `argv` before forwarding.
@@ -244,7 +265,7 @@ pub fn run_python_impl(mod_path: &str, argv: &[String]) -> ! {
         .filter(|a| a.as_str() != "--use-python-impl")
         .collect();
     let py_code = format!("{}; sys.exit(main())", python_main_import_code(mod_path));
-    let status = std::process::Command::new("python")
+    let status = std::process::Command::new(python_executable())
         .arg("-c")
         .arg(&py_code)
         .args(&filtered)
@@ -376,7 +397,7 @@ mod tests {
 
     #[test]
     fn python_fallback_imports_sphinx_with_stdlib_locale_from_crate_root() {
-        let output = std::process::Command::new("python")
+        let output = std::process::Command::new(python_executable())
             .arg("-c")
             .arg(python_main_import_code("sphinx.cmd.build"))
             .current_dir(env!("CARGO_MANIFEST_DIR"))

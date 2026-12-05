@@ -24,6 +24,8 @@ pub struct DoctreeOptions {
     pub enable_gfm: bool,
     pub enable_definition_lists: bool,
     pub enable_table_spans: bool,
+    /// Parse embedded rST with Sphinx-compatible diagnostics and transforms.
+    pub sphinx_eval_rst: bool,
     pub substitutions: BTreeMap<String, String>,
     /// Root directory that MyST include directives may read from.
     pub source_root: Option<PathBuf>,
@@ -40,6 +42,7 @@ impl Default for DoctreeOptions {
             enable_gfm: true,
             enable_definition_lists: true,
             enable_table_spans: true,
+            sphinx_eval_rst: false,
             substitutions: BTreeMap::new(),
             source_root: None,
         }
@@ -835,7 +838,16 @@ fn end_tag(
                 CodeKind::Directive { name, .. } if name == "eval-rst" => {
                     let source_line = tree.node(id).line.unwrap_or(0);
                     tree.detach(id);
-                    let included = docutilsrs::parse_rst_with_source(&body, "<eval-rst>");
+                    let included = if options.sphinx_eval_rst {
+                        docutilsrs::parse_rst_for_sphinx(
+                            &body,
+                            "<eval-rst>",
+                            docutilsrs::TitlePromotion::Preserve,
+                            true,
+                        )
+                    } else {
+                        docutilsrs::parse_rst_with_source(&body, "<eval-rst>")
+                    };
                     clone_children_with_line_offset(
                         &included,
                         included.root(),

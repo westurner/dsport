@@ -149,12 +149,12 @@ a new coverage report yet.
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
 visible text, link destinations, and heading/anchor IDs. The latest fresh
-comparison reports 131 shared pages, 99.65% visible-text overlap, 98.29% link
-overlap, and 98.28% heading/anchor overlap. Duplicate named external targets
+comparison reports 131 shared pages, 99.65% visible-text overlap, 98.30% link
+overlap, and 98.32% heading/anchor overlap. Duplicate named external targets
 now consume generated IDs in source order, improving link overlap from 98.25%.
-The generated-title alias on `usage/configuration.html` remains mismatched:
-Python emits `section#cpp-config` plus `span#id5`, while Rust emits
-`section#id5` plus `span#cpp-config`. Earlier verified builds advanced
+The generated-title alias on `usage/configuration.html` now matches: both
+Python and Rust emit `section#cpp-config` plus `span#id5`, and the mismatch no
+longer appears in the anchor-only report. Earlier verified builds advanced
 from 99.50% text, 95.73% links, and 93.26% anchors as case-preserving
 command-option IDs, cached intersphinx lookup, environment-variable IDs, C/C++
 domain resolution, and generated-anchor handling landed. This remains an
@@ -191,11 +191,11 @@ comparisons before broad rebuilds:
   external targets now consume IDs in traversal order, so the footnote
   references and definitions on `usage/restructuredtext/directives.html`
   match Python. Reconcile the remaining generated-title alias mismatch on
-  `usage/configuration.html`, `module-latex`, and
-  `the-sphinxbox-command`, plus case-sensitive `sphinx-apidoc` command-option
-  IDs. Trace each mismatch to its source directive/target and preserve aliases
-  where Sphinx emits both a module and title anchor. Do not key behavior to
-  page names.
+  `module-latex` and `the-sphinxbox-command`, plus case-sensitive
+  `sphinx-apidoc` command-option IDs. The `usage/configuration.html`
+  section/title alias now matches. Trace each remaining mismatch to its source
+  directive/target and preserve aliases where Sphinx emits both a module and
+  title anchor. Do not key behavior to page names.
 3. **Visible text.** Use the comparator's per-page token counts and aligned
   token spans, beginning with C++ (2,810 Python vs. 3,013 Rust tokens), then
   C (1,389 vs. 1,450), autodoc (6,277 vs. 6,068), and the largest remaining
@@ -221,11 +221,11 @@ remain unchanged. Duplicate named external targets now receive Docutils-style
 generated IDs in source order. The `usage/restructuredtext/directives.html`
 footnote reference and definition IDs match Python. The `:rfc:` role now uses
 the configured base URL and preserves section fragments. A fresh whole-tree
-diagnostic reports 131 shared pages at 99.65% text, 98.29% links, and 98.28%
-anchors; this remains below the strict 100% gate. The remaining title-anchor
-case on `usage/configuration.html` reverses the Python section/alias placement
-(`section#cpp-config` plus `span#id5`). Bare alternate RST directive
-signatures such as `automethod` now register as cross-reference targets. C++
+diagnostic reports 131 shared pages at 99.65% text, 98.30% links, and 98.32%
+anchors; this remains below the strict 100% gate. The section/title alias on
+`usage/configuration.html` now matches Python (`section#cpp-config` plus
+`span#id5`). Bare alternate RST directive signatures such as `automethod` now
+register as cross-reference targets. C++
 arbitrary overload references select the first declaration, while full
 function signatures resolve to their matching overload anchors. Both `:cpp:expr:` and
 `:cpp:texpr:` now link each resolvable identifier, matching the upstream C++
@@ -234,8 +234,9 @@ continuations now resolve, restoring the NumPy links on `napoleon.html`.
 Quoted forward-reference types in autodoc signatures now resolve through
 cached inventories, closing the `builtins.int` gap. Canonical Python type
 aliases and typed parameter docfields now resolve `builtins.str` links on
-`usage/domains/python.html`. Remaining gaps include generated/title anchors
-and other C/C++ declarations that require the deferred H3f parser. The
+`usage/domains/python.html`. Remaining gaps include other generated
+section/object anchors and C/C++ declarations that require the deferred H3f
+parser. The
 `usage/domains/cpp.html` gap includes generic declaration labels and extra
 option-field content, so it requires the deferred H3f C++ domain parser rather
 than token-level cleanup.

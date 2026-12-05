@@ -893,6 +893,104 @@ fn sphinx_named_external_targets_reserve_section_ids() {
 }
 
 #[test]
+fn sphinx_duplicate_section_preserves_explicit_label_anchor() {
+    let source = "\
+Root
+====
+
+Options
+-------
+
+.. _second-options:
+
+Options
+-------
+
+See second-options_ and Options_.
+";
+    let tree = parse_rst_for_sphinx(source, "index", TitlePromotion::Preserve, true);
+    let section_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Section { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let target_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Target { ids, names, .. } if !names.is_empty() => {
+                Some((names.clone(), ids.clone()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        section_ids,
+        ["root", "options", "second-options"]
+    );
+    assert_eq!(target_ids, [("options".to_string(), "id1".to_string())]);
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Section { ids, names, .. }
+            if ids == "second-options" && names == "second-options"
+    )));
+
+    let html = html5(&tree, &Default::default(), &Default::default());
+    assert!(html.contains("<section id=\"second-options\">"));
+    assert!(html.contains("<span id=\"id1\"></span>"));
+    assert!(html.contains("href=\"#second-options\""));
+    assert!(html.contains("href=\"#id1\""));
+    assert!(!html.contains("<section id=\"id1\">"));
+    assert!(!html.contains("<span id=\"second-options\"></span>"));
+}
+
+#[test]
+fn sphinx_configuration_label_remains_section_anchor() {
+    let source = format!(
+        "{}\n\nSee cpp-config_.\n",
+        include_str!("../../sphinx/doc/usage/configuration.rst")
+    );
+    let tree = parse_rst_for_sphinx(&source, "usage/configuration", TitlePromotion::Preserve, true);
+    let sections = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Section { ids, names, .. } => Some((id, ids.clone(), names.clone())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let section = sections
+        .iter()
+        .find(|(_, ids, _)| ids == "cpp-config")
+        .map(|(id, _, _)| *id)
+        .unwrap_or_else(|| panic!("C++ configuration section not parsed: {sections:?}"));
+    let section_id = match &tree.node(section).kind {
+        NodeKind::Section { ids, names, .. } => {
+            assert_eq!(names, "cpp-config");
+            ids.clone()
+        }
+        _ => unreachable!(),
+    };
+    let title_alias = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::Target { ids, names, .. }
+                if names.replace("\\ ", " ") == "options for the c++ domain" =>
+            {
+                Some(ids.clone())
+            }
+            _ => None,
+        })
+        .expect("section title should retain its generated alias");
+
+    assert_eq!(section_id, "cpp-config");
+    assert!(title_alias.starts_with("id"));
+
+    let html = html5(&tree, &Default::default(), &Default::default());
+    assert!(html.contains("<section id=\"cpp-config\">"));
+    assert!(html.contains(&format!("<span id=\"{title_alias}\"></span>")));
+    assert!(html.contains("href=\"#cpp-config\">cpp-config</a>"));
+    assert!(!html.contains("<span id=\"cpp-config\"></span>"));
+}
+
+#[test]
 fn sphinx_module_directive_emits_only_its_module_anchor() {
     let tree =
         parse_rst(".. module:: sphinx.builders\n   :synopsis: Built-in builders\n\nBody text.\n");

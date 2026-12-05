@@ -162,6 +162,35 @@ fn line_wrapped_phrase_reference_matches_normalized_target_name() {
 }
 
 #[test]
+fn explicit_title_phrase_references_resolve_indirect_named_targets() {
+    let tree = parse_rst(
+        "See `info field <info-field-lists_>`__ and `Docutils <docutils-target_>`_.\n\n\
+         .. _info-field-lists:\n\n\
+         Info field lists\n----------------\n\n\
+         .. _docutils-target: https://example.test/docutils",
+    );
+
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference {
+            name,
+            refuri,
+            anonymous: false,
+            ..
+        } if name == "info-field-lists" && refuri == "#info-field-lists"
+    )), "{}", pseudo_xml(&tree));
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference {
+            name,
+            refuri,
+            anonymous: false,
+            ..
+        } if name == "docutils-target" && refuri == "https://example.test/docutils"
+    )), "{}", pseudo_xml(&tree));
+}
+
+#[test]
 fn list_table_cell_target_resolves_sibling_phrase_reference() {
     let source = ".. list-table::\n\n   * - `sphinxcontrib-websupport`_\n       .. _sphinxcontrib-websupport: https://example.test/websupport\n";
     let tree = parse_rst(source);

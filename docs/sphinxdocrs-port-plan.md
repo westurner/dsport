@@ -149,7 +149,7 @@ a new coverage report yet.
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
 visible text, link destinations, and heading/anchor IDs. The latest fresh
-comparison reports 131 shared pages, 99.66% visible-text overlap, 98.52% link
+comparison reports 131 shared pages, 99.66% visible-text overlap, 98.58% link
 overlap, and 98.57% heading/anchor overlap. Duplicate named external targets
 now consume generated IDs in source order, improving link overlap from 98.25%.
 Program-scoped `:option:` references now resolve aliases to their primary,
@@ -158,6 +158,9 @@ longer a Python-only link destination.
 Nested `rst:directive:option` definitions and continuation aliases are now
 registered under their directive names; `:rst:dir:` references such as
 `doctest:no-trim-doctest-flags` resolve to the matching alias anchor.
+Explicit-title phrase references to named targets ending in `_` or `__` now
+resolve through local section anchors or external target URIs; both the
+`info-field-lists_` and `classarguments_` link gaps are closed.
 The generated-title alias on `usage/configuration.html` now matches: both
 Python and Rust emit `section#cpp-config` plus `span#id5`, and the mismatch no
 longer appears in the anchor-only report. Earlier verified builds advanced
@@ -228,7 +231,7 @@ remain unchanged. Duplicate named external targets now receive Docutils-style
 generated IDs in source order. The `usage/restructuredtext/directives.html`
 footnote reference and definition IDs match Python. The `:rfc:` role now uses
 the configured base URL and preserves section fragments. A fresh whole-tree
-diagnostic reports 131 shared pages at 99.66% text, 98.52% links, and 98.57%
+diagnostic reports 131 shared pages at 99.66% text, 98.58% links, and 98.57%
 anchors; this remains below the strict 100% gate. The section/title alias on
 `usage/configuration.html` now matches Python (`section#cpp-config` plus
 `span#id5`). Generated section IDs now use parsed inline title text, fixing
@@ -237,6 +240,9 @@ alternate RST directive signatures such as `automethod` now register as
 cross-reference targets. Nested `rst:directive:option` definitions and
 continuation aliases now register under their directive names, resolving
 `:rst:dir:` references such as `doctest:no-trim-doctest-flags` to their anchors.
+Explicit-title indirect phrase references ending in `_` or `__` now follow
+named targets to local section anchors or external target URIs, closing the
+`info-field-lists_` and `classarguments_` link discrepancies.
 C++
 arbitrary overload references select the first declaration, while full
 function signatures resolve to their matching overload anchors. Both `:cpp:expr:` and

@@ -5176,6 +5176,22 @@ fn apply_footnote_backrefs(
 }
 
 fn collect_targets(tree: &Doctree, id: NodeId, out: &mut HashMap<String, String>) {
+    let children = tree.node(id).children.clone();
+    let section_label = match &tree.node(id).kind {
+        NodeKind::Section { ids, .. } if !ids.is_empty() => {
+            let key = normalize_reference_name(ids);
+            let is_explicit_label = children.iter().any(|child| match &tree.node(*child).kind {
+                NodeKind::Target {
+                    names,
+                    anonymous: false,
+                    ..
+                } => normalize_reference_name(&names.replace("\\ ", " ")) == key,
+                _ => false,
+            });
+            is_explicit_label.then(|| (key, format!("#{ids}")))
+        }
+        _ => None,
+    };
     match &tree.node(id).kind {
         NodeKind::Target {
             ids,
@@ -5204,9 +5220,11 @@ fn collect_targets(tree: &Doctree, id: NodeId, out: &mut HashMap<String, String>
         }
         _ => {}
     }
-    let children = tree.node(id).children.clone();
     for c in children {
         collect_targets(tree, c, out);
+    }
+    if let Some((name, uri)) = section_label {
+        out.insert(name, uri);
     }
 }
 
@@ -5623,24 +5641,37 @@ fn parse_inline(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, raw: &st
             if cursor > text_start {
                 push_text(tree, parent, &text[text_start..cursor]);
             }
-            let refuri = embedded_uri.clone().unwrap_or_default();
+            let indirect_target = embedded_uri
+                .as_deref()
+                .and_then(|uri| uri.strip_suffix('_'))
+                .filter(|target| !target.is_empty())
+                .map(str::to_string);
+            let reference_name = indirect_target
+                .clone()
+                .unwrap_or_else(|| name.clone());
+            let reference_anonymous = anonymous && indirect_target.is_none();
+            let refuri = if indirect_target.is_some() {
+                String::new()
+            } else {
+                embedded_uri.clone().unwrap_or_default()
+            };
             let node = tree.append(
                 parent,
                 NodeKind::Reference {
-                    name: name.clone(),
+                    name: reference_name.clone(),
                     refuri: refuri.clone(),
-                    anonymous,
+                    anonymous: reference_anonymous,
                     classes: String::new(),
                 },
             );
-            if embedded_uri.is_none() && !anonymous {
+            if refuri.is_empty() && !reference_anonymous {
                 ctx.inline_ref_sites
-                    .push((node, ctx.current_line, name.clone()));
+                    .push((node, ctx.current_line, reference_name));
             }
             push_text(tree, node, &name);
             // For embedded URIs (non-anonymous), docutils also emits an
             // implicit Target sibling within the same paragraph.
-            if !anonymous && embedded_uri.is_some() {
+            if !reference_anonymous && embedded_uri.is_some() && indirect_target.is_none() {
                 let ids = normalize_id(&name);
                 let names = if name.contains(' ') {
                     name.split(' ')

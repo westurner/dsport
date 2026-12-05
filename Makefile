@@ -729,8 +729,8 @@ $(foreach pkg,$(OTHERDOCS_PACKAGES),$(eval $(call otherdocs-build-rules,$(pkg)))
 otherdocs-sphinx: otherdocs-sphinx-py otherdocs-sphinx-rs otherdocs-sphinx-diff
 
 otherdocs-sphinx-diff: otherdocs-sphinx-py otherdocs-sphinx-rs
-	python3 tools/sphinx_html_diff.py --python-html src/sphinx/doc/_build_py/html --rust-html src/sphinx/doc/_build_rs/html --source src/sphinx/doc > otherdocs-sphinx-py-rs.diffreport.txt; status=$$?; \
-	ls -al otherdocs-sphinx-py-rs.diffreport.txt ; \
+	python3 tools/sphinx_html_diff.py --python-html src/sphinx/doc/_build_py/html --rust-html src/sphinx/doc/_build_rs/html --source src/sphinx/doc > otherdocs-sphinx-py-rs.diff; status=$$?; \
+	ls -al otherdocs-sphinx-py-rs.diff ; \
 	if test $$status -ne 0; then echo "Sphinx semantic parity check failed"; fi; \
 	#$(MAKE) otherdocs-sphinx-diff-bytes
 	$(MAKE) otherdocs-sphinx-text-diff
@@ -762,7 +762,7 @@ otherdocs-sphinx-bytes: otherdocs-sphinx-py otherdocs-sphinx-rs
 DIFFSTAT = cargo run --quiet --bin diffstat -- --file
 
 otherdocs-sphinx-text-diffstat:
-	${DIFFSTAT} otherdocs-sphinx-py-rs-text.diff --format jsonlines --show-line-ranges #--show-actual-diffs
+	${DIFFSTAT} otherdocs-sphinx-py-rs-text.diff > otherdocs-sphinx-py-rs-text.diffstat
 
 # The Rust package docs use MyST sources, so their two output trees are
 # compared as HTML patches. Sphinx's upstream docs keep the semantic comparator

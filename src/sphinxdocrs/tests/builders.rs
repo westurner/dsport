@@ -369,6 +369,243 @@ fn build_all_rewrites_nested_image_uri_relative_to_the_page() {
 }
 
 #[test]
+fn build_all_expands_image_substitutions_and_copies_the_image() {
+    let src = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let image = src.path().join("_static/themes/alabaster.png");
+    std::fs::create_dir_all(image.parent().unwrap()).unwrap();
+    std::fs::write(&image, b"image").unwrap();
+    std::fs::write(
+        src.path().join("index.rst"),
+        "Themes\n======\n\n.. |alabaster| image:: /_static/themes/alabaster.png\n   :alt: Alabaster theme\n\n|alabaster|\n",
+    )
+    .unwrap();
+    let env = make_env(src.path(), out.path());
+
+    HtmlBuilder::new()
+        .build_all(src.path(), out.path(), &env)
+        .unwrap();
+
+    let html = read_html(out.path(), "index");
+    assert!(html.contains("src=\"_images/alabaster.png\""), "{html}");
+    assert!(out.path().join("_images/alabaster.png").is_file());
+}
+
+#[test]
+fn build_all_resolves_image_extension_wildcards_in_supported_order() {
+    let src = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let static_dir = src.path().join("_static");
+    std::fs::create_dir_all(&static_dir).unwrap();
+    std::fs::write(static_dir.join("diagram.png"), b"png").unwrap();
+    std::fs::write(static_dir.join("diagram.svg"), b"svg").unwrap();
+    std::fs::write(
+        src.path().join("index.rst"),
+        "Diagram\n=======\n\n.. image:: /_static/diagram.*\n",
+    )
+    .unwrap();
+    let env = make_env(src.path(), out.path());
+
+    HtmlBuilder::new()
+        .build_all(src.path(), out.path(), &env)
+        .unwrap();
+
+    let html = read_html(out.path(), "index");
+    assert!(html.contains("src=\"_images/diagram.svg\""), "{html}");
+    assert_eq!(
+        std::fs::read(out.path().join("_images/diagram.svg")).unwrap(),
+        b"svg"
+    );
+    assert!(!out.path().join("_images/diagram.png").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn build_all_renders_external_graphviz_files_and_copies_the_map() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let src = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let diagrams = src.path().join("_static/diagrams");
+    std::fs::create_dir_all(&diagrams).unwrap();
+    let dot_source = "digraph workflow {\n  read -> write;\n}\n";
+    std::fs::write(diagrams.join("workflow.dot"), dot_source).unwrap();
+    let fake_dot = src.path().join("fake-dot");
+    std::fs::write(
+        &fake_dot,
+        "#!/bin/sh\nwaiting=0\nfor arg do\n  if [ \"$waiting\" = 1 ]; then printf 'fake-dot-output' > \"$arg\"; waiting=0; elif [ \"$arg\" = '-o' ]; then waiting=1; fi\ndone\n",
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&fake_dot).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&fake_dot, permissions).unwrap();
+    std::fs::write(
+        src.path().join("index.rst"),
+        "Workflow\n========\n\n.. graphviz:: /_static/diagrams/workflow.dot\n   :caption: Workflow graph\n",
+    )
+    .unwrap();
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "extensions",
+        ConfigVal::List(vec![ConfigVal::Str("sphinx.ext.graphviz".into())]),
+    );
+    config.set(
+        "graphviz_dot",
+        ConfigVal::Str(fake_dot.to_string_lossy().into_owned()),
+    );
+    let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+    let mut env = BuildEnvironment::new(config, project, src.path(), out.path());
+    env.read_all().unwrap();
+
+    HtmlBuilder::new()
+        .build_all(src.path(), out.path(), &env)
+        .unwrap();
+
+    let images = std::fs::read_dir(out.path().join("_images"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    let image = images
+        .iter()
+        .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("png"))
+        .unwrap();
+    let map = image.with_file_name(format!(
+        "{}.map",
+        image.file_name().unwrap().to_string_lossy()
+    ));
+    assert_eq!(std::fs::read(image).unwrap(), b"fake-dot-output");
+    assert_eq!(std::fs::read(map).unwrap(), b"fake-dot-output");
+    let html = read_html(out.path(), "index");
+    assert!(
+        html.contains(&format!(
+            "<div class=\"graphviz\"><img src=\"_images/{}\"",
+            image.file_name().unwrap().to_string_lossy()
+        )),
+        "{html}"
+    );
+    assert!(html.contains("alt=\"digraph workflow"), "{html}");
+    assert!(!html.contains("align=\"None\""), "{html}");
+    assert!(html.contains("Workflow graph"), "{html}");
+}
+
+#[cfg(unix)]
+#[test]
+fn build_all_renders_inheritance_diagrams_from_python_class_hierarchies() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let src = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let fake_dot = src.path().join("fake-dot");
+    std::fs::write(
+        &fake_dot,
+        "#!/bin/sh\nwaiting=0\nfor arg do\n  if [ \"$waiting\" = 1 ]; then case \"$arg\" in *.map) printf '<map id=\"%%3\" name=\"%%3\">\\n</map>\\n' > \"$arg\";; *) printf 'fake-dot-output' > \"$arg\";; esac; waiting=0; elif [ \"$arg\" = '-o' ]; then waiting=1; fi\ndone\n",
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&fake_dot).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&fake_dot, permissions).unwrap();
+    std::fs::write(
+        src.path().join("index.rst"),
+        "Inheritance\n===========\n\n.. inheritance-diagram:: sphinx.ext.inheritance_diagram.InheritanceDiagram\n",
+    )
+    .unwrap();
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "extensions",
+        ConfigVal::List(vec![
+            ConfigVal::Str("sphinx.ext.graphviz".into()),
+            ConfigVal::Str("sphinx.ext.inheritance_diagram".into()),
+        ]),
+    );
+    config.set(
+        "graphviz_dot",
+        ConfigVal::Str(fake_dot.to_string_lossy().into_owned()),
+    );
+    let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+    let mut env = BuildEnvironment::new(config, project, src.path(), out.path());
+    env.read_all().unwrap();
+
+    HtmlBuilder::new()
+        .build_all(src.path(), out.path(), &env)
+        .unwrap();
+
+    let images = std::fs::read_dir(out.path().join("_images"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    assert!(images.iter().any(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("inheritance-") && name.ends_with(".png"))
+    }));
+    let html = read_html(out.path(), "index");
+    assert!(html.contains("Inheritance diagram of"), "{html}");
+    assert!(html.contains("class=\"inheritance graphviz\""), "{html}");
+}
+
+#[test]
+fn build_all_copies_download_role_targets_and_emits_download_links() {
+    let src = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    std::fs::create_dir_all(src.path().join("assets")).unwrap();
+    std::fs::write(src.path().join("assets/example.txt"), b"download contents").unwrap();
+    std::fs::write(
+        src.path().join("index.rst"),
+        "Downloads\n=========\n\nGet the :download:`example file <assets/example.txt>`.\n",
+    )
+    .unwrap();
+    let env = make_env(src.path(), out.path());
+
+    HtmlBuilder::new()
+        .build_all(src.path(), out.path(), &env)
+        .unwrap();
+
+    let hash = format!("{:x}", md5::compute(b"assets/example.txt".as_slice()));
+    let downloaded = out
+        .path()
+        .join("_downloads")
+        .join(&hash)
+        .join("example.txt");
+    assert_eq!(std::fs::read(downloaded).unwrap(), b"download contents");
+    let html = read_html(out.path(), "index");
+    assert!(
+        html.contains(&format!(
+            "<a class=\"reference download internal\" href=\"_downloads/{hash}/example.txt\" download=\"\">example file</a>"
+        )),
+        "{html}"
+    );
+}
+
+#[test]
+fn build_all_writes_opensearch_when_configured() {
+    let src = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    std::fs::write(src.path().join("index.rst"), "Home\n====\n").unwrap();
+    let mut config = SphinxConfig::new_defaults();
+    config.set("project", ConfigVal::Str("Parity & Search".into()));
+    config.set("html_title", ConfigVal::Str("Parity & Search docs".into()));
+    config.set(
+        "html_use_opensearch",
+        ConfigVal::Str("https://docs.example.test/".into()),
+    );
+    config.set("html_favicon", ConfigVal::Str("_static/favicon.svg".into()));
+    let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+    let env = BuildEnvironment::new(config, project, src.path(), out.path());
+
+    HtmlBuilder::new()
+        .build_all(src.path(), out.path(), &env)
+        .unwrap();
+
+    let opensearch = std::fs::read_to_string(out.path().join("_static/opensearch.xml")).unwrap();
+    assert!(opensearch.contains("<ShortName>Parity &amp; Search</ShortName>"));
+    assert!(
+        opensearch.contains("template=\"https://docs.example.test/search.html?q={searchTerms}\"")
+    );
+    assert!(opensearch.contains("<LongName>Parity &amp; Search docs</LongName>"));
+    assert!(opensearch.contains("https://docs.example.test/_static/favicon.svg"));
+}
+
+#[test]
 fn build_all_writes_viewcode_pages_and_links_python_objects() {
     let src = TempDir::new().unwrap();
     let out = TempDir::new().unwrap();

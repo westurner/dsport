@@ -165,6 +165,129 @@ fn toctree_level(tree: &Doctree, id: NodeId) -> Option<usize> {
     None
 }
 
+fn contents_text(tree: &Doctree, id: NodeId) -> String {
+    match &tree.node(id).kind {
+        NodeKind::Text(text) => text.clone(),
+        _ => tree
+            .node(id)
+            .children
+            .iter()
+            .map(|&child| contents_text(tree, child))
+            .collect(),
+    }
+}
+
+fn section_title(tree: &Doctree, id: NodeId) -> Option<String> {
+    tree.node(id).children.iter().find_map(|&child| {
+        matches!(tree.node(child).kind, NodeKind::Title).then(|| contents_text(tree, child))
+    })
+}
+
+fn render_contents_list(
+    tree: &Doctree,
+    parent: NodeId,
+    level: usize,
+    depth: usize,
+    out: &mut String,
+) -> bool {
+    let sections = tree
+        .node(parent)
+        .children
+        .iter()
+        .filter_map(|&id| match &tree.node(id).kind {
+            NodeKind::Section { ids, .. } => section_title(tree, id).map(|title| (id, ids, title)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if sections.is_empty() {
+        return false;
+    }
+
+    out.push_str("<ul class=\"simple\">\n");
+    for (id, ids, title) in sections {
+        let target = ids.split_whitespace().next().unwrap_or(ids);
+        let _ = write!(
+            out,
+            "<li><p><a class=\"reference internal\" href=\"#{}\">{}</a></p>",
+            escape(target),
+            escape(&title)
+        );
+        if depth == 0 || level < depth {
+            let _ = writeln!(out);
+            render_contents_list(tree, id, level + 1, depth, out);
+        }
+        out.push_str("</li>\n");
+    }
+    out.push_str("</ul>\n");
+    true
+}
+
+fn render_contents(tree: &Doctree, id: NodeId, classes: &str) -> String {
+    let mut output_classes = Vec::new();
+    let mut depth = 0;
+    let mut target_id = "contents".to_string();
+    for class in classes.split_whitespace() {
+        if let Some(value) = class.strip_prefix("sphinxdocrs-contents-depth-") {
+            depth = value.parse().unwrap_or(0);
+        } else if let Some(value) = class.strip_prefix("sphinxdocrs-contents-id-") {
+            target_id = value.to_string();
+        } else {
+            output_classes.push(class);
+        }
+    }
+
+    let mut root = tree.root();
+    if output_classes.iter().any(|class| *class == "local") {
+        let mut ancestor = tree.node(id).parent;
+        while let Some(parent) = ancestor {
+            if matches!(
+                tree.node(parent).kind,
+                NodeKind::Document { .. } | NodeKind::Section { .. }
+            ) {
+                root = parent;
+                break;
+            }
+            ancestor = tree.node(parent).parent;
+        }
+    }
+    let document_title = match &tree.node(root).kind {
+        NodeKind::Document { title, .. } => title.as_str(),
+        _ => "",
+    };
+    if matches!(tree.node(root).kind, NodeKind::Document { .. })
+        && let Some(&first_section) = tree
+            .node(root)
+            .children
+            .iter()
+            .find(|&&child| matches!(tree.node(child).kind, NodeKind::Section { .. }))
+        && section_title(tree, first_section)
+            .is_some_and(|title| !document_title.is_empty() && title == document_title)
+    {
+        root = first_section;
+    }
+
+    let mut list = String::new();
+    if !render_contents_list(tree, root, 1, depth, &mut list) {
+        return String::new();
+    }
+
+    let title = tree.node(id).children.iter().find_map(|&child| {
+        matches!(tree.node(child).kind, NodeKind::Paragraph).then(|| contents_text(tree, child))
+    });
+    let classes = output_classes.join(" ");
+    let mut output = format!(
+        "<nav class=\"{}\" id=\"{}\">\n",
+        escape(&classes),
+        escape(&target_id)
+    );
+    if let Some(title) = title.filter(|title| !title.is_empty()) {
+        let _ = writeln!(output, "<p class=\"topic-title\">{}</p>", escape(&title));
+    }
+    output.push_str(&list);
+    output.push_str("</nav>\n");
+    output
+}
+
 fn citation_group_bounds(tree: &Doctree, id: NodeId) -> (bool, bool) {
     let Some(parent) = tree.node(id).parent else {
         return (true, true);
@@ -310,7 +433,9 @@ fn emit_enter(
         NodeKind::Container { classes } => {
             // `.. container:: classes` — real docutils/Sphinx markup:
             // `<div class="{classes} docutils container">`.
-            if classes == "toctree-wrapper compound" {
+            if classes.split_whitespace().any(|class| class == "contents") {
+                out.push_str(&render_contents(tree, id, classes));
+            } else if classes == "toctree-wrapper compound" {
                 let _ = writeln!(out, "<div class=\"{classes}\">");
                 schedule(node, "</div>\n", tasks);
             } else {
@@ -503,12 +628,16 @@ fn emit_enter(
             }
         }
         NodeKind::Inline { classes } => {
-            if classes.is_empty() {
+            if classes == "command" {
+                out.push_str("<strong class=\"command\">");
+                schedule(node, "</strong>", tasks);
+            } else if classes.is_empty() {
                 out.push_str("<span>");
+                schedule(node, "</span>", tasks);
             } else {
                 let _ = write!(out, "<span class=\"{classes}\">");
+                schedule(node, "</span>", tasks);
             }
-            schedule(node, "</span>", tasks);
         }
         NodeKind::Keyboard => wrap_with_class(node, "kbd", "kbd", out, tasks),
         NodeKind::Label
@@ -766,6 +895,11 @@ fn emit_enter(
             }
             let has_internal_class = classes.split_whitespace().any(|class| class == "internal");
             let has_external_class = classes.split_whitespace().any(|class| class == "external");
+            let download_attr = if classes.split_whitespace().any(|class| class == "download") {
+                " download=\"\""
+            } else {
+                ""
+            };
             let add_external_link_class = if options.sphinx_compat {
                 options.add_external_link_class
             } else {
@@ -784,13 +918,14 @@ fn emit_enter(
                 format!("{classes} external")
             };
             if link_classes.is_empty() {
-                let _ = write!(out, "<a href=\"{}\">", uri);
+                let _ = write!(out, "<a href=\"{}\"{}>", uri, download_attr);
             } else {
                 let _ = write!(
                     out,
-                    "<a class=\"{}\" href=\"{}\">",
+                    "<a class=\"{}\" href=\"{}\"{}>",
                     escape(&link_classes),
-                    uri
+                    uri,
+                    download_attr
                 );
             }
             let image_reference = classes

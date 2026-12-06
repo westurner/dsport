@@ -24,10 +24,10 @@
 //! default code path this crate otherwise favors for parsing untrusted RST.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyList};
 
 fn python_runtime_lock(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     let sys = py.import("sys")?;
@@ -392,6 +392,106 @@ pub fn analyze_python_source_file(
                 .call_method0("find_tags")?
                 .extract::<HashMap<String, (String, usize, usize)>>()?;
             Ok((source, tags))
+        })
+    })
+}
+
+pub(crate) fn resolve_python_object_source(
+    module_name: &str,
+    object_name: &str,
+) -> PyResult<Option<(String, PathBuf, String)>> {
+    Python::attach(|py| {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        crate::config::add_vendored_import_paths(py, &cwd)?;
+        with_python_runtime_lock(py, || {
+            let module = py.import(module_name)?;
+            let mut object = module.into_any();
+            for component in object_name.split('.') {
+                match object.getattr(component) {
+                    Ok(value) => object = value,
+                    Err(error)
+                        if error.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+
+            let inspect = py.import("inspect")?;
+            let source_path = match inspect.call_method1("getsourcefile", (&object,)) {
+                Ok(path) if path.is_none() => return Ok(None),
+                Ok(path) => path.extract::<String>()?,
+                Err(error) if error.is_instance_of::<pyo3::exceptions::PyTypeError>(py) => {
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            };
+            let actual_module = object
+                .getattr("__module__")
+                .and_then(|value| value.extract::<String>())
+                .unwrap_or_else(|_| module_name.to_string());
+            let qualified_name = object
+                .getattr("__qualname__")
+                .or_else(|_| object.getattr("__name__"))?
+                .extract::<String>()?;
+            Ok(Some((
+                actual_module,
+                PathBuf::from(source_path),
+                qualified_name,
+            )))
+        })
+    })
+}
+
+pub(crate) fn inheritance_graph_data(
+    class_names: &[String],
+    current_module: Option<&str>,
+    parts: i64,
+    private_bases: bool,
+    top_classes: &[String],
+    include_subclasses: bool,
+    graph_name: &str,
+    urls: &[(String, String)],
+) -> PyResult<(Vec<String>, String)> {
+    Python::attach(|py| {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        crate::config::add_vendored_import_paths(py, &cwd)?;
+        with_python_runtime_lock(py, || {
+            let module = py.import("sphinx.ext.inheritance_diagram")?;
+            let graph_type = module.getattr("InheritanceGraph")?;
+            let kwargs = PyDict::new(py);
+            kwargs.set_item("show_builtins", false)?;
+            kwargs.set_item("private_bases", private_bases)?;
+            kwargs.set_item("parts", parts)?;
+            kwargs.set_item("aliases", PyDict::new(py))?;
+            kwargs.set_item("top_classes", PyList::new(py, top_classes)?)?;
+            kwargs.set_item("include_subclasses", include_subclasses)?;
+            let graph = graph_type.call(
+                (PyList::new(py, class_names)?, current_module),
+                Some(&kwargs),
+            )?;
+            let graph_classes = graph
+                .call_method0("get_all_class_names")?
+                .extract::<Vec<String>>()?;
+            let urls_dict = PyDict::new(py);
+            for (name, url) in urls {
+                urls_dict.set_item(name, url)?;
+            }
+            let dot = graph
+                .call_method1(
+                    "_generate_dot",
+                    (
+                        graph_name,
+                        &urls_dict,
+                        py.None(),
+                        py.None(),
+                        py.None(),
+                        py.None(),
+                    ),
+                )?
+                .extract::<String>()?;
+            Ok((graph_classes, dot))
         })
     })
 }

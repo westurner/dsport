@@ -56,7 +56,10 @@ fn test_core_directives_parsing() {
     let html = render_html(src);
 
     assert!(html.contains("Title of Rubric"), "rubric check: {html}");
-    assert!(html.contains("topic contents"), "contents check: {html}");
+    assert!(
+        !html.contains("<nav class=\"contents"),
+        "empty contents directive should not emit a topic: {html}"
+    );
     assert!(
         html.contains("versionmodified added"),
         "versionadded check: {html}"
@@ -65,6 +68,45 @@ fn test_core_directives_parsing() {
     assert!(html.contains("todo"), "todo check: {html}");
     assert!(html.contains("glossary"), "glossary check: {html}");
     assert!(html.contains("<table>"), "table check: {html}");
+}
+
+#[test]
+fn rst_domain_object_options_are_consumed() {
+    let src = r#"
+.. rst:directive:: foo
+   :no-contents-entry:
+   :no-index-entry:
+
+   Foo description.
+
+.. rst:role:: sample
+   :no-contents-entry:
+   :no-index-entry:
+
+   Role description.
+"#;
+
+    let tree = parse_rst(src);
+    let html = html5(
+        &tree,
+        &docutilsrs::cli::Html5Options {
+            sphinx_compat: true,
+            ..docutilsrs::cli::Html5Options::default()
+        },
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(html.contains("Foo description."), "{html}");
+    assert!(html.contains("Role description."), "{html}");
+    assert!(!html.contains("<dt>no-contents-entry</dt>"), "{html}");
+    assert!(!html.contains("<dt>no-index-entry</dt>"), "{html}");
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        docutilsrs::NodeKind::ObjectDescription {
+            no_contents_entry: true,
+            ..
+        }
+    )));
 }
 
 #[test]

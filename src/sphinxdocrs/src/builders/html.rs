@@ -20,11 +20,14 @@
 //! image handling, domain indices, i18n.
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use docutilsrs::cli::{CommonOptions, Html5Options};
 use docutilsrs::doctree::{Doctree, NodeKind};
 use docutilsrs::html5;
+use sha1::Digest;
 
 use super::{BuildError, BuildResult, Builder};
 use crate::config::SphinxConfig;
@@ -667,6 +670,7 @@ impl Builder for HtmlBuilder {
         ) {
             eprintln!("Warning: failed to copy theme static files: {e}");
         }
+        write_opensearch_file(&env.config, outdir)?;
 
         // Fetch intersphinx inventory files (no-op when extension is absent).
         crate::intersphinx::fetch_inventories(&env.config, &env.doctreedir);
@@ -746,6 +750,8 @@ impl Builder for HtmlBuilder {
             // for callers that bypass `read_all`; normal builds already have
             // persisted references from the post-read phase.
             env.resolve_xref_nodes_with_builder(&mut tree, docname, self);
+            expand_substitution_references(&mut tree);
+            copy_download_assets(&tree, srcdir, outdir)?;
             // Expand `.. toctree::` placeholders into their real
             // caption + nested bullet-list-of-links subtree (see
             // `BuildEnvironment::resolve_toctree_nodes`).
@@ -755,6 +761,26 @@ impl Builder for HtmlBuilder {
             }
             let image_prefix =
                 crate::util_osutil::relative_uri(&self.get_target_uri(docname), "_images");
+            render_graphviz_nodes(
+                &mut tree,
+                srcdir,
+                &src_path,
+                outdir,
+                docname,
+                &image_prefix,
+                &env.config,
+            )?;
+            render_inheritance_nodes(
+                &mut tree,
+                srcdir,
+                &src_path,
+                outdir,
+                docname,
+                &image_prefix,
+                &env.config,
+                env,
+                self,
+            )?;
             copy_image_assets(&mut tree, srcdir, outdir, docname, &image_prefix)?;
             match &real_theme {
                 Some(renderer) => {
@@ -859,6 +885,738 @@ impl Builder for HtmlBuilder {
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
+fn write_opensearch_file(
+    config: &crate::config::SphinxConfig,
+    outdir: &Path,
+) -> Result<(), BuildError> {
+    let use_opensearch = config.html_use_opensearch();
+    if use_opensearch.is_empty() {
+        return Ok(());
+    }
+
+    let base_url = use_opensearch.trim_end_matches('/');
+    let project = crate::util_strypes::html_escape_text(&config.project());
+    let title = crate::util_strypes::html_escape_text(&config.html_title());
+    let mut output = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
+  <ShortName>{project}</ShortName>
+  <Description>Search {title}</Description>
+  <InputEncoding>utf-8</InputEncoding>
+  <Url type="text/html" method="get"
+       template="{base_url}/search.html?q={{searchTerms}}"/>
+  <LongName>{title}</LongName>
+"#
+    );
+    if let Some(favicon) = config.html_favicon() {
+        let favicon_url = if favicon.contains("://") || favicon.starts_with("data:") {
+            favicon
+        } else {
+            format!("{base_url}/{}", favicon.trim_start_matches('/'))
+        };
+        output.push_str(&format!(
+            "  <Image height=\"16\" width=\"16\" type=\"image/x-icon\">{}</Image>\n",
+            crate::util_strypes::html_escape_text(&favicon_url)
+        ));
+    }
+    output.push_str("  \n</OpenSearchDescription>");
+
+    let path = outdir.join("_static/opensearch.xml");
+    std::fs::write(path, output)?;
+    Ok(())
+}
+
+fn copy_download_assets(tree: &Doctree, srcdir: &Path, outdir: &Path) -> Result<(), BuildError> {
+    for id in 0..tree.nodes_len() {
+        let NodeKind::Reference { name, classes, .. } = &tree.node(id).kind else {
+            continue;
+        };
+        if name.is_empty()
+            || !classes.split_whitespace().any(|class| class == "download")
+            || !classes.split_whitespace().any(|class| class == "internal")
+        {
+            continue;
+        }
+        let download =
+            crate::downloads::DownloadTarget::from_relative(srcdir, name).ok_or_else(|| {
+                BuildError::Other(format!(
+                    "download file disappeared after reference resolution: {}",
+                    srcdir.join(name).display()
+                ))
+            })?;
+        download.copy_to(outdir).map_err(|error| {
+            BuildError::Other(format!(
+                "failed to copy download file {}: {error}",
+                srcdir.join(name).display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+fn render_graphviz_nodes(
+    tree: &mut Doctree,
+    srcdir: &Path,
+    source_path: &Path,
+    outdir: &Path,
+    docname: &str,
+    image_prefix: &str,
+    config: &SphinxConfig,
+) -> Result<(), BuildError> {
+    if !config
+        .extensions()
+        .iter()
+        .any(|extension| extension == "sphinx.ext.graphviz")
+    {
+        return Ok(());
+    }
+
+    let graphviz_nodes = (0..tree.nodes_len())
+        .filter_map(|id| {
+            let NodeKind::Extension { class_name, attrs } = &tree.node(id).kind else {
+                return None;
+            };
+            (class_name == "sphinxdocrs.graphviz").then(|| {
+                let string_attr = |name: &str| match attrs.get(name) {
+                    Some(docutilsrs::doctree::NodeAttributeValue::String(value)) => {
+                        Some(value.clone())
+                    }
+                    _ => None,
+                };
+                let classes = match attrs.get("classes") {
+                    Some(docutilsrs::doctree::NodeAttributeValue::List(values)) => values
+                        .iter()
+                        .filter_map(|value| match value {
+                            docutilsrs::doctree::NodeAttributeValue::String(value) => {
+                                Some(value.clone())
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let code = tree.node(id).children
+                    .iter()
+                    .filter_map(|child| match &tree.node(*child).kind {
+                        NodeKind::Text(text) => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<String>();
+                (
+                    id,
+                    string_attr("filename"),
+                    code,
+                    string_attr("alt"),
+                    string_attr("align"),
+                    string_attr("caption"),
+                    classes,
+                    string_attr("layout"),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+
+    for (id, filename, inline_code, alt, align, caption, classes, layout) in graphviz_nodes {
+        let (code, working_dir) = if let Some(filename) = filename.as_deref() {
+            let path = if let Some(root_relative) = filename.strip_prefix('/') {
+                srcdir.join(root_relative)
+            } else {
+                source_path
+                    .parent()
+                    .unwrap_or(srcdir)
+                    .join(filename)
+            };
+            let code = std::fs::read_to_string(&path).map_err(|error| {
+                BuildError::Other(format!(
+                    "failed to read Graphviz source {}: {error}",
+                    path.display()
+                ))
+            })?;
+            let working_dir = path.parent().unwrap_or(srcdir).to_path_buf();
+            (code, working_dir)
+        } else {
+            (
+                inline_code,
+                source_path.parent().unwrap_or(srcdir).to_path_buf(),
+            )
+        };
+        if code.trim().is_empty() {
+            return Err(BuildError::Other(format!(
+                "Graphviz directive in {docname:?} has no code"
+            )));
+        }
+
+        let layout = layout.filter(|value| !value.is_empty() && value != "None");
+        let dot = layout
+            .clone()
+            .or_else(|| {
+                config
+                    .raw_config()
+                    .get("graphviz_dot")
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                    .filter(|value| !value.is_empty() && value != "None")
+            })
+            .unwrap_or_else(|| "dot".to_string());
+        let dot_args = config
+            .raw_config()
+            .get("graphviz_dot_args")
+            .and_then(|value| value.as_list())
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(|value| value.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let options = if layout.is_some() {
+            format!(
+                "{{'docname': {}, 'graphviz_dot': {}}}",
+                python_string_literal(docname),
+                python_string_literal(&dot)
+            )
+        } else {
+            format!("{{'docname': {}}}", python_string_literal(docname))
+        };
+        let dot_args_repr = config
+            .raw_config()
+            .get("graphviz_dot_args")
+            .and_then(|value| value.as_list())
+            .map(|values| {
+                format!(
+                    "[{}]",
+                    values
+                        .iter()
+                        .filter_map(|value| value.as_str())
+                        .map(python_string_literal)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+            .unwrap_or_else(|| "()".to_string());
+        let hash_input = format!("{code}{options}{dot}{dot_args_repr}");
+        let digest = format!("{:x}", sha1::Sha1::digest(hash_input.as_bytes()));
+        let format = config
+            .raw_config()
+            .get("graphviz_output_format")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "png".to_string());
+        if !matches!(format.as_str(), "png" | "svg") {
+            return Err(BuildError::Other(format!(
+                "unsupported Graphviz HTML output format {format:?}"
+            )));
+        }
+        let filename = format!("graphviz-{digest}.{format}");
+        let image_path = outdir.join("_images").join(&filename);
+        let map_path = outdir.join("_images").join(format!("{filename}.map"));
+        let needs_map = format == "png";
+        if !image_path.is_file() || (needs_map && !map_path.is_file()) {
+            run_graphviz_command(
+                &code,
+                &dot,
+                &dot_args,
+                &format,
+                &image_path,
+                &map_path,
+                &working_dir,
+                docname,
+            )?;
+        }
+        if !image_path.is_file() || (needs_map && !map_path.is_file()) {
+            return Err(BuildError::Other(format!(
+                "Graphviz did not produce expected output for {docname:?}"
+            )));
+        }
+
+        let src = format!("{image_prefix}/{filename}");
+        let alt = crate::util_strypes::html_escape_text(
+            alt.as_deref().unwrap_or_else(|| code.trim()),
+        );
+        let mut class_names = vec!["graphviz".to_string()];
+        class_names.extend(classes);
+        let img = if format == "svg" {
+            format!(
+                "<div class=\"graphviz\"><object data=\"{src}\" type=\"image/svg+xml\" class=\"{}\">\n<p class=\"warning\">{alt}</p>\n</object></div>\n",
+                crate::util_strypes::html_escape_text(&class_names.join(" "))
+            )
+        } else {
+            format!(
+                "<div class=\"graphviz\"><img src=\"{src}\" alt=\"{alt}\" class=\"{}\" /></div>\n",
+                crate::util_strypes::html_escape_text(&class_names.join(" "))
+            )
+        };
+        let img = if let Some(align) = align {
+            format!(
+                "<div align=\"{}\" class=\"align-{}\">{img}</div>\n",
+                crate::util_strypes::html_escape_text(&align),
+                crate::util_strypes::html_escape_text(&align)
+            )
+        } else {
+            img
+        };
+        let html = if let Some(caption) = caption {
+            format!(
+                "<figure class=\"align-default\">{img}<figcaption>\n<p><span class=\"caption-text\">{}</span></p>\n</figcaption></figure>\n",
+                crate::util_strypes::html_escape_text(&caption)
+            )
+        } else {
+            img
+        };
+
+        let old_children = tree.node(id).children.clone();
+        for child in old_children {
+            tree.detach(child);
+        }
+        tree.set_kind(
+            id,
+            NodeKind::Raw {
+                format: "html".to_string(),
+            },
+        );
+        tree.append(id, NodeKind::Text(html));
+    }
+    Ok(())
+}
+
+fn render_inheritance_nodes<B: Builder>(
+    tree: &mut Doctree,
+    srcdir: &Path,
+    source_path: &Path,
+    outdir: &Path,
+    docname: &str,
+    image_prefix: &str,
+    config: &SphinxConfig,
+    env: &BuildEnvironment,
+    builder: &B,
+) -> Result<(), BuildError> {
+    if !config
+        .extensions()
+        .iter()
+        .any(|extension| extension == "sphinx.ext.inheritance_diagram")
+    {
+        return Ok(());
+    }
+
+    let nodes = (0..tree.nodes_len())
+        .filter_map(|id| {
+            let NodeKind::Extension { class_name, attrs } = &tree.node(id).kind else {
+                return None;
+            };
+            if class_name != "sphinxdocrs.inheritance-diagram" {
+                return None;
+            }
+            let classes = match attrs.get("classes") {
+                Some(docutilsrs::doctree::NodeAttributeValue::List(values)) => values
+                    .iter()
+                    .filter_map(|value| match value {
+                        docutilsrs::doctree::NodeAttributeValue::String(value) => {
+                            Some(value.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
+            let top_classes = match attrs.get("top_classes") {
+                Some(docutilsrs::doctree::NodeAttributeValue::List(values)) => values
+                    .iter()
+                    .filter_map(|value| match value {
+                        docutilsrs::doctree::NodeAttributeValue::String(value) => {
+                            Some(value.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
+            let parts = match attrs.get("parts") {
+                Some(docutilsrs::doctree::NodeAttributeValue::Signed(value)) => *value,
+                _ => 0,
+            };
+            let private_bases = matches!(
+                attrs.get("private_bases"),
+                Some(docutilsrs::doctree::NodeAttributeValue::Bool(true))
+            );
+            let include_subclasses = matches!(
+                attrs.get("include_subclasses"),
+                Some(docutilsrs::doctree::NodeAttributeValue::Bool(true))
+            );
+            Some((
+                id,
+                classes,
+                parts,
+                private_bases,
+                top_classes,
+                include_subclasses,
+            ))
+        })
+        .collect::<Vec<_>>();
+
+    use crate::domains::Domain as _;
+    use crate::util_osutil::relative_uri;
+
+    let source_uri = builder.get_target_uri(docname);
+    for (id, class_names, parts, private_bases, top_classes, include_subclasses) in nodes {
+        if class_names.is_empty() {
+            continue;
+        }
+        let content = class_names.join(", ");
+        let content_hash = format!("{:x}", md5::compute(format!("{content}{parts}").as_bytes()));
+        let graph_name = format!("inheritance{}", &content_hash[content_hash.len() - 10..]);
+        let graph_args = (
+            class_names.as_slice(),
+            None,
+            parts,
+            private_bases,
+            top_classes.as_slice(),
+            include_subclasses,
+            graph_name.as_str(),
+        );
+        let (graph_classes, _) = crate::autodoc_runtime::inheritance_graph_data(
+            graph_args.0,
+            graph_args.1,
+            graph_args.2,
+            graph_args.3,
+            graph_args.4,
+            graph_args.5,
+            graph_args.6,
+            &[],
+        )
+        .map_err(|error| {
+            BuildError::Other(format!(
+                "failed to build inheritance graph for {content:?}: {error}"
+            ))
+        })?;
+        let mut urls = Vec::new();
+        for class_name in &graph_classes {
+            if class_names.iter().any(|name| name == class_name) {
+                continue;
+            }
+            let Some(target) = env
+                .py_domain
+                .resolve_xref(env, docname, "class", class_name)
+            else {
+                continue;
+            };
+            let target_uri = builder.get_target_uri(&target.docname);
+            let href = if target.docname == docname && !target.anchor.is_empty() {
+                format!("#{}", target.anchor)
+            } else {
+                let relative = relative_uri(&source_uri, &target_uri);
+                if target.anchor.is_empty() {
+                    relative
+                } else {
+                    format!("{relative}#{}", target.anchor)
+                }
+            };
+            urls.push((class_name.clone(), href));
+        }
+        let (_, code) = crate::autodoc_runtime::inheritance_graph_data(
+            graph_args.0,
+            graph_args.1,
+            graph_args.2,
+            graph_args.3,
+            graph_args.4,
+            graph_args.5,
+            graph_args.6,
+            &urls,
+        )
+        .map_err(|error| {
+            BuildError::Other(format!(
+                "failed to render inheritance graph for {content:?}: {error}"
+            ))
+        })?;
+
+        let dot = config
+            .raw_config()
+            .get("graphviz_dot")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|value| !value.is_empty() && value != "None")
+            .unwrap_or_else(|| "dot".to_string());
+        let dot_args = config
+            .raw_config()
+            .get("graphviz_dot_args")
+            .and_then(|value| value.as_list())
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(|value| value.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let dot_args_repr = config
+            .raw_config()
+            .get("graphviz_dot_args")
+            .and_then(|value| value.as_list())
+            .map(|values| {
+                format!(
+                    "[{}]",
+                    values
+                        .iter()
+                        .filter_map(|value| value.as_str())
+                        .map(python_string_literal)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+            .unwrap_or_else(|| "()".to_string());
+        let output_format = config
+            .raw_config()
+            .get("graphviz_output_format")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|value| !value.is_empty() && value != "None")
+            .unwrap_or_else(|| "png".to_string());
+        if !matches!(output_format.as_str(), "png" | "svg") {
+            return Err(BuildError::Other(format!(
+                "unsupported Graphviz HTML output format {output_format:?}"
+            )));
+        }
+
+        let digest = format!(
+            "{:x}",
+            sha1::Sha1::digest(format!("{code}{{}}{dot}{dot_args_repr}").as_bytes())
+        );
+        let filename = format!("inheritance-{digest}.{output_format}");
+        let image_path = outdir.join("_images").join(&filename);
+        let map_path = outdir.join("_images").join(format!("{filename}.map"));
+        let needs_map = output_format == "png";
+        if !image_path.is_file() || (needs_map && !map_path.is_file()) {
+            let working_dir = source_path.parent().unwrap_or(srcdir);
+            run_graphviz_command(
+                &code,
+                &dot,
+                &dot_args,
+                &output_format,
+                &image_path,
+                &map_path,
+                working_dir,
+                docname,
+            )?;
+        }
+        if !image_path.is_file() || (needs_map && !map_path.is_file()) {
+            return Err(BuildError::Other(format!(
+                "Graphviz did not produce expected inheritance output for {docname:?}"
+            )));
+        }
+
+        let src = format!("{image_prefix}/{filename}");
+        let alt =
+            crate::util_strypes::html_escape_text(&format!("Inheritance diagram of {content}"));
+        let mut usemap = None;
+        let mut map_html = None;
+        if needs_map
+            && let Some((map_id, markup)) = render_clickable_map(&map_path, &code)?
+        {
+            usemap = Some(map_id);
+            map_html = Some(markup);
+        }
+        let map_attribute = usemap
+            .as_ref()
+            .map(|id| format!(" usemap=\"#{id}\""))
+            .unwrap_or_default();
+        let mut html = format!(
+            "<div class=\"graphviz\"><img src=\"{src}\" alt=\"{alt}\"{map_attribute} class=\"inheritance graphviz\" /></div>\n"
+        );
+        if let Some(map_html) = map_html {
+            html.push_str(&map_html);
+        }
+        let old_children = tree.node(id).children.clone();
+        for child in old_children {
+            tree.detach(child);
+        }
+        tree.set_kind(
+            id,
+            NodeKind::Raw {
+                format: "html".to_string(),
+            },
+        );
+        tree.append(id, NodeKind::Text(html));
+    }
+    Ok(())
+}
+
+fn render_clickable_map(map_path: &Path, dot_code: &str) -> Result<Option<(String, String)>, BuildError> {
+    let content = std::fs::read_to_string(map_path)?;
+    let lines = content.lines().collect::<Vec<_>>();
+    let Some(first_line) = lines.first() else {
+        return Err(BuildError::Other(format!(
+            "Graphviz map file is empty: {}",
+            map_path.display()
+        )));
+    };
+    let Some(id_start) = first_line.find("<map id=\"") else {
+        return Err(BuildError::Other(format!(
+            "Graphviz map file has no map id: {}",
+            map_path.display()
+        )));
+    };
+    let id_start = id_start + "<map id=\"".len();
+    let Some(id_end) = first_line[id_start..].find('"') else {
+        return Err(BuildError::Other(format!(
+            "Graphviz map file has a malformed map id: {}",
+            map_path.display()
+        )));
+    };
+    let id = &first_line[id_start..id_start + id_end];
+    let id = if id == "%3" {
+        let digest = format!("{:x}", sha1::Sha1::digest(dot_code.as_bytes()));
+        format!("grapviz{}", &digest[digest.len() - 10..])
+    } else {
+        id.to_string()
+    };
+    let first_line = first_line.replace("%3", &id);
+    let clickable = lines
+        .iter()
+        .filter(|line| line.contains("href=\""))
+        .copied()
+        .collect::<Vec<_>>();
+    if clickable.is_empty() {
+        return Ok(None);
+    }
+    let last_line = lines.last().copied().unwrap_or("</map>");
+    let mut map_lines = vec![first_line];
+    map_lines.extend(clickable.into_iter().map(str::to_string));
+    map_lines.push(last_line.to_string());
+    Ok(Some((id, map_lines.join("\n"))))
+}
+
+fn run_graphviz_command(
+    code: &str,
+    dot: &str,
+    dot_args: &[String],
+    format: &str,
+    image_path: &Path,
+    map_path: &Path,
+    working_dir: &Path,
+    docname: &str,
+) -> Result<(), BuildError> {
+    std::fs::create_dir_all(image_path.parent().unwrap_or(working_dir))?;
+    let mut command = Command::new(dot);
+    command
+        .args(dot_args)
+        .arg(format!("-T{format}"))
+        .arg("-o")
+        .arg(image_path);
+    if format == "png" {
+        command.arg("-Tcmapx").arg("-o").arg(map_path);
+    }
+    let mut child = command
+        .current_dir(working_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            BuildError::Other(format!(
+                "failed to start Graphviz command {dot:?}: {error}"
+            ))
+        })?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| BuildError::Other("Graphviz stdin was unavailable".into()))?
+        .write_all(code.as_bytes())?;
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(BuildError::Other(format!(
+            "Graphviz command {dot:?} failed for {docname:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    Ok(())
+}
+
+fn python_string_literal(value: &str) -> String {
+    format!(
+        "'{}'",
+        value.replace('\\', "\\\\").replace('\'', "\\'")
+    )
+}
+
+fn expand_substitution_references(tree: &mut Doctree) {
+    let mut definitions = std::collections::HashMap::new();
+    for id in 0..tree.nodes_len() {
+        if let NodeKind::SubstitutionDefinition { names } = &tree.node(id).kind {
+            for name in names.split(',') {
+                definitions.insert(name.trim().to_ascii_lowercase(), id);
+            }
+        }
+    }
+
+    fn clone_node(
+        tree: &mut Doctree,
+        source_id: usize,
+        parent_id: usize,
+        definitions: &std::collections::HashMap<String, usize>,
+        stack: &mut Vec<String>,
+    ) -> Vec<usize> {
+        if let NodeKind::SubstitutionReference { refname } = &tree.node(source_id).kind {
+            let name = refname.trim().to_ascii_lowercase();
+            if !stack.iter().any(|current| current == &name)
+                && let Some(definition_id) = definitions.get(&name)
+            {
+                stack.push(name);
+                let children = tree.node(*definition_id).children.clone();
+                let mut clones = Vec::new();
+                for child in children {
+                    clones.extend(clone_node(tree, child, parent_id, definitions, stack));
+                }
+                stack.pop();
+                return clones;
+            }
+        }
+
+        let kind = tree.node(source_id).kind.clone();
+        let children = tree.node(source_id).children.clone();
+        let line = tree.node(source_id).line;
+        let cloned_id = tree.append(parent_id, kind);
+        tree.node_mut(cloned_id).line = line;
+        for child in children {
+            clone_node(tree, child, cloned_id, definitions, stack);
+        }
+        vec![cloned_id]
+    }
+
+    fn expand_children(
+        tree: &mut Doctree,
+        parent_id: usize,
+        definitions: &std::collections::HashMap<String, usize>,
+    ) {
+        let original_children = tree.node(parent_id).children.clone();
+        let mut expanded_children = Vec::new();
+        for child_id in original_children {
+            if matches!(
+                tree.node(child_id).kind,
+                NodeKind::SubstitutionDefinition { .. }
+            ) {
+                expanded_children.push(child_id);
+                continue;
+            }
+            if let NodeKind::SubstitutionReference { refname } = &tree.node(child_id).kind {
+                let name = refname.trim().to_ascii_lowercase();
+                if let Some(definition_id) = definitions.get(&name) {
+                    tree.detach(child_id);
+                    let mut stack = vec![name];
+                    for definition_child in tree.node(*definition_id).children.clone() {
+                        expanded_children.extend(clone_node(
+                            tree,
+                            definition_child,
+                            parent_id,
+                            definitions,
+                            &mut stack,
+                        ));
+                    }
+                    continue;
+                }
+            }
+            expand_children(tree, child_id, definitions);
+            expanded_children.push(child_id);
+        }
+        tree.node_mut(parent_id).children = expanded_children;
+    }
+
+    expand_children(tree, tree.root(), &definitions);
+}
+
 /// Validate a docname, returning `Err` if any component is `..`, empty, or
 /// begins with `/` (which would escape the intended directory).
 ///
@@ -891,23 +1649,24 @@ impl HtmlBuilder {
 
         let source_uri = self.get_target_uri(docname);
         for node_id in 0..tree.nodes_len() {
-            let (ids, source_link) = match &tree.node(node_id).kind {
+            let (ids, source_link, no_contents_entry) = match &tree.node(node_id).kind {
                 NodeKind::ObjectDescription {
                     classes,
                     ids,
                     source_link,
+                    no_contents_entry,
                     ..
                 } if classes.split_whitespace().any(|class| class == "py") => {
-                    (ids.clone(), source_link.clone())
+                    (ids.clone(), source_link.clone(), *no_contents_entry)
                 }
                 _ => continue,
             };
-            if ids.is_empty() || source_link.is_some() {
+            if ids.is_empty() || source_link.is_some() || no_contents_entry {
                 continue;
             }
 
             let components = ids.split('.').collect::<Vec<_>>();
-            let Some((module_name, object_name, source_path)) =
+            let Some((mut module_name, mut object_name, mut source_path)) =
                 (1..components.len()).rev().find_map(|count| {
                     let module_name = components[..count].join(".");
                     env.resolve_python_module(&module_name)
@@ -917,23 +1676,74 @@ impl HtmlBuilder {
                 continue;
             };
 
-            if !modules.contains_key(&module_name) {
-                let Ok((source, tags)) =
+            let mut source_available = modules
+                .get(&module_name)
+                .is_some_and(|module| module.tags.contains_key(&object_name));
+            if !source_available && !modules.contains_key(&module_name) {
+                if let Ok((source, tags)) =
                     crate::autodoc_runtime::analyze_python_source_file(&module_name, &source_path)
-                else {
-                    continue;
-                };
-                if !tags.contains_key(&object_name) {
-                    continue;
+                    && tags.contains_key(&object_name)
+                {
+                    modules.insert(
+                        module_name.clone(),
+                        ViewCodeModule {
+                            source,
+                            tags,
+                            used: HashMap::new(),
+                        },
+                    );
+                    source_available = true;
                 }
-                modules.insert(
-                    module_name.clone(),
-                    ViewCodeModule {
-                        source,
-                        tags,
-                        used: HashMap::new(),
-                    },
-                );
+            }
+            if !source_available {
+                match crate::autodoc_runtime::resolve_python_object_source(
+                    &module_name,
+                    &object_name,
+                ) {
+                    Ok(Some((actual_module, actual_path, actual_object))) => {
+                        if !actual_module.starts_with("sphinx.")
+                            && !actual_module.starts_with("sphinxcontrib.")
+                        {
+                            continue;
+                        }
+                        module_name = actual_module;
+                        source_path = actual_path;
+                        object_name = actual_object;
+                    }
+                    Ok(None) => continue,
+                    Err(error) => {
+                        eprintln!(
+                            "Warning: failed to resolve viewcode source for {ids:?}: {error}"
+                        );
+                        continue;
+                    }
+                }
+                source_available = modules
+                    .get(&module_name)
+                    .is_some_and(|module| module.tags.contains_key(&object_name));
+                if !source_available && !modules.contains_key(&module_name) {
+                    let Ok((source, tags)) = crate::autodoc_runtime::analyze_python_source_file(
+                        &module_name,
+                        &source_path,
+                    ) else {
+                        continue;
+                    };
+                    if !tags.contains_key(&object_name) {
+                        continue;
+                    }
+                    modules.insert(
+                        module_name.clone(),
+                        ViewCodeModule {
+                            source,
+                            tags,
+                            used: HashMap::new(),
+                        },
+                    );
+                    source_available = true;
+                }
+            }
+            if !source_available {
+                continue;
             }
             let module = modules
                 .get_mut(&module_name)
@@ -1316,19 +2126,16 @@ pub(crate) fn copy_image_assets(
 
     for (id, uri) in images {
         let relative = uri.trim_start_matches('/');
-        let source = if relative.starts_with("_static/") {
-            srcdir.join(relative)
+        let source_root = if relative.starts_with("_static/") {
+            srcdir
         } else {
-            source_dir.join(relative)
+            &source_dir
         };
-        let Some(filename) = Path::new(relative).file_name() else {
+        let Some((source, filename)) = resolve_image_source(source_root, relative) else {
             continue;
         };
-        if !source.is_file() {
-            continue;
-        }
         std::fs::create_dir_all(&image_dir)?;
-        let destination = image_dir.join(filename);
+        let destination = image_dir.join(&filename);
         std::fs::copy(&source, &destination).map_err(|e| {
             BuildError::Other(format!(
                 "failed to copy image {} -> {}: {e}",
@@ -1347,7 +2154,7 @@ pub(crate) fn copy_image_assets(
             _ => continue,
         };
         tree.node_mut(id).kind = NodeKind::Image {
-            uri: format!("{image_prefix}/{}", filename.to_string_lossy()),
+            uri: format!("{image_prefix}/{filename}"),
             alt,
             width,
             height,
@@ -1355,6 +2162,25 @@ pub(crate) fn copy_image_assets(
         };
     }
     Ok(())
+}
+
+fn resolve_image_source(source_root: &Path, relative: &str) -> Option<(PathBuf, String)> {
+    let relative_path = Path::new(relative);
+    let filename = relative_path.file_name()?.to_str()?;
+    if let Some(stem) = filename.strip_suffix(".*") {
+        let parent = relative_path.parent().unwrap_or_else(|| Path::new(""));
+        for extension in ["svg", "png", "gif", "jpg", "jpeg"] {
+            let filename = format!("{stem}.{extension}");
+            let source = source_root.join(parent).join(&filename);
+            if source.is_file() {
+                return Some((source, filename));
+            }
+        }
+        return None;
+    }
+
+    let source = source_root.join(relative_path);
+    source.is_file().then(|| (source, filename.to_string()))
 }
 
 /// Copy `src_path` to `outdir/_sources/{docname}.rst.txt`.

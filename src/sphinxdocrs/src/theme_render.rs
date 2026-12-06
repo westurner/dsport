@@ -754,7 +754,7 @@ fn toc_branch_contains(entry: &TocEntry, docname: &str) -> bool {
 /// Extract the section-heading TOC for one document. Unlike the global
 /// toctree, this deliberately never follows document-level `.. toctree::`
 /// entries.
-fn local_toc_from_doctree(
+pub(crate) fn local_toc_from_doctree(
     doctree: Option<&docutilsrs::doctree::Doctree>,
     docname: &str,
 ) -> Vec<TocEntry> {

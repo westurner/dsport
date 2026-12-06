@@ -10,8 +10,8 @@
 //! | upstream | Rust target | notes |
 //! | --- | --- | --- |
 //! | `sphinx.domains.Domain` (shape) | [`Domain`] trait | documents the contract; `BuildEnvironment` holds concrete fields rather than a `dyn Domain` registry |
-//! | `sphinx.domains.c.CDomain` | [`c_domain::CDomain`] | Common declarations and parameter targets; C expression roles resolve declared identifiers |
-//! | `sphinx.domains.cpp.CPPDomain` | [`cpp_domain::CPPDomain`] | Common declarations and template/parameter targets; qualified names and anonymous-scope aliases |
+//! | `sphinx.domains.c.CDomain` | [`c_domain::CDomain`] | Basic object and parameter xref registries; anchors come from parsed doctrees |
+//! | `sphinx.domains.cpp.CPPDomain` | [`cpp_domain::CPPDomain`] | Basic object and parameter xref registries; anchors come from parsed doctrees |
 //! | `sphinx.domains.javascript.JavaScriptDomain` | [`js_domain::JsDomain`] | **H3e** — `js:function`/`class`/`method`/`data`/`module` |
 //! | `sphinx.domains.python.PythonDomain` | [`py_domain::PyDomain`] | **H3b** — `py:module`/`function`/`class`/`method`/`attribute`/`data` |
 //! | `sphinx.domains.rst.ReSTDomain` | [`RstDomain`] | **H3c** — `rst:directive` / `rst:role` object descriptions |
@@ -28,9 +28,8 @@
 //! `:any:`, `:py:classmethod:`, `:py:staticmethod:`, `:py:obj:`, and
 //! `:js:func:`.
 //!
-//! **Deferred** (not yet ported): full C/C++ declarator grammar and C++
-//! namespace/overload lookup beyond the currently supported qualified names
-//! and anonymous-scope aliases; `:option:`/`:token:`/`:productionlist:`
+//! **Deferred** (not yet ported): full C/C++ declaration parsing and
+//! namespace-aware C++ object lookup; `:option:`/`:token:`/`:productionlist:`
 //! resolution; `numfig`-aware `:numref:` title formatting.
 
 mod py_sig;
@@ -87,12 +86,10 @@ pub mod tuple_key_map {
         entries.serialize(serializer)
     }
 
-    pub fn deserialize<'de, D, K, V>(
-        deserializer: D,
-    ) -> Result<HashMap<(K, String), V>, D::Error>
+    pub fn deserialize<'de, D, K, V>(deserializer: D) -> Result<HashMap<(K, String), V>, D::Error>
     where
-        K: Deserialize<'de> + Eq + Hash,
         D: Deserializer<'de>,
+        K: Deserialize<'de> + Eq + Hash,
         V: Deserialize<'de>,
     {
         let entries: Vec<((K, String), V)> = Vec::deserialize(deserializer)?;
@@ -120,10 +117,8 @@ pub struct XrefTarget {
 
 /// A cross-reference recovered from an inline role during the read phase.
 ///
-/// This environment inventory record comes from the text scan; it is
-/// separate from structural `PendingXref` nodes emitted in the doctree.
-/// See the module-level accepted-deviation note for why the scan remains
-/// the source of the read-phase xref inventory.
+/// See the module-level accepted-deviation note for why this is a
+/// text-scan result rather than a real `pending_xref` doctree node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingXref {
     /// Domain prefix (`"std"` for unprefixed roles like `:ref:`, `"rst"`
@@ -131,11 +126,11 @@ pub struct PendingXref {
     pub domain: String,
     /// Role name within the domain (`"ref"`, `"doc"`, `"term"`, `"dir"`, ...).
     pub reftype: String,
+    /// The raw cross-reference target text.
+    pub target: String,
     /// Active ``.. program::`` context for standard-domain option roles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
-    /// The raw cross-reference target text.
-    pub target: String,
     /// Explicit title given via the `` `Title <target>` `` phrase form.
     pub explicit_title: Option<String>,
     /// 1-based source line the role occurred on.
@@ -366,10 +361,10 @@ mod tests {
     #[test]
     fn dangling_warning_text() {
         let xref = PendingXref {
-            program: None,
             domain: "std".into(),
             reftype: "ref".into(),
             target: "missing".into(),
+            program: None,
             explicit_title: None,
             line: 1,
             shorten: false,

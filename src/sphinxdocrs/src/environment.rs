@@ -1795,8 +1795,12 @@ impl BuildEnvironment {
                 }
             }
 
-            if indent == 0 && trimmed.starts_with(".. autoclass::") {
-                let target = trimmed[14..].trim();
+            if indent == 0
+                && let Some(target) = trimmed
+                    .strip_prefix(".. autoclass::")
+                    .or_else(|| trimmed.strip_prefix(".. autoexception::"))
+            {
+                let target = target.trim();
                 let (module_name, class_name) = target
                     .rsplit_once('.')
                     .map(|(module_name, class_name)| {
@@ -2163,6 +2167,7 @@ impl BuildEnvironment {
             .map(Path::to_path_buf)
             .collect::<Vec<_>>();
         roots.extend(crate::config::vendored_python_paths(&self.srcdir));
+        roots.extend(crate::config::python_site_packages_paths(&self.srcdir));
         for root in roots {
             let module = root.join(format!("{relative}.py"));
             if module.is_file() {
@@ -2855,6 +2860,7 @@ impl BuildEnvironment {
 
         const KNOWN_STD_REFTYPES: &[&str] = &[
             "ref", "doc", "term", "numref", "keyword", "confval", "event", "option", "any",
+            "download",
         ];
         const KNOWN_RST_REFTYPES: &[&str] = &["dir", "role"];
 
@@ -3164,6 +3170,38 @@ impl BuildEnvironment {
                 Some(rest) => (rest.to_string(), true),
                 None => (raw_target.clone(), false),
             };
+            if domain == "std" && reftype == "download" {
+                if target.contains("://") {
+                    tree.set_kind(
+                        id,
+                        NodeKind::Reference {
+                            name: String::new(),
+                            refuri: target,
+                            anonymous: false,
+                            classes: "reference download external".to_string(),
+                        },
+                    );
+                    continue;
+                }
+                if let Some(download) =
+                    crate::downloads::DownloadTarget::resolve(&self.srcdir, docname, &target)
+                {
+                    let href = relative_uri(&base_uri, &download.output_uri());
+                    tree.set_kind(
+                        id,
+                        NodeKind::Reference {
+                            name: download.source_relative,
+                            refuri: href,
+                            anonymous: false,
+                            classes: "reference download internal".to_string(),
+                        },
+                    );
+                    continue;
+                }
+                eprintln!(
+                    "Warning: download file not readable: {target:?} (referenced from {docname:?})"
+                );
+            }
             if matches!(domain.as_str(), "c" | "cpp")
                 && matches!(reftype.as_str(), "expr" | "texpr")
             {
@@ -4103,85 +4141,10 @@ fn shorten_xref_target(target: &str, domain: &str) -> String {
 }
 
 fn local_section_entries(env: &BuildEnvironment, docname: &str) -> Vec<crate::toctree::TocEntry> {
-    fn text_content(tree: &Doctree, id: NodeId) -> String {
-        match &tree.node(id).kind {
-            NodeKind::Text(text) => text.clone(),
-            NodeKind::Literal => format!(
-                "\x01{}\x02",
-                tree.node(id)
-                    .children
-                    .iter()
-                    .map(|&child| text_content(tree, child))
-                    .collect::<String>()
-            ),
-            _ => tree
-                .node(id)
-                .children
-                .iter()
-                .map(|&child| text_content(tree, child))
-                .collect(),
-        }
-    }
-
-    fn module_target_in_section(tree: &Doctree, section_id: NodeId) -> Option<String> {
-        let mut pending = tree
-            .node(section_id)
-            .children
-            .iter()
-            .rev()
-            .copied()
-            .collect::<Vec<_>>();
-        while let Some(node_id) = pending.pop() {
-            let node = tree.node(node_id);
-            match &node.kind {
-                NodeKind::Target { ids, .. } if ids.starts_with("module-") => {
-                    return Some(ids.clone());
-                }
-                NodeKind::Section { .. } => continue,
-                _ => pending.extend(node.children.iter().rev().copied()),
-            }
-        }
-        None
-    }
-
-    fn collect(tree: &Doctree, parent: NodeId, docname: &str) -> Vec<crate::toctree::TocEntry> {
-        let mut entries = Vec::new();
-        let mut current_module = None;
-        for &id in &tree.node(parent).children {
-            let node = tree.node(id);
-            if let NodeKind::Target { ids, .. } = &node.kind {
-                current_module = ids.strip_prefix("module-").map(str::to_string);
-                continue;
-            }
-            let NodeKind::Section { ids, .. } = &node.kind else {
-                continue;
-            };
-            let Some(title) = node.children.iter().find_map(|&child| {
-                matches!(tree.node(child).kind, NodeKind::Title).then(|| text_content(tree, child))
-            }) else {
-                continue;
-            };
-            let module_target = module_target_in_section(tree, id);
-            let section_target = module_target
-                .or_else(|| {
-                    current_module
-                        .as_deref()
-                        .map(|module| format!("module-{module}"))
-                })
-                .unwrap_or_else(|| ids.clone());
-            entries.push(crate::toctree::TocEntry {
-                docname: format!("{docname}#{section_target}"),
-                title,
-                children: collect(tree, id, docname),
-            });
-        }
-        entries
-    }
-
     let Ok(tree) = env.get_doctree(docname) else {
         return Vec::new();
     };
-    let mut sections = collect(&tree, tree.root(), docname);
+    let mut sections = crate::theme_render::local_toc_from_doctree(Some(&tree), docname);
     if sections
         .first()
         .is_some_and(|entry| env.titles.get(docname) == Some(&entry.title))
@@ -9598,6 +9561,12 @@ chapters:
         let entries = local_section_entries(&env, "sandbox");
         let api = find_entry(&entries, "API").expect("API section is in local TOC");
         assert_eq!(api.docname, "sandbox#module-jinja2.sandbox");
+        let sandboxed_environment = find_entry(&entries, "SandboxedEnvironment")
+            .expect("Python class descriptions are in local TOC");
+        assert_eq!(
+            sandboxed_environment.docname,
+            "sandbox#jinja2.sandbox.SandboxedEnvironment"
+        );
         let seccomp =
             find_entry(&entries, "Seccomp Filtering API").expect("Seccomp section is in local TOC");
         assert_eq!(seccomp.docname, "sandbox#module-jinja2.seccomp");

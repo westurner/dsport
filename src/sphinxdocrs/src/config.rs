@@ -478,12 +478,15 @@ fn add_conf_import_paths(py: Python<'_>, conf_py: &Path) -> PyResult<()> {
     let confdir = conf_py.parent().unwrap_or_else(|| Path::new("."));
     let mut paths = vec![confdir.to_path_buf()];
     paths.extend(vendored_python_paths(confdir));
+    paths.extend(python_site_packages_paths(confdir));
     prepend_python_paths(&sys_path, paths)
 }
 
 pub(crate) fn add_vendored_import_paths(py: Python<'_>, start: &Path) -> PyResult<()> {
     let sys_path = py.import("sys")?.getattr("path")?.cast_into::<PyList>()?;
-    prepend_python_paths(&sys_path, vendored_python_paths(start))
+    let mut paths = vendored_python_paths(start);
+    paths.extend(python_site_packages_paths(start));
+    prepend_python_paths(&sys_path, paths)
 }
 
 pub(crate) fn vendored_python_paths(start: &Path) -> Vec<std::path::PathBuf> {
@@ -502,6 +505,43 @@ pub(crate) fn vendored_python_paths(start: &Path) -> Vec<std::path::PathBuf> {
             let docutils_root = source_root.join("docutils");
             if docutils_root.join("docutils/__init__.py").is_file() {
                 paths.push(docutils_root);
+            }
+        }
+    }
+    paths
+}
+
+pub(crate) fn python_site_packages_paths(start: &Path) -> Vec<std::path::PathBuf> {
+    let mut virtualenvs = Vec::new();
+    if let Some(virtualenv) = std::env::var_os("VIRTUAL_ENV").map(std::path::PathBuf::from)
+        && virtualenv.is_dir()
+    {
+        virtualenvs.push(virtualenv);
+    }
+    for ancestor in start.ancestors() {
+        let virtualenv = ancestor.join(".venv");
+        if virtualenv.is_dir() && !virtualenvs.contains(&virtualenv) {
+            virtualenvs.push(virtualenv);
+        }
+    }
+
+    let mut paths = Vec::new();
+    for virtualenv in virtualenvs {
+        let windows_site_packages = virtualenv.join("Lib/site-packages");
+        if windows_site_packages.is_dir() {
+            paths.push(windows_site_packages);
+        }
+        let lib = virtualenv.join("lib");
+        let Ok(entries) = std::fs::read_dir(lib) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let directory = entry.path();
+            if entry.file_name().to_string_lossy().starts_with("python") {
+                let site_packages = directory.join("site-packages");
+                if site_packages.is_dir() {
+                    paths.push(site_packages);
+                }
             }
         }
     }

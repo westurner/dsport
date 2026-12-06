@@ -31,6 +31,7 @@ pub mod builders;
 pub mod cli;
 pub mod config;
 pub mod domains;
+pub(crate) mod downloads;
 pub mod environment;
 #[cfg(feature = "sqlite-error-db")]
 pub mod error_log;

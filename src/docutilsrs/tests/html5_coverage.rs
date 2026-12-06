@@ -31,6 +31,56 @@ fn image_dimensions_are_preserved_in_html5_output() {
 }
 
 #[test]
+fn command_role_uses_sphinx_html_markup() {
+    let tree = docutilsrs::parse_rst("Run :command:`sphinx-build`.\n");
+    let html = html5(
+        &tree,
+        &Html5Options {
+            sphinx_compat: true,
+            ..Html5Options::default()
+        },
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(
+        html.contains("<strong class=\"command\">sphinx-build</strong>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn local_contents_directive_renders_section_links_and_consumes_options() {
+    let source = "Guide\n=====\n\n.. contents:: Section contents\n   :local:\n   :depth: 2\n   :backlinks: none\n\nFirst section\n-------------\n\nNested section\n~~~~~~~~~~~~~~\n\nDeep section\n^^^^^^^^^^^^^\n\nSecond section\n--------------\n";
+    let tree = docutilsrs::parse_rst_for_sphinx(
+        source,
+        "guide",
+        docutilsrs::TitlePromotion::Preserve,
+        true,
+    );
+    let html = html5(
+        &tree,
+        &Html5Options {
+            sphinx_compat: true,
+            ..Html5Options::default()
+        },
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(html.contains("<nav class=\"contents local\""), "{html}");
+    let toc = html
+        .split("</nav>")
+        .next()
+        .expect("contents nav should close");
+    assert!(toc.contains("Section contents"), "{toc}");
+    assert!(toc.contains("href=\"#first-section\""), "{toc}");
+    assert!(toc.contains("href=\"#nested-section\""), "{toc}");
+    assert!(toc.contains("href=\"#second-section\""), "{toc}");
+    assert!(!toc.contains("href=\"#deep-section\""), "{toc}");
+    assert!(!html.contains("<dt>depth</dt>"), "{html}");
+    assert!(!html.contains("<dt>backlinks</dt>"), "{html}");
+}
+
+#[test]
 fn html_lists_use_sphinx_block_spacing_by_default() {
     let tree = docutilsrs::parse_rst(
         "Guide\n=====\n\n* first item\n* second item\n\n#. numbered one\n#. numbered two\n",

@@ -822,11 +822,39 @@ pub fn scan_domain_objects(
     let mut class_stack: Vec<(usize, String)> = Vec::new();
     let directive_prefix = format!("{domain}:");
     let lines = source.lines().collect::<Vec<_>>();
+    let mut literal_block_indent = None;
 
     for (line_index, line) in lines.iter().enumerate() {
         let line = *line;
         let trimmed = line.trim_start();
         let own_indent = line.len() - trimmed.len();
+        if let Some(base_indent) = literal_block_indent {
+            if trimmed.is_empty() || own_indent > base_indent {
+                continue;
+            }
+            literal_block_indent = None;
+        }
+        if [
+            ".. code-block::",
+            ".. code::",
+            ".. sourcecode::",
+            ".. parsed-literal::",
+            ".. literalinclude::",
+            ".. raw::",
+            ".. doctest::",
+            ".. testcode::",
+            ".. testoutput::",
+            ".. graphviz::",
+            ".. inheritance-diagram::",
+            ".. math::",
+        ]
+        .iter()
+        .any(|directive| trimmed.starts_with(directive))
+            || (!trimmed.starts_with("..") && trimmed.ends_with("::"))
+        {
+            literal_block_indent = Some(own_indent);
+            continue;
+        }
         let Some(rest) = trimmed.strip_prefix("..") else {
             continue;
         };
@@ -1306,6 +1334,51 @@ mod tests {
         assert_eq!(objs[1].objtype, "function");
         assert_eq!(objs[1].fullname, "pkg.mod.greet");
         assert_eq!(objs[1].signature, "name, loud=False");
+    }
+
+    #[test]
+    fn scan_domain_objects_ignores_directives_inside_literal_blocks() {
+        use super::super::py_domain::py_signature_of;
+
+        let src = "\
+.. py:module:: package.real
+
+Example::
+
+   .. py:module:: package.fake
+   .. py:function:: fake()
+
+.. code-block:: rst
+
+   .. py:module:: package.another_fake
+   .. py:function:: another_fake()
+
+.. py:function:: real()
+";
+        let objects = scan_domain_objects(
+            src,
+            "py",
+            &["module", "currentmodule"],
+            &["currentclass"],
+            &["class", "exception"],
+            &[
+                "function",
+                "method",
+                "classmethod",
+                "staticmethod",
+                "attribute",
+                "data",
+            ],
+            py_signature_of,
+        );
+
+        assert!(objects.iter().any(|object| object.fullname == "package.real"));
+        assert!(objects
+            .iter()
+            .any(|object| object.fullname == "package.real.real"));
+        assert!(!objects
+            .iter()
+            .any(|object| object.fullname.contains("fake")));
     }
 
     #[test]

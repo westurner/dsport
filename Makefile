@@ -692,8 +692,10 @@ OTHERDOCS_PY_PREBUILD_sphinxdocrs = \
 endif
 OTHERDOCS_PY_SPHINXOPTS_docutilsrs = -E -D extensions=myst_parser
 
-OTHERDOCS_RS_SPHINXBUILD_sphinx = $(SPHINXBUILDRS)
+OTHERDOCS_RS_SPHINXBUILD_sphinx = 'SPHINXDOCRS_NATIVE=1 SPHINXDOCRS_BIBTEX=0 SPHINXDOCRS_WEBMCP=0 cargo run --bin sphinx-build-rs --'
 OTHERDOCS_RS_SPHINXOPTS_sphinx =
+OTHERDOCS_RS_PREBUILD_sphinx = \
+	$(OTHERDOCS_PY_SPHINXBUILD) -M clean $(abspath $(OTHERDOCS_DOCS_sphinx)) $(abspath $(OTHERDOCS_DOCS_sphinx)/_build_rs)
 OTHERDOCS_RS_SPHINXBUILD_sphinxdocrs = \
 	'SPHINXDOCRS_NATIVE=1 SPHINXDOCRS_BIBTEX=0 SPHINXDOCRS_WEBMCP=0 cargo run --manifest-path ../../../Cargo.toml -p sphinxdocrs --features csl-citeproc --bin sphinx-build-rs --'
 OTHERDOCS_RS_SPHINXOPTS_sphinxdocrs =
@@ -729,13 +731,16 @@ $(foreach pkg,$(OTHERDOCS_PACKAGES),$(eval $(call otherdocs-build-rules,$(pkg)))
 otherdocs-sphinx: otherdocs-sphinx-py otherdocs-sphinx-rs otherdocs-sphinx-diff
 
 otherdocs-sphinx-diff: otherdocs-sphinx-py otherdocs-sphinx-rs
-	python3 tools/sphinx_html_diff.py --python-html src/sphinx/doc/_build_py/html --rust-html src/sphinx/doc/_build_rs/html --source src/sphinx/doc > otherdocs-sphinx-py-rs.diff; status=$$?; \
-	ls -al otherdocs-sphinx-py-rs.diff ; \
-	if test $$status -ne 0; then echo "Sphinx semantic parity check failed"; fi; \
-	#$(MAKE) otherdocs-sphinx-diff-bytes
-	$(MAKE) otherdocs-sphinx-text-diff
-	set -x; ls -al otherdocs-sphinx-py-rs.diff*
-	exit $$status
+	@set +e; \
+	diff -Naur src/sphinx/doc/_build_py/html src/sphinx/doc/_build_rs/html > otherdocs-sphinx-py-rs.diff; diff_status=$$?; \
+	python3 tools/sphinx_html_diff.py --python-html src/sphinx/doc/_build_py/html --rust-html src/sphinx/doc/_build_rs/html --source src/sphinx/doc > otherdocs-sphinx-py-rs.diffreport.txt; semantic_status=$$?; \
+	ls -al otherdocs-sphinx-py-rs.diffreport.txt; \
+	if test $$semantic_status -ne 0; then echo "Sphinx semantic parity check failed"; fi; \
+	$(MAKE) otherdocs-sphinx-text-diff; text_status=$$?; \
+	ls -al otherdocs-sphinx-py-rs.diff*; \
+	if test $$diff_status -gt 1; then exit $$diff_status; fi; \
+	if test $$text_status -ne 0; then exit $$text_status; fi; \
+	exit $$semantic_status
 
 otherdocs-sphinx-diff-bytes: otherdocs-sphinx-byte-diff
 
@@ -746,11 +751,14 @@ otherdocs-sphinx-byte-diff:
 	exit $$status
 
 otherdocs-sphinx-text-diff:
-	diff -Nur -x .doctrees -x .buildinfo src/sphinx/doc/_build_py/html src/sphinx/doc/_build_rs/html > otherdocs-sphinx-py-rs-text.diff; status=$$?; \
+	@set +e; \
+	diff -Nur -x .doctrees -x .buildinfo src/sphinx/doc/_build_py/html src/sphinx/doc/_build_rs/html > otherdocs-sphinx-py-rs-text.diff; diff_status=$$?; \
 	ls -al otherdocs-sphinx-py-rs-text.diff; \
-	if test $$status -eq 1; then echo "Sphinx text-level output differs"; fi; \
-	$(MAKE) otherdocs-sphinx-text-diffstat
-	exit $$status
+	if test $$diff_status -eq 1; then echo "Sphinx text-level output differs"; fi; \
+	$(MAKE) otherdocs-sphinx-text-diffstat; stat_status=$$?; \
+	if test $$stat_status -ne 0; then exit $$stat_status; fi; \
+	if test $$diff_status -gt 1; then exit $$diff_status; fi; \
+	exit 0
 
 otherdocs-sphinx-diffstat: otherdocs-sphinx-py otherdocs-sphinx-rs
 	$(MAKE) otherdocs-sphinx-text-diff
@@ -762,6 +770,7 @@ otherdocs-sphinx-bytes: otherdocs-sphinx-py otherdocs-sphinx-rs
 DIFFSTAT = cargo run --quiet --bin diffstat -- --file
 
 otherdocs-sphinx-text-diffstat:
+	#${DIFFSTAT} otherdocs-sphinx-py-rs-text.diff --format jsonlines --show-line-ranges #--show-actual-diffs
 	${DIFFSTAT} otherdocs-sphinx-py-rs-text.diff > otherdocs-sphinx-py-rs-text.diffstat
 
 # The Rust package docs use MyST sources, so their two output trees are

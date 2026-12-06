@@ -14,7 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::doctree::{Doctree, NodeId, NodeKind};
+use crate::doctree::{Doctree, NodeAttributeValue, NodeId, NodeKind};
 
 pub fn parse_rst(source: &str) -> Doctree {
     parse_rst_with_source(source, "<string>")
@@ -596,6 +596,7 @@ pub enum Block {
     SubstitutionDefinition {
         name: String,
         text: String,
+        content: Option<Box<Block>>,
     },
     Comment(String),
     /// `.. default-role:: [name]` — applied in document order during
@@ -661,6 +662,22 @@ pub enum Block {
         height: Option<String>,
         classes: String,
         target: Option<String>,
+    },
+    Graphviz {
+        filename: Option<String>,
+        code: String,
+        alt: Option<String>,
+        align: Option<String>,
+        caption: Option<String>,
+        classes: Vec<String>,
+        layout: Option<String>,
+    },
+    InheritanceDiagram {
+        classes: Vec<String>,
+        parts: i32,
+        private_bases: bool,
+        top_classes: Vec<String>,
+        include_subclasses: bool,
     },
     Figure {
         uri: String,
@@ -1806,15 +1823,25 @@ fn parse_explicit(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Opti
             return Some(Block::SubstitutionDefinition {
                 name: subname,
                 text,
+                content: None,
             });
         }
-        // Other substitution directives (e.g. image) are accepted-deviation
-        // and dropped.
+        if directive == "image" {
+            let content = parse_directive(lines, i_ref, base_indent, directive.to_string(), dargs);
+            return Some(Block::SubstitutionDefinition {
+                name: subname,
+                text: String::new(),
+                content: Some(Box::new(content)),
+            });
+        }
+        // Unsupported substitution directives are retained as empty
+        // definitions instead of being mistaken for ordinary text.
         *i_ref = i + 1;
         consume_indented(lines, i_ref, base_indent);
         return Some(Block::SubstitutionDefinition {
             name: subname,
             text: String::new(),
+            content: None,
         });
     }
 
@@ -2447,6 +2474,52 @@ fn parse_directive(
                 tokens,
             }
         }
+        "graphviz" => {
+            *i_ref = content_index;
+            let mut alt = None;
+            let mut align = None;
+            let mut caption = None;
+            let mut classes = Vec::new();
+            let mut layout = None;
+            let mut code = Vec::new();
+            let mut reading_options = true;
+            for line in content {
+                let trimmed = line.trim();
+                if reading_options {
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Some((key, value)) = field_marker(trimmed) {
+                        match key.as_str() {
+                            "alt" => alt = Some(value.to_string()),
+                            "align" => align = Some(value.trim().to_string()),
+                            "caption" => caption = Some(value.to_string()),
+                            "class" => {
+                                classes = value
+                                    .replace(',', " ")
+                                    .split_whitespace()
+                                    .map(str::to_string)
+                                    .collect();
+                            }
+                            "layout" | "graphviz_dot" => layout = Some(value.to_string()),
+                            _ => {}
+                        }
+                        continue;
+                    }
+                    reading_options = false;
+                }
+                code.push(line);
+            }
+            Block::Graphviz {
+                filename: (!args.trim().is_empty()).then(|| args.trim().to_string()),
+                code: code.join("\n"),
+                alt,
+                align,
+                caption,
+                classes,
+                layout,
+            }
+        }
         "raw" => {
             let format = args.trim().to_string();
             *i_ref += 1;
@@ -2778,25 +2851,36 @@ fn parse_directive(
                 children,
             }
         }
-        "graphviz" | "inheritance-diagram" => {
-            let code = args.trim().to_string();
-            *i_ref += 1;
-            let inner = consume_indented_text(lines, i_ref, base_indent);
-            let body = if inner.is_empty() {
-                code
-            } else if code.is_empty() {
-                inner.join("\n")
-            } else {
-                format!("{}\n{}", code, inner.join("\n"))
-            };
-            Block::Container {
-                classes: format!("graphviz {}", name),
-                children: vec![Block::LiteralBlock {
-                    text: body,
-                    classes: "graphviz".to_string(),
-                    caption: None,
-                    tokens: None,
-                }],
+        "inheritance-diagram" => {
+            *i_ref = content_index;
+            let mut parts = 0;
+            let mut private_bases = false;
+            let mut top_classes = Vec::new();
+            let mut include_subclasses = false;
+            for line in content {
+                if let Some((key, value)) = field_marker(line.trim()) {
+                    match key.as_str() {
+                        "parts" => parts = value.trim().parse().unwrap_or(0),
+                        "private-bases" => private_bases = true,
+                        "top-classes" => {
+                            top_classes = value
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|value| !value.is_empty())
+                                .map(str::to_string)
+                                .collect();
+                        }
+                        "include-subclasses" => include_subclasses = true,
+                        _ => {}
+                    }
+                }
+            }
+            Block::InheritanceDiagram {
+                classes: args.split_whitespace().map(str::to_string).collect(),
+                parts,
+                private_bases,
+                top_classes,
+                include_subclasses,
             }
         }
         "tabularcolumns" => {
@@ -2804,13 +2888,54 @@ fn parse_directive(
             let _inner = consume_indented_text(lines, i_ref, base_indent);
             Block::Comment(format!("tabularcolumns: {}", args))
         }
-        "contents" | "topic" => {
-            let title = if args.trim().is_empty() {
-                if name == "contents" {
+        "contents" => {
+            let local = content
+                .iter()
+                .any(|line| field_marker(line.trim()).is_some_and(|(key, _)| key == "local"));
+            let depth = content
+                .iter()
+                .filter_map(|line| field_marker(line.trim()))
+                .find_map(|(key, value)| {
+                    (key == "depth")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            let custom_classes = content
+                .iter()
+                .filter_map(|line| field_marker(line.trim()))
+                .find_map(|(key, value)| (key == "class").then_some(value))
+                .unwrap_or_default()
+                .replace(',', " ");
+            let title = if args.trim().is_empty() && local {
+                None
+            } else {
+                Some(if args.trim().is_empty() {
                     "Contents".to_string()
                 } else {
-                    String::new()
-                }
+                    args.trim().to_string()
+                })
+            };
+            let title_id = normalize_id(title.as_deref().unwrap_or("Contents"));
+            let mut classes = vec!["contents".to_string()];
+            if local {
+                classes.push("local".to_string());
+            }
+            classes.extend(custom_classes.split_whitespace().map(str::to_string));
+            classes.push(format!("sphinxdocrs-contents-depth-{depth}"));
+            classes.push(format!("sphinxdocrs-contents-id-{title_id}"));
+            *i_ref = content_index;
+            Block::Container {
+                classes: classes.join(" "),
+                children: title
+                    .into_iter()
+                    .map(|text| Block::Paragraph { text, line: 0 })
+                    .collect(),
+            }
+        }
+        "topic" => {
+            let title = if args.trim().is_empty() {
+                String::new()
             } else {
                 args.trim().to_string()
             };
@@ -3159,17 +3284,11 @@ fn parse_directive(
                 next += 1;
             }
             *i_ref = next;
-            let content_indent = peek_inner_indent(lines, *i_ref, base_indent);
-            let mut children = Vec::new();
-            if let Some(ci) = content_indent {
-                let inner = consume_indented_lines(lines, i_ref, ci);
-                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks(&refs, ci, 0);
-            }
+            let (children, _, no_contents_entry) = parse_object_body(lines, i_ref, base_indent);
             Block::ObjectDescription {
                 classes,
                 ids,
-                no_contents_entry: false,
+                no_contents_entry,
                 sig_text,
                 aliases,
                 children,
@@ -4136,9 +4255,17 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                     },
                 );
             }
-            Block::SubstitutionDefinition { name, text } => {
+            Block::SubstitutionDefinition {
+                name,
+                text,
+                content,
+            } => {
                 let sd = tree.append(parent, NodeKind::SubstitutionDefinition { names: name });
-                parse_inline(tree, sd, ctx, &text);
+                if let Some(content) = content {
+                    tasks.push((sd, *content));
+                } else {
+                    parse_inline(tree, sd, ctx, &text);
+                }
             }
             Block::Comment(text) => {
                 let c = tree.append(parent, NodeKind::Comment);
@@ -4461,6 +4588,122 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                         tasks.push((leg, b));
                     }
                 }
+            }
+            Block::Graphviz {
+                filename,
+                code,
+                alt,
+                align,
+                caption,
+                classes,
+                layout,
+            } => {
+                if !ctx.sphinx_compat {
+                    let body = filename.unwrap_or(code);
+                    tasks.push((
+                        parent,
+                        Block::Container {
+                            classes: "graphviz graphviz".to_string(),
+                            children: vec![Block::LiteralBlock {
+                                text: body,
+                                classes: "graphviz".to_string(),
+                                caption: None,
+                                tokens: None,
+                            }],
+                        },
+                    ));
+                    continue;
+                }
+                let mut attrs = std::collections::BTreeMap::new();
+                for (name, value) in [
+                    ("filename", filename),
+                    ("alt", alt),
+                    ("align", align),
+                    ("caption", caption),
+                    ("layout", layout),
+                ] {
+                    if let Some(value) = value {
+                        attrs.insert(name.to_string(), NodeAttributeValue::String(value));
+                    }
+                }
+                attrs.insert(
+                    "classes".to_string(),
+                    NodeAttributeValue::List(
+                        classes
+                            .into_iter()
+                            .map(NodeAttributeValue::String)
+                            .collect(),
+                    ),
+                );
+                let graphviz = tree.append(
+                    parent,
+                    NodeKind::Extension {
+                        class_name: "sphinxdocrs.graphviz".to_string(),
+                        attrs,
+                    },
+                );
+                tree.append(graphviz, NodeKind::Text(code));
+            }
+            Block::InheritanceDiagram {
+                classes,
+                parts,
+                private_bases,
+                top_classes,
+                include_subclasses,
+            } => {
+                if !ctx.sphinx_compat {
+                    tasks.push((
+                        parent,
+                        Block::Container {
+                            classes: "graphviz inheritance-diagram".to_string(),
+                            children: vec![Block::LiteralBlock {
+                                text: classes.join(" "),
+                                classes: "graphviz".to_string(),
+                                caption: None,
+                                tokens: None,
+                            }],
+                        },
+                    ));
+                    continue;
+                }
+                let mut attrs = std::collections::BTreeMap::new();
+                attrs.insert(
+                    "classes".to_string(),
+                    NodeAttributeValue::List(
+                        classes
+                            .into_iter()
+                            .map(NodeAttributeValue::String)
+                            .collect(),
+                    ),
+                );
+                attrs.insert(
+                    "parts".to_string(),
+                    NodeAttributeValue::Signed(i64::from(parts)),
+                );
+                attrs.insert(
+                    "private_bases".to_string(),
+                    NodeAttributeValue::Bool(private_bases),
+                );
+                attrs.insert(
+                    "top_classes".to_string(),
+                    NodeAttributeValue::List(
+                        top_classes
+                            .into_iter()
+                            .map(NodeAttributeValue::String)
+                            .collect(),
+                    ),
+                );
+                attrs.insert(
+                    "include_subclasses".to_string(),
+                    NodeAttributeValue::Bool(include_subclasses),
+                );
+                tree.append(
+                    parent,
+                    NodeKind::Extension {
+                        class_name: "sphinxdocrs.inheritance-diagram".to_string(),
+                        attrs,
+                    },
+                );
             }
             Block::Raw { format, text } => {
                 let r = tree.append(parent, NodeKind::Raw { format });

@@ -6211,7 +6211,15 @@ fn emit_role(
         | "cpp:concept" | "cpp:enum" | "cpp:enumerator" | "cpp:expr" | "cpp:func"
         | "cpp:function" | "cpp:member" | "cpp:struct" | "cpp:templateparam" | "cpp:texpr"
         | "cpp:type" | "cpp:union" | "cpp:var" | "rst:dir" | "rst:role" => {
-            let (explicit_title, target) = if let Some(idx) = content.find('<') {
+            let explicit_title_index = content.char_indices().find_map(|(index, character)| {
+                (character == '<'
+                    && content[..index]
+                        .chars()
+                        .next_back()
+                        .is_some_and(char::is_whitespace))
+                .then_some(index)
+            });
+            let (explicit_title, target) = if let Some(idx) = explicit_title_index {
                 if content.ends_with('>') {
                     let title = content[..idx].trim().to_string();
                     let tgt = content[idx + 1..content.len() - 1].trim().to_string();

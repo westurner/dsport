@@ -23,7 +23,7 @@ starting with files under `_downloads`, `_static`, `_images`, and `_modules`.
 The latest `make otherdocs-sphinx` run rebuilt both trees and confirmed
 matching file inventories in `_downloads`, `_static`, `_images`, and `_modules`.
 The semantic gate still fails: 131 pages have 99.69% visible-text overlap,
-98.87% link overlap, and 99.21% heading/anchor overlap. `diffstat` shows
+98.89% link overlap, and 99.21% heading/anchor overlap. `diffstat` shows
 content differences in shared `_modules` pages rather than missing files.
 
 The `LaTeXBuilder.name` autodoc anchor now expands to its fully qualified
@@ -48,12 +48,19 @@ reuses the theme's richer local-TOC extraction so described objects appear in
 nested toctrees.
 
 Nightly branch coverage for the full `sphinxdocrs` library is currently
-75.62% (4,190/5,541 branches across all targets); the requested 100% target
-is not yet met, with 1,351 uncovered branches.
+75.42% (4,194/5,561 branches across all targets); the requested 100% target
+is not yet met, with 1,367 uncovered branches. The latest run passed 1,230
+library tests.
+
+The C++ domain now registers template parameters against their owning
+declaration, allowing concept parameter references such as `:cpp:expr:\`It\``
+to resolve to the concept anchor. The parser also avoids interpreting C++
+template angle brackets as explicit-title cross-reference syntax. The
+remaining C++-specific missing link is in the `cpp:alias` overload listing.
 
 ## Next steps
 
-1. Use the latest semantic diff to fix the remaining C/C++ cross-reference
+1. Use the latest semantic diff to fix the remaining `cpp:alias` overload
    links, extra Rust-only anchors, and visible-text gaps in domain/API pages.
 2. Resolve remaining autodoc/viewcode content differences and address the
    remaining untested branches in `sphinxdocrs`.

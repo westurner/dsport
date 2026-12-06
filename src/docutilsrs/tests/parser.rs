@@ -1345,6 +1345,30 @@ fn command_option_ids_preserve_short_option_case_and_aliases() {
 }
 
 #[test]
+fn cpp_template_angles_are_not_parsed_as_explicit_xref_titles() {
+    docutilsrs::roles::register_canonical_role("cpp:class");
+    let tree = parse_rst_for_sphinx(
+        "See :cpp:class:`template\\<> Outer\\<int>`.\n",
+        "index",
+        TitlePromotion::Preserve,
+        true,
+    );
+    let xref = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::PendingXref {
+                refdomain,
+                reftype,
+                reftarget,
+                ..
+            } if refdomain == "cpp" && reftype == "class" => Some(reftarget.as_str()),
+            _ => None,
+        })
+        .expect("C++ class role should produce a pending cross-reference");
+
+    assert_eq!(xref, "template<> Outer<int>");
+}
+
+#[test]
 fn option_cross_references_keep_the_active_program() {
     let tree = parse_rst(".. program:: sphinx-apidoc\n\nSee :option:`--full`.\n");
     let program = (0..tree.nodes_len())

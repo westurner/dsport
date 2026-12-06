@@ -94,6 +94,15 @@ impl CPPDomain {
                     names.push(without_anonymous_scopes);
                 }
             }
+            for parameter in cpp_template_parameter_names(sig_text) {
+                self.note_object(
+                    "templateParam",
+                    format!("{qualified_name}::{parameter}"),
+                    docname,
+                    ids.clone(),
+                    sig_text.clone(),
+                );
+            }
             if objtype == "function" {
                 let overload = CppFunctionOverload {
                     names: names.clone(),
@@ -208,6 +217,73 @@ impl CPPDomain {
         let target = target.strip_suffix("()").unwrap_or(target).trim_end();
         self.lookup(&["function"], target)
     }
+}
+
+fn cpp_template_parameter_names(signature: &str) -> Vec<String> {
+    let Some(template_start) = signature.find("template") else {
+        return Vec::new();
+    };
+    let Some(open_angle) = signature[template_start..]
+        .find('<')
+        .map(|offset| template_start + offset)
+    else {
+        return Vec::new();
+    };
+    let mut depth = 1usize;
+    let mut close_angle = None;
+    for (offset, character) in signature[open_angle + 1..].char_indices() {
+        match character {
+            '<' => depth += 1,
+            '>' => {
+                depth -= 1;
+                if depth == 0 {
+                    close_angle = Some(open_angle + 1 + offset);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(close_angle) = close_angle else {
+        return Vec::new();
+    };
+
+    let parameters = &signature[open_angle + 1..close_angle];
+    let mut names = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (offset, character) in parameters.char_indices().chain(std::iter::once((
+        parameters.len(),
+        ',',
+    ))) {
+        match character {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                let parameter = parameters[start..offset]
+                    .split('=')
+                    .next()
+                    .unwrap_or_default()
+                    .trim();
+                if let Some(name) = parameter.split_whitespace().last() {
+                    let name = name
+                        .trim_start_matches("...")
+                        .trim_end_matches("...")
+                        .trim_matches(['*', '&']);
+                    if !name.is_empty()
+                        && name.chars().all(|character| {
+                            character == '_' || character.is_ascii_alphanumeric()
+                        })
+                    {
+                        names.push(name.to_string());
+                    }
+                }
+                start = offset + character.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    names
 }
 
 fn cpp_qualified_name(tree: &docutilsrs::doctree::Doctree, node_id: usize, name: &str) -> String {
@@ -533,7 +609,9 @@ impl Domain for CPPDomain {
     fn get_objects(&self) -> Vec<ObjectEntry> {
         self.objects
             .iter()
-            .filter(|((objtype, _), _)| objtype != "functionParam")
+            .filter(|((objtype, _), _)| {
+                objtype != "functionParam" && objtype != "templateParam"
+            })
             .map(|((obj_type, name), (docname, anchor, _))| ObjectEntry {
                 obj_type: obj_type.clone(),
                 name: name.clone(),

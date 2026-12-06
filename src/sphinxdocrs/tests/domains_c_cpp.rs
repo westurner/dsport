@@ -115,6 +115,39 @@ fn c_function_member_and_var_ids_match_upstream() {
 }
 
 #[test]
+fn cpp_concept_template_parameters_resolve_to_the_concept_anchor() {
+    let source = "\
+.. cpp:concept:: template<typename It> std::Iterator
+
+   A concept for iterators.
+
+The template parameter :cpp:expr:`It` names the iterated type.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let concept_anchor = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription { classes, ids, .. }
+                if classes.split_whitespace().any(|class| class == "concept") =>
+            {
+                Some(ids.clone())
+            }
+            _ => None,
+        })
+        .expect("concept description should have an anchor");
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference { refuri, .. } if refuri == &format!("#{concept_anchor}")
+    )));
+}
+
+#[test]
 fn c_nested_and_anonymous_ids_match_upstream_docs() {
     let (_src, _doctrees, mut env) = make_env(include_str!("../../sphinx/doc/usage/domains/c.rst"));
     env.find_files().unwrap();

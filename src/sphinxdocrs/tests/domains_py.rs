@@ -3,6 +3,7 @@
 //!
 //! Mirrors the resolvable subset of `sphinx/tests/test_domains/test_domain_py.py`.
 
+use docutilsrs::doctree::NodeKind;
 use sphinxdocrs::config::SphinxConfig;
 use sphinxdocrs::domains::XrefResolution;
 use sphinxdocrs::environment::{BuildEnvironment, EnvProject};
@@ -55,6 +56,29 @@ fn read_all_registers_module_function_and_class() {
         "method".to_string(),
         "pkg.widgets.Widget.render".to_string()
     )));
+}
+
+#[test]
+fn separate_parameter_and_return_type_fields_create_builtin_xrefs() {
+    let (_src, _dt, mut env) = make_disk_env(&[(
+        "api",
+        ".. py:function:: send_message(priority)\n\n   :param priority: The priority.\n   :type priority: int or None\n   :rtype: int\n",
+    )]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("api").unwrap();
+    let int_xrefs = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Inline { classes } if classes == "xref py py-class" => Some(id),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        int_xrefs.len(),
+        2,
+        "{int_xrefs:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
 }
 
 #[test]

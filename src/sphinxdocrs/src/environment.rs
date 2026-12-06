@@ -6442,6 +6442,61 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
         tree.append(field_name, NodeKind::Text(value.to_string()));
     }
 
+    fn append_python_type_text(tree: &mut Doctree, parent: NodeId, text: &str) {
+        let mut cursor = 0;
+        while cursor < text.len() {
+            let character = text[cursor..].chars().next().unwrap();
+            if character.is_ascii_alphabetic() || character == '_' {
+                let start = cursor;
+                cursor += character.len_utf8();
+                while cursor < text.len() {
+                    let next = text[cursor..].chars().next().unwrap();
+                    if next.is_ascii_alphanumeric() || next == '_' {
+                        cursor += next.len_utf8();
+                    } else if next == '.'
+                        && text[cursor + next.len_utf8()..].chars().next().is_some_and(
+                            |after_dot| after_dot.is_ascii_alphanumeric() || after_dot == '_',
+                        )
+                    {
+                        cursor += next.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                let name = &text[start..cursor];
+                if matches!(name, "or" | "and" | "None") {
+                    tree.append(parent, NodeKind::Text(name.to_string()));
+                } else {
+                    let xref = tree.append(
+                        parent,
+                        NodeKind::PendingXref {
+                            reftype: "class".into(),
+                            reftarget: name.to_string(),
+                            refdoc: String::new(),
+                            refdomain: "py".into(),
+                            refprogram: None,
+                            refexplicit: false,
+                            warn_missing: true,
+                        },
+                    );
+                    tree.append(xref, NodeKind::Text(name.to_string()));
+                }
+            } else {
+                let end = cursor + character.len_utf8();
+                tree.append(parent, NodeKind::Text(text[cursor..end].to_string()));
+                cursor = end;
+            }
+        }
+    }
+
+    fn replace_type_field_body(tree: &mut Doctree, body: NodeId, text: &str) {
+        for child in tree.node(body).children.clone() {
+            tree.detach(child);
+        }
+        let paragraph = tree.append(body, NodeKind::Paragraph);
+        append_python_type_text(tree, paragraph, text);
+    }
+
     let field_lists = (0..tree.nodes_len())
         .filter(|&id| {
             let parent = tree.node(id).parent;
@@ -6458,6 +6513,35 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
 
     for field_list in field_lists {
         let original_fields = tree.node(field_list).children.clone();
+        let type_fields = original_fields
+            .iter()
+            .filter_map(|&field| {
+                let children = &tree.node(field).children;
+                let (&name_id, &body_id) = (children.first()?, children.get(1)?);
+                if !matches!(tree.node(name_id).kind, NodeKind::FieldName)
+                    || !matches!(tree.node(body_id).kind, NodeKind::FieldBody)
+                {
+                    return None;
+                }
+                let parts = text_content(tree, name_id)
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>();
+                if parts.len() != 2 || parts[0] != "type" {
+                    return None;
+                }
+                Some((
+                    field,
+                    parts[1].clone(),
+                    text_content(tree, body_id).trim().to_string(),
+                    body_id,
+                ))
+            })
+            .collect::<Vec<_>>();
+        let type_fields_by_argument = type_fields
+            .iter()
+            .map(|(field, argument, value, _)| (argument.clone(), (*field, value.clone())))
+            .collect::<std::collections::HashMap<_, _>>();
         let parent = tree.node(field_list).parent;
         let is_python_type_alias = parent.is_some_and(|parent_id| {
             matches!(
@@ -6516,9 +6600,22 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
                     }
                     _ => return None,
                 };
+                let field_type = field_type.or_else(|| {
+                    type_fields_by_argument
+                        .get(&argument)
+                        .map(|(_, value)| value.clone())
+                });
                 Some((field, argument, field_type, body_id))
             })
             .collect::<Vec<_>>();
+        let merged_type_fields = parameters
+            .iter()
+            .filter_map(|(_, argument, _, _)| {
+                type_fields_by_argument
+                    .get(argument)
+                    .map(|(field, _)| *field)
+            })
+            .collect::<std::collections::HashSet<_>>();
 
         let parameter_list = if parameters.is_empty() {
             None
@@ -6536,19 +6633,7 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
                 tree.append(strong, NodeKind::Text(argument.clone()));
                 if let Some(field_type) = field_type {
                     tree.append(paragraph, NodeKind::Text(" (".into()));
-                    let xref = tree.append(
-                        paragraph,
-                        NodeKind::PendingXref {
-                            reftype: "class".into(),
-                            reftarget: field_type.clone(),
-                            refdoc: String::new(),
-                            refdomain: "py".into(),
-                            refprogram: None,
-                            refexplicit: false,
-                            warn_missing: true,
-                        },
-                    );
-                    tree.append(xref, NodeKind::Text(field_type.clone()));
+                    append_python_type_text(tree, paragraph, field_type);
                     tree.append(paragraph, NodeKind::Text(")".into()));
                 }
                 tree.append(paragraph, NodeKind::Text(" -- ".into()));
@@ -6591,14 +6676,30 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
                 tree.detach(field);
                 continue;
             }
+            if merged_type_fields.contains(&field) {
+                tree.detach(field);
+                continue;
+            }
             if let Some(&field_name) = tree.node(field).children.first()
                 && matches!(tree.node(field_name).kind, NodeKind::FieldName)
-                && matches!(
-                    text_content(tree, field_name).as_str(),
-                    "return" | "returns"
-                )
             {
-                set_field_name(tree, field_name, "Returns:");
+                match text_content(tree, field_name).trim() {
+                    "return" | "returns" => set_field_name(tree, field_name, "Returns:"),
+                    "rtype" => {
+                        set_field_name(tree, field_name, "Return type:");
+                        if let Some(&body) = tree.node(field).children.get(1) {
+                            let value = text_content(tree, body).trim().to_string();
+                            replace_type_field_body(tree, body, &value);
+                        }
+                    }
+                    field_name if field_name.starts_with("type ") => {
+                        if let Some(&body) = tree.node(field).children.get(1) {
+                            let value = text_content(tree, body).trim().to_string();
+                            replace_type_field_body(tree, body, &value);
+                        }
+                    }
+                    _ => {}
+                }
             }
             ordered_fields.push(field);
         }

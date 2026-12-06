@@ -953,6 +953,7 @@ impl BuildEnvironment {
         }?;
         apply_module_section_ids(&mut tree, source);
         apply_python_object_ids(&mut tree, source);
+        apply_js_object_ids(&mut tree, source);
         apply_c_family_object_ids(&mut tree, source);
         apply_python_docfield_transform(&mut tree);
         if self.config.smartquotes() {
@@ -1932,11 +1933,11 @@ impl BuildEnvironment {
             let trimmed = line.trim_start();
             let indent = source_indentation(line);
             if let Some(base_indent) = literal_block_indent {
-                output.push((*line).to_string());
-                if !trimmed.is_empty() && indent <= base_indent {
-                    literal_block_indent = None;
+                if trimmed.is_empty() || indent > base_indent {
+                    output.push((*line).to_string());
+                    continue;
                 }
-                continue;
+                literal_block_indent = None;
             }
 
             if let Some((directive_indent, shift)) = continuation_shift {
@@ -5110,7 +5111,7 @@ fn apply_module_section_ids(tree: &mut Doctree, source: &str) {
                 .lines()
                 .skip(index + 1)
                 .take_while(|option| option.trim().is_empty() || option.starts_with(' '))
-                .any(|option| option.trim() == ":noindex:");
+                .any(|option| matches!(option.trim(), ":no-index:" | ":noindex:"));
             noindex.then_some(name)
         })
         .collect::<HashSet<_>>();
@@ -5119,26 +5120,59 @@ fn apply_module_section_ids(tree: &mut Doctree, source: &str) {
         match &tree.node(id).kind {
             NodeKind::Target { ids, .. } => ids.strip_prefix("module-").map(str::to_string),
             NodeKind::ObjectDescription {
-                classes, sig_text, ..
+                classes,
+                ids,
+                sig_text,
+                ..
             } if classes.split_whitespace().any(|class| class == "module") => sig_text
                 .split_once(' ')
                 .map(|(_, name)| name.trim().to_string())
-                .filter(|name| !name.is_empty()),
+                .filter(|name| !name.is_empty())
+                .or_else(|| ids.strip_prefix("module-").map(str::to_string)),
             _ => None,
         }
     }
 
-    fn module_name_in_section(tree: &Doctree, id: NodeId) -> Option<String> {
-        if let Some(module) = module_name(tree, id) {
-            return Some(module);
+    fn find_module_in_section(tree: &Doctree, section: NodeId) -> Option<String> {
+        fn find(tree: &Doctree, id: NodeId) -> Option<String> {
+            if let Some(module) = module_name(tree, id) {
+                return Some(module);
+            }
+            if matches!(tree.node(id).kind, NodeKind::Section { .. }) {
+                return None;
+            }
+            tree.node(id)
+                .children
+                .iter()
+                .find_map(|&child| find(tree, child))
         }
-        if matches!(tree.node(id).kind, NodeKind::Section { .. }) {
-            return None;
-        }
-        tree.node(id)
+
+        tree.node(section)
             .children
             .iter()
-            .find_map(|&child| module_name_in_section(tree, child))
+            .find_map(|&child| find(tree, child))
+    }
+
+    fn module_at_section_start(tree: &Doctree, section: NodeId) -> Option<String> {
+        let first_content = tree
+            .node(section)
+            .children
+            .iter()
+            .find(|&&child| {
+                !matches!(
+                    tree.node(child).kind,
+                    NodeKind::Title | NodeKind::Target { .. } | NodeKind::Comment
+                )
+            })
+            .copied();
+        let module_node = (0..tree.nodes_len()).find_map(|id| {
+            (tree.node(id).parent == Some(section))
+                .then(|| module_name(tree, id).map(|name| (id, name)))
+                .flatten()
+        })?;
+        first_content
+            .is_none_or(|first_content| module_node.0 < first_content)
+            .then_some(module_node.1)
     }
 
     fn assign_module_section(tree: &mut Doctree, section: NodeId, module: &str) {
@@ -5146,6 +5180,23 @@ fn apply_module_section_ids(tree: &mut Doctree, source: &str) {
             NodeKind::Section { ids, .. } => ids.clone(),
             _ => String::new(),
         };
+        let has_explicit_section_target = tree.node(section).children.iter().any(|&id| {
+            matches!(
+                &tree.node(id).kind,
+                NodeKind::Target {
+                    ids,
+                    names,
+                    refuri,
+                    anonymous: false
+                } if !names.is_empty()
+                    && refuri.is_empty()
+                    && (ids == &old_id
+                        || crate::domains::normalize_id(&names.replace("\\ ", " ")) == old_id)
+            )
+        });
+        if has_explicit_section_target {
+            return;
+        }
         let module_id = format!("module-{module}");
         if !old_id.is_empty() && old_id != module_id {
             let already_has_alias = tree.node(section).children.iter().any(|&id| {
@@ -5192,14 +5243,11 @@ fn apply_module_section_ids(tree: &mut Doctree, source: &str) {
         for child in children {
             if matches!(tree.node(child).kind, NodeKind::Section { .. }) {
                 let module = active_module.clone().or_else(|| {
-                    is_document
-                        .then(|| {
-                            tree.node(child)
-                                .children
-                                .iter()
-                                .find_map(|&id| module_name_in_section(tree, id))
-                        })
-                        .flatten()
+                    if is_document {
+                        find_module_in_section(tree, child)
+                    } else {
+                        module_at_section_start(tree, child)
+                    }
                 });
                 if let Some(module) = module.filter(|name| !noindex_modules.contains(name)) {
                     assign_module_section(tree, child, &module);
@@ -5310,6 +5358,69 @@ fn apply_python_object_ids(tree: &mut Doctree, source: &str) {
         if let NodeKind::ObjectDescription { ids, .. } = &mut tree.node_mut(node_id).kind {
             *ids = format!("{parent_ids}.{member}");
         }
+    }
+}
+
+fn apply_js_object_ids(tree: &mut Doctree, source: &str) {
+    let objects = crate::domains::scan::scan_domain_objects(
+        source,
+        "js",
+        crate::domains::js_domain::MODULE_TYPES,
+        crate::domains::js_domain::CLASS_CONTEXT_TYPES,
+        crate::domains::js_domain::CONTAINER_TYPES,
+        crate::domains::js_domain::PLAIN_TYPES,
+        crate::domains::js_domain::js_signature_of,
+    );
+    let mut next_object = 0;
+
+    for node_id in 0..tree.nodes_len() {
+        let (object_type, signature, has_id) = match &tree.node(node_id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                ids,
+                sig_text,
+                ..
+            } if classes.split_whitespace().any(|class| class == "js") => (
+                classes
+                    .split_whitespace()
+                    .last()
+                    .unwrap_or_default()
+                    .to_string(),
+                sig_text.clone(),
+                !ids.is_empty(),
+            ),
+            _ => continue,
+        };
+        if !has_id {
+            continue;
+        }
+
+        let prefix = format!("js:{object_type} ");
+        let signature = signature.strip_prefix(&prefix).unwrap_or(&signature);
+        let (signature_name, _) =
+            crate::domains::js_domain::js_signature_of(&object_type, signature);
+        let local_name = signature_name.rsplit('.').next().unwrap_or(&signature_name);
+        let Some((object_index, object)) =
+            objects
+                .iter()
+                .enumerate()
+                .skip(next_object)
+                .find(|(_, object)| {
+                    object.objtype == object_type
+                        && object.fullname.rsplit('.').next() == Some(local_name)
+                })
+        else {
+            continue;
+        };
+        let id = if object_type == "module" {
+            crate::domains::js_domain::js_object_id(&format!("module-{}", object.fullname))
+        } else {
+            crate::domains::js_domain::js_object_id(&object.fullname)
+        };
+        if let NodeKind::ObjectDescription { ids, .. } = &mut tree.node_mut(node_id).kind {
+            *ids = id;
+        }
+        next_object = object_index + 1;
     }
 }
 
@@ -6580,6 +6691,33 @@ mod tests {
     }
 
     #[test]
+    fn autoattribute_after_literal_block_is_expanded() {
+        let env = make_env();
+        let source = concat!(
+            ".. module:: sphinx.builders.latex\n\n",
+            ".. class:: LaTeXBuilder\n\n",
+            "   .. code-block:: text\n\n",
+            "      literal content\n\n",
+            "   .. autoattribute:: name\n",
+        );
+
+        let expanded = env
+            .expand_autoattribute_docs(source)
+            .expect("the class and attribute should be expanded");
+
+        assert!(expanded.contains(".. py:class:: sphinx.builders.latex.LaTeXBuilder"));
+        assert!(expanded.contains(".. py:attribute:: name = 'latex'"));
+        assert!(!expanded.contains(".. autoattribute:: name"));
+
+        let tree = env.parse_source("usage/builders/index", &expanded).unwrap();
+        assert!((0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::ObjectDescription { ids, .. }
+                if ids == "sphinx.builders.latex.LaTeXBuilder.name"
+        )));
+    }
+
+    #[test]
     fn autoattribute_expansion_qualifies_members_without_class_context() {
         let env = make_env();
         let expanded = env
@@ -7204,6 +7342,105 @@ mod tests {
     }
 
     #[test]
+    fn module_directive_preserves_explicit_section_anchor() {
+        let env = make_env();
+        let tree = env
+            .parse_source(
+                "builders",
+                ".. _builders:\n\nBuilders\n========\n\n.. module:: sphinx.builders\n",
+            )
+            .unwrap();
+
+        assert!((0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Section { ids, .. } if ids == "builders"
+        )));
+        assert!((0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Target { ids, .. } if ids == "module-sphinx.builders"
+        )));
+    }
+
+    #[test]
+    fn no_index_module_directive_keeps_the_document_title_anchor() {
+        let source = include_str!("../../sphinx/doc/development/howtos/setup_extension.rst");
+        let mut tree = docutilsrs::parse_rst_for_sphinx(
+            source,
+            "development/howtos/setup_extension",
+            docutilsrs::TitlePromotion::Preserve,
+            true,
+        );
+        apply_module_section_ids(&mut tree, source);
+
+        assert!((0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Section {
+                ids,
+                ..
+            } if ids == "depend-on-another-extension"
+        )));
+    }
+
+    #[test]
+    fn module_directive_inside_title_section_sets_module_anchor() {
+        let source = include_str!("../../sphinx/doc/usage/extensions/imgconverter.rst");
+        let mut tree = docutilsrs::parse_rst_for_sphinx(
+            source,
+            "usage/extensions/imgconverter",
+            docutilsrs::TitlePromotion::Preserve,
+            true,
+        );
+        apply_module_section_ids(&mut tree, source);
+
+        assert!((0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Section { ids, .. } if ids == "module-sphinx.ext.imgconverter"
+        )));
+    }
+
+    #[test]
+    fn nested_module_directives_assign_their_section_anchors() {
+        let env = make_env();
+        let tree = env
+            .parse_source(
+                "usage/extensions/math",
+                include_str!("../../sphinx/doc/usage/extensions/math.rst"),
+            )
+            .unwrap();
+
+        for module in [
+            "sphinx.ext.imgmath",
+            "sphinx.ext.mathjax",
+            "sphinxcontrib.jsmath",
+        ] {
+            let expected = format!("module-{module}");
+            assert!(
+                (0..tree.nodes_len()).any(|id| matches!(
+                    &tree.node(id).kind,
+                    NodeKind::Section { ids, .. } if ids == &expected
+                )),
+                "missing section id {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_confval_sections_keep_their_heading_anchors() {
+        let env = make_env();
+        let tree = env
+            .parse_source(
+                "usage/configuration",
+                include_str!("../../sphinx/doc/usage/configuration.rst"),
+            )
+            .unwrap();
+
+        assert!((0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Section { ids, .. } if ids == "examples"
+        )));
+    }
+
+    #[test]
     fn eventapi_module_target_promotes_title_section_and_preserves_alias() {
         let env = make_env();
         let tree = env
@@ -7269,6 +7506,19 @@ mod tests {
     }
 
     #[test]
+    fn py_module_directive_assigns_module_anchor_to_its_section() {
+        let env = make_env();
+        let tree = env
+            .parse_source("api", "API\n===\n\n.. py:module:: pkg.mod\n")
+            .unwrap();
+
+        assert!((0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Section { ids, .. } if ids == "module-pkg.mod"
+        )));
+    }
+
+    #[test]
     fn python_object_ids_inherit_module_and_class_context() {
         let env = make_env();
         let tree = env
@@ -7298,6 +7548,23 @@ mod tests {
                 "package.mod.Widget.state_machine"
             ]
         );
+    }
+
+    #[test]
+    fn qualified_python_class_preserves_module_context_in_anchor() {
+        let env = make_env();
+        let tree = env
+            .parse_source(
+                "usage/extensions/inheritance",
+                include_str!("../../sphinx/doc/usage/extensions/inheritance.rst"),
+            )
+            .unwrap();
+
+        assert!((0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::ObjectDescription { ids, .. }
+                if ids == "sphinx.ext.inheritance_diagram.sphinx.ext.inheritance_diagram.InheritanceDiagram"
+        )));
     }
 
     #[test]
@@ -9038,6 +9305,30 @@ chapters:
             &tree.node(id).kind,
             NodeKind::Reference { refuri, .. } if refuri == "#pkg.Widget.disconnect"
         )));
+    }
+
+    #[test]
+    fn javascript_object_ids_preserve_case_and_follow_module_context() {
+        let env = make_env();
+        let tree = env
+            .parse_source(
+                "api",
+                ".. js:module:: widgets\n\n.. js:function:: getJSON(url)\n\n.. js:class:: MyAnimal(name)\n",
+            )
+            .unwrap();
+        let ids = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::ObjectDescription { classes, ids, .. }
+                    if classes.split_whitespace().any(|class| class == "js") =>
+                {
+                    Some(ids.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+
+        assert!(ids.contains(&"widgets.getJSON"), "JavaScript ids: {ids:?}");
+        assert!(ids.contains(&"widgets.MyAnimal"), "JavaScript ids: {ids:?}");
     }
 
     #[test]

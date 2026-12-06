@@ -342,8 +342,10 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
                 anonymous: false,
                 ..
             } => {
-                let duplicate =
-                    !ids.is_empty() && !names.is_empty() && !seen_targets.insert(names.clone());
+                let duplicate = !ids.is_empty()
+                    && !names.is_empty()
+                    && !seen_targets.insert(names.clone())
+                    && !ids.starts_with("module-");
                 if duplicate || targets_to_reidentify.contains(&parent) {
                     let replacement = allocate_id(reserved, next_id);
                     if let NodeKind::Target { ids, .. } = &mut tree.node_mut(parent).kind {
@@ -788,15 +790,17 @@ fn parse_blocks(lines: &[&str], base_indent: usize, base_line: u32) -> Vec<Block
 
         // Section (incl. overlined variant). Must be checked BEFORE the
         // transition rule, because an overline looks like a transition.
-        if base_indent == 0
-            && let Some((level, title, consumed)) = section_at(lines, i, &mut section_chars)
+        if let Some((level, title, consumed)) =
+            section_at(lines, i, &mut section_chars, base_indent)
         {
             let body_start = i + consumed;
             // Section body extends until the next title underlined with a
             // section char already seen at this or a shallower level.
             let mut end = body_start;
             while end < lines.len() {
-                if let Some((nl, _, _)) = section_at(lines, end, &mut section_chars.clone()) {
+                if let Some((nl, _, _)) =
+                    section_at(lines, end, &mut section_chars.clone(), base_indent)
+                {
                     if nl <= level {
                         break;
                     }
@@ -1197,15 +1201,26 @@ fn section_at(
     lines: &[&str],
     i: usize,
     section_chars: &mut Vec<(char, bool)>,
+    base_indent: usize,
 ) -> Option<(usize, String, usize)> {
+    fn strip_indent(line: &str, base_indent: usize) -> Option<&str> {
+        if leading_spaces(line).unwrap_or(0) < base_indent {
+            return None;
+        }
+        line.get(base_indent..)
+    }
+
     if i + 1 >= lines.len() {
         return None;
     }
     // ── overlined variant: `over` + title + `under` (same char) ─────
-    if i + 2 < lines.len() {
-        let over = lines[i];
-        let title_o = lines[i + 1];
-        let under_o = lines[i + 2];
+    if i + 2 < lines.len()
+        && let (Some(over), Some(title_o), Some(under_o)) = (
+            strip_indent(lines[i], base_indent),
+            strip_indent(lines[i + 1], base_indent),
+            strip_indent(lines[i + 2], base_indent),
+        )
+    {
         if !over.is_empty() && !title_o.trim().is_empty() && !under_o.is_empty() {
             let first = over.chars().next().unwrap();
             if is_section_char(first) {
@@ -1230,8 +1245,8 @@ fn section_at(
             }
         }
     }
-    let title = lines[i];
-    let under = lines[i + 1];
+    let title = strip_indent(lines[i], base_indent)?;
+    let under = strip_indent(lines[i + 1], base_indent)?;
     if title.trim().is_empty() {
         return None;
     }

@@ -37,6 +37,10 @@ pub struct StdDomain {
     pub progoptions: HashMap<(Option<String>, String), (String, String)>,
     /// `term.lower() -> (docname, labelid)`. Mirrors `StandardDomain._terms`.
     pub terms: HashMap<String, (String, String)>,
+    /// `(docname, term.lower()) -> labelid` for document-local glossary
+    /// definitions, which take precedence over the global term entry.
+    #[serde(default, with = "crate::domains::tuple_key_map")]
+    pub local_terms: HashMap<(String, String), String>,
 }
 
 impl Default for StdDomain {
@@ -61,6 +65,7 @@ impl Default for StdDomain {
             objects: HashMap::new(),
             progoptions: HashMap::new(),
             terms: HashMap::new(),
+            local_terms: HashMap::new(),
         }
     }
 }
@@ -171,7 +176,10 @@ impl StdDomain {
         let docname = docname.into();
         let labelid = labelid.into();
         self.note_object("term", term.clone(), docname.clone(), labelid.clone());
-        self.terms.insert(term.to_lowercase(), (docname, labelid));
+        self.terms
+            .insert(term.to_lowercase(), (docname.clone(), labelid.clone()));
+        self.local_terms
+            .insert((docname, term.to_lowercase()), labelid);
     }
 
     /// Auto-derive a label id from a label name, mirroring the common
@@ -209,7 +217,13 @@ impl StdDomain {
     }
 
     /// `_resolve_term_xref` (falls back to a case-insensitive match).
-    fn resolve_term(&self, target: &str) -> Option<(String, String)> {
+    fn resolve_term(&self, fromdocname: &str, target: &str) -> Option<(String, String)> {
+        if let Some(anchor) = self
+            .local_terms
+            .get(&(fromdocname.to_string(), target.to_lowercase()))
+        {
+            return Some((fromdocname.to_string(), anchor.clone()));
+        }
         if let Some((d, l)) = self.objects.get(&("term".to_string(), target.to_string())) {
             return Some((d.clone(), l.clone()));
         }
@@ -248,7 +262,7 @@ impl Domain for StdDomain {
                 })
             }
             "term" => {
-                let (docname, anchor) = self.resolve_term(target)?;
+                let (docname, anchor) = self.resolve_term(fromdocname, target)?;
                 Some(XrefTarget {
                     docname,
                     anchor,
@@ -322,6 +336,7 @@ impl Domain for StdDomain {
         self.objects.retain(|_, (d, _)| d != docname);
         self.progoptions.retain(|_, (d, _)| d != docname);
         self.terms.retain(|_, (d, _)| d != docname);
+        self.local_terms.retain(|(d, _), _| d != docname);
     }
 }
 
@@ -455,6 +470,40 @@ mod tests {
             .unwrap();
         assert_eq!(target.docname, "glossary");
         assert_eq!(target.anchor, "term-widget");
+    }
+
+    #[test]
+    fn resolve_term_prefers_a_local_definition_over_the_global_one() {
+        let env = make_env();
+        let mut domain = StdDomain::new();
+        domain.note_term("source directory", "glossary", "term-source-directory");
+        domain.note_term(
+            "source directory",
+            "usage/restructuredtext/directives",
+            "term-source-directory",
+        );
+
+        let glossary = domain
+            .resolve_xref(&env, "glossary", "term", "source directory")
+            .unwrap();
+        assert_eq!(glossary.docname, "glossary");
+        assert_eq!(glossary.anchor, "term-source-directory");
+
+        let directives = domain
+            .resolve_xref(
+                &env,
+                "usage/restructuredtext/directives",
+                "term",
+                "source directory",
+            )
+            .unwrap();
+        assert_eq!(directives.docname, "usage/restructuredtext/directives");
+        assert_eq!(directives.anchor, "term-source-directory");
+
+        let other = domain
+            .resolve_xref(&env, "usage/index", "term", "source directory")
+            .unwrap();
+        assert_eq!(other.docname, "usage/restructuredtext/directives");
     }
 
     #[test]

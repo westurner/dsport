@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::scan::{ScannedObject, scan_domain_objects};
-use super::{Domain, ObjectEntry, XrefTarget, normalize_id};
+use super::{Domain, ObjectEntry, XrefTarget};
 use crate::environment::BuildEnvironment;
 
 /// Directive types that set the ambient module context.
@@ -51,6 +51,32 @@ pub fn js_signature_of(objtype: &str, args: &str) -> (String, String) {
         return (args.trim().to_string(), String::new());
     }
     split_name_and_parens(args)
+}
+
+pub(crate) fn js_object_id(name: &str) -> String {
+    let mut id = String::new();
+    let mut in_separator = false;
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() || matches!(character, '.' | '_') {
+            id.push(character);
+            in_separator = false;
+        } else if !id.is_empty() && !in_separator {
+            id.push('-');
+            in_separator = true;
+        }
+    }
+
+    while id
+        .chars()
+        .next()
+        .is_some_and(|character| matches!(character, '-' | '.' | '_') || character.is_ascii_digit())
+    {
+        id.remove(0);
+    }
+    while id.ends_with('-') {
+        id.pop();
+    }
+    id
 }
 
 /// Split `"name(args)"` into `(name, args)` by scanning for the first
@@ -135,7 +161,11 @@ impl JsDomain {
             PLAIN_TYPES,
             js_signature_of,
         ) {
-            let anchor = format!("js-{objtype}-{}", normalize_id(&fullname));
+            let anchor = if objtype == "module" {
+                js_object_id(&format!("module-{fullname}"))
+            } else {
+                js_object_id(&fullname)
+            };
             self.note_object(objtype, fullname, docname, anchor, signature);
         }
     }
@@ -217,12 +247,28 @@ mod tests {
                 .objects
                 .contains_key(&("module".to_string(), "widgets".to_string()))
         );
-        let (docname, _anchor, sig) = domain
+        let (docname, anchor, sig) = domain
             .objects
             .get(&("function".to_string(), "widgets.render".to_string()))
             .unwrap();
         assert_eq!(docname, "api");
+        assert_eq!(anchor, "widgets.render");
         assert_eq!(sig, "el, opts");
+        assert_eq!(
+            domain.objects[&("function".to_string(), "widgets.render".to_string())].1,
+            "widgets.render"
+        );
+        assert_eq!(
+            domain.objects[&("module".to_string(), "widgets".to_string())].1,
+            "module-widgets"
+        );
+    }
+
+    #[test]
+    fn js_object_id_preserves_case_and_strips_signature_punctuation() {
+        assert_eq!(js_object_id("$.getJSON"), "getJSON");
+        assert_eq!(js_object_id("MyAnimal"), "MyAnimal");
+        assert_eq!(js_object_id("widgets.getJSON"), "widgets.getJSON");
     }
 
     #[test]

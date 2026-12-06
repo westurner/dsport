@@ -832,8 +832,20 @@ impl Builder for HtmlBuilder {
                 ));
             }
             body.push_str("</ul>\n");
-            let page =
-                Self::render_embedded_or_wrap(index_docname, "Overview: module code", &body, &meta);
+            let title = "Overview: module code";
+            let page = if let Some(renderer) = &real_theme {
+                match renderer.render_page(env, index_docname, title, &body, "", None) {
+                    Ok(page) => page,
+                    Err(error) => {
+                        eprintln!(
+                            "Warning: real theme render failed for {index_docname:?}: {error}; using embedded fallback"
+                        );
+                        Self::render_embedded_or_wrap(index_docname, title, &body, &meta)
+                    }
+                }
+            } else {
+                Self::render_embedded_or_wrap(index_docname, title, &body, &meta)
+            };
             self.write_page(index_docname, &page, outdir)?;
         }
 

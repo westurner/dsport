@@ -653,6 +653,10 @@ fn build_all_writes_viewcode_pages_and_links_python_objects() {
     );
     let module_index = std::fs::read_to_string(out.path().join("_modules/index.html")).unwrap();
     assert!(module_index.contains("href=\"pkg.html\">pkg</a>"));
+    assert!(
+        module_index.contains("sphinxsidebarwrapper"),
+        "viewcode index should use the resolved HTML theme: {module_index}"
+    );
 
     let plain_out = TempDir::new().unwrap();
     let mut plain_config = SphinxConfig::new_defaults();

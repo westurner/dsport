@@ -895,6 +895,16 @@ pub fn scan_domain_objects(
         if has_no_index {
             continue;
         }
+        let has_no_index_entry = lines
+            .iter()
+            .skip(line_index + 1)
+            .take_while(|following| {
+                let following = following.trim();
+                following.is_empty() || following.starts_with(':')
+            })
+            .any(|following| {
+                matches!(following.trim(), ":no-index-entry:" | ":no-contents-entry:")
+            });
 
         // Dedent: drop any class scope whose directive sat at an indent
         // ≥ this line's, since we've moved past its indented body.
@@ -940,10 +950,12 @@ pub fn scan_domain_objects(
         }
         parts.push(local_name.clone());
         let mut fullname = parts.join(".");
-        if let Some(module) = &current_module {
-            let duplicate_prefix = format!("{module}.{module}.");
-            if let Some(suffix) = fullname.strip_prefix(&duplicate_prefix) {
-                fullname = format!("{module}.{suffix}");
+        if domain == "py" && !has_no_index_entry {
+            if let Some(module) = &current_module {
+                let duplicate_prefix = format!("{module}.{module}.");
+                if let Some(suffix) = fullname.strip_prefix(&duplicate_prefix) {
+                    fullname = format!("{module}.{suffix}");
+                }
             }
         }
 
@@ -1467,6 +1479,44 @@ Example::
 
         assert_eq!(objects[1].fullname, "sphinx.events.EventManager");
         assert_eq!(objects[2].fullname, "sphinx.events.EventManager.add");
+    }
+
+    #[test]
+    fn scan_domain_objects_preserves_qualified_no_index_entry_class() {
+        use super::super::py_domain::py_signature_of;
+
+        let src = "\
+.. py:module:: sphinx.ext.inheritance_diagram
+
+.. py:class:: sphinx.ext.inheritance_diagram.InheritanceDiagram
+   :no-contents-entry:
+   :no-index-entry:
+";
+        let objects = scan_domain_objects(
+            src,
+            "py",
+            &["module", "currentmodule"],
+            &["currentclass"],
+            &["class", "exception"],
+            &[
+                "function",
+                "method",
+                "classmethod",
+                "staticmethod",
+                "attribute",
+                "data",
+            ],
+            py_signature_of,
+        );
+        assert_eq!(
+            objects
+                .iter()
+                .find(|object| object.objtype == "class")
+                .map(|object| object.fullname.as_str()),
+            Some(
+                "sphinx.ext.inheritance_diagram.sphinx.ext.inheritance_diagram.InheritanceDiagram"
+            )
+        );
     }
 
     #[test]

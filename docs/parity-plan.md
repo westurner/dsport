@@ -23,8 +23,18 @@ starting with files under `_downloads`, `_static`, `_images`, and `_modules`.
 The latest `make otherdocs-sphinx` run rebuilt both trees and confirmed
 matching file inventories in `_downloads`, `_static`, `_images`, and `_modules`.
 The semantic gate still fails: 131 pages have 99.69% visible-text overlap,
-98.77% link overlap, and 98.66% heading/anchor overlap. `diffstat` shows
+98.87% link overlap, and 99.21% heading/anchor overlap. `diffstat` shows
 content differences in shared `_modules` pages rather than missing files.
+
+The `LaTeXBuilder.name` autodoc anchor now expands to its fully qualified
+Python attribute ID. The latest semantic report no longer lists it as a
+missing link or heading anchor. Module section IDs now preserve explicit
+labels, honor `:no-index:`, and include nested API sections. JavaScript object
+IDs preserve Sphinx's case-sensitive spelling, the viewcode index uses the
+resolved theme, local glossary terms resolve to their same-page definitions,
+and nested configuration headings are retained. The Python-domain scan also
+preserves Sphinx's qualified-class anchor behavior for `:no-index-entry:`
+objects.
 
 The Sphinx-compatible parser now represents Graphviz directives and
 inheritance diagrams as extension nodes for the builder. Generic Docutils
@@ -37,14 +47,19 @@ depth. RST domain object options are consumed, and toctree expansion now
 reuses the theme's richer local-TOC extraction so described objects appear in
 nested toctrees.
 
+Nightly branch coverage for the full `sphinxdocrs` library is currently
+75.62% (4,190/5,541 branches across all targets); the requested 100% target
+is not yet met, with 1,351 uncovered branches.
+
 ## Next steps
 
-1. Fix remaining autodoc/viewcode differences, starting with the
-   `LaTeXBuilder.name` anchor and content gaps in generated `_modules` pages.
-2. Use the latest semantic diff to address the remaining text, link, and
-   heading/anchor mismatches across domain and API pages.
-3. Rerun focused tests and `make otherdocs-sphinx`; keep the semantic
-   thresholds at 100% and treat a nonzero parity result as incomplete.
+1. Use the latest semantic diff to fix the remaining C/C++ cross-reference
+   links, extra Rust-only anchors, and visible-text gaps in domain/API pages.
+2. Resolve remaining autodoc/viewcode content differences and address the
+   remaining untested branches in `sphinxdocrs`.
+3. Rerun all-target branch coverage and add tests until it reaches 100%.
+4. Rerun `make otherdocs-sphinx`; keep the semantic thresholds at 100% and
+   treat a nonzero parity result as incomplete.
 
 The targeted asset-directory file coverage is complete. Full output parity is
 not complete until the remaining semantic differences are resolved.

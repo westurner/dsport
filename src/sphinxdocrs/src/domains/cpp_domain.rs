@@ -15,6 +15,15 @@ struct CppFunctionOverload {
     signature: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CppAliasSignature {
+    pub signature: String,
+    pub name_start: usize,
+    pub name_end: usize,
+    pub docname: String,
+    pub anchor: String,
+}
+
 /// C++ declarations and function parameters registered by the read phase.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CPPDomain {
@@ -51,6 +60,7 @@ impl CPPDomain {
 
     /// Register declarations and parameter targets from parsed C++ signatures.
     pub fn note_tree(&mut self, docname: &str, tree: &docutilsrs::doctree::Doctree) {
+        let namespace_contexts = cpp_namespace_contexts(tree);
         for id in 0..tree.nodes_len() {
             let docutilsrs::doctree::NodeKind::ObjectDescription { ids, sig_text, .. } =
                 &tree.node(id).kind
@@ -77,7 +87,10 @@ impl CPPDomain {
             else {
                 continue;
             };
-            let qualified_name = cpp_qualified_name(tree, id, name);
+            let mut scope = namespace_contexts.get(&id).cloned().unwrap_or_default();
+            let object_name = cpp_qualified_name(tree, id, name);
+            extend_cpp_scope(&mut scope, &object_name);
+            let qualified_name = scope.join("::");
             let mut names = vec![qualified_name.clone()];
             if qualified_name != name {
                 names.push(name.to_string());
@@ -217,6 +230,114 @@ impl CPPDomain {
         let target = target.strip_suffix("()").unwrap_or(target).trim_end();
         self.lookup(&["function"], target)
     }
+
+    pub(crate) fn alias_signatures(&self, target: &str) -> Vec<CppAliasSignature> {
+        let target = target.trim();
+        if let Some(requested) = parse_cpp_function_signature(target)
+            && requested.is_signature
+        {
+            let function_signatures = self.function_overloads.iter().filter_map(|overload| {
+                let name_matches = overload.names.iter().any(|name| {
+                    name == &requested.name
+                        || name
+                            .strip_suffix(&requested.name)
+                            .is_some_and(|prefix| prefix.ends_with("::"))
+                });
+                if !name_matches {
+                    return None;
+                }
+                let declaration = overload.signature.strip_prefix("cpp:function ")?;
+                let candidate = parse_cpp_function_signature(declaration)?;
+                if candidate.name
+                    == requested
+                        .name
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or(&requested.name)
+                    && candidate.parameters == requested.parameters
+                    && candidate.qualifiers == requested.qualifiers
+                {
+                    alias_signature(overload)
+                } else {
+                    None
+                }
+            });
+            let matches = function_signatures.collect::<Vec<_>>();
+            if !matches.is_empty() {
+                return matches;
+            }
+        } else {
+            let function_signatures = self.function_overloads.iter().filter_map(|overload| {
+                let matches = overload
+                    .names
+                    .iter()
+                    .any(|name| cpp_name_matches(name, target));
+                if matches {
+                    alias_signature(overload)
+                } else {
+                    None
+                }
+            });
+            let matches = function_signatures.collect::<Vec<_>>();
+            if !matches.is_empty() {
+                return matches;
+            }
+        }
+
+        for objtype in [
+            "function",
+            "member",
+            "var",
+            "class",
+            "struct",
+            "union",
+            "enum",
+            "concept",
+            "type",
+            "enumerator",
+        ] {
+            if let Some((docname, anchor, signature)) =
+                self.objects.get(&(objtype.to_string(), target.to_string()))
+            {
+                if let Some(alias) = alias_signature_parts(signature, docname, anchor) {
+                    return vec![alias];
+                }
+            }
+        }
+        Vec::new()
+    }
+}
+
+fn cpp_name_matches(candidate: &str, target: &str) -> bool {
+    candidate == target
+        || candidate
+            .strip_suffix(target)
+            .is_some_and(|prefix| prefix.ends_with("::"))
+}
+
+fn alias_signature(overload: &CppFunctionOverload) -> Option<CppAliasSignature> {
+    alias_signature_parts(&overload.signature, &overload.docname, &overload.anchor)
+}
+
+fn alias_signature_parts(
+    signature: &str,
+    docname: &str,
+    anchor: &str,
+) -> Option<CppAliasSignature> {
+    let (_, declaration) = signature.split_once(' ')?;
+    let name_end = declaration.find(['(', '=']).unwrap_or(declaration.len());
+    let qualified_name = declaration[..name_end].split_whitespace().last()?;
+    let local_name = qualified_name.rsplit("::").next()?;
+    let name_start = declaration[..name_end].rfind(qualified_name)?;
+    let mut display_signature = declaration.to_string();
+    display_signature.replace_range(name_start..name_start + qualified_name.len(), local_name);
+    Some(CppAliasSignature {
+        signature: display_signature,
+        name_start,
+        name_end: name_start + local_name.len(),
+        docname: docname.to_string(),
+        anchor: anchor.to_string(),
+    })
 }
 
 fn cpp_template_parameter_names(signature: &str) -> Vec<String> {
@@ -330,6 +451,56 @@ fn cpp_qualified_name(tree: &docutilsrs::doctree::Doctree, node_id: usize, name:
     }
     extend_cpp_scope(&mut qualified, name);
     qualified.join("::")
+}
+
+fn cpp_namespace_contexts(tree: &docutilsrs::doctree::Doctree) -> HashMap<usize, Vec<String>> {
+    let mut contexts = HashMap::new();
+    let mut namespace = Vec::new();
+    let mut stack = Vec::new();
+
+    for node_id in 0..tree.nodes_len() {
+        let docutilsrs::doctree::NodeKind::ObjectDescription {
+            classes, sig_text, ..
+        } = &tree.node(node_id).kind
+        else {
+            continue;
+        };
+        if !classes.split_whitespace().any(|class| class == "cpp") {
+            continue;
+        }
+        let object_type = classes.split_whitespace().last().unwrap_or_default();
+        match object_type {
+            "namespace-pop" => namespace = stack.pop().unwrap_or_default(),
+            "namespace-push" | "namespace" => {
+                let Some((_, declaration)) = sig_text.split_once(' ') else {
+                    continue;
+                };
+                let Some(name) = declaration
+                    .split(['=', '('])
+                    .next()
+                    .and_then(|declaration| declaration.split_whitespace().last())
+                else {
+                    continue;
+                };
+                let parts = name
+                    .split("::")
+                    .filter(|part| !part.is_empty())
+                    .map(str::to_string)
+                    .collect::<Vec<_>>();
+                if object_type == "namespace-push" {
+                    stack.push(namespace.clone());
+                    extend_cpp_scope(&mut namespace, &parts.join("::"));
+                } else {
+                    namespace = parts;
+                }
+            }
+            _ => {
+                contexts.insert(node_id, namespace.clone());
+            }
+        }
+    }
+
+    contexts
 }
 
 fn extend_cpp_scope(scope: &mut Vec<String>, name: &str) {

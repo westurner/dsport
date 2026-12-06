@@ -7,7 +7,7 @@
 //!
 //! Output is a fragment (no `<html>`/`<head>`/`<body>` envelope).
 
-use crate::doctree::{Doctree, Node, NodeId, NodeKind};
+use crate::doctree::{Doctree, Node, NodeId, NodeKind, SignatureReference};
 use std::fmt::Write as _;
 
 pub fn html5(
@@ -46,6 +46,28 @@ pub fn html5(
     }
 
     out
+}
+
+fn write_signature_text(out: &mut String, sig_text: &str, references: &[SignatureReference]) {
+    let mut cursor = 0;
+    for reference in references {
+        if reference.start < cursor
+            || reference.end > sig_text.len()
+            || reference.start >= reference.end
+        {
+            continue;
+        }
+        out.push_str(&escape(&sig_text[cursor..reference.start]));
+        let _ = write!(
+            out,
+            "<a class=\"{}\" href=\"{}\">{}</a>",
+            escape(&reference.classes),
+            escape(&reference.uri),
+            escape(&sig_text[reference.start..reference.end]),
+        );
+        cursor = reference.end;
+    }
+    out.push_str(&escape(&sig_text[cursor..]));
 }
 
 enum Task {
@@ -435,6 +457,9 @@ fn emit_enter(
             // `<div class="{classes} docutils container">`.
             if classes.split_whitespace().any(|class| class == "contents") {
                 out.push_str(&render_contents(tree, id, classes));
+            } else if classes == "cpp-alias-list" {
+                out.push_str("<dl>");
+                schedule(node, "<dd></dd></dl>", tasks);
             } else if classes == "toctree-wrapper compound" {
                 let _ = writeln!(out, "<div class=\"{classes}\">");
                 schedule(node, "</div>\n", tasks);
@@ -781,66 +806,59 @@ fn emit_enter(
             source_link,
             ..
         } => {
-            if classes.is_empty() {
-                out.push_str("<dl>");
-            } else {
-                let _ = write!(out, "<dl class=\"{}\">", escape(classes));
-            }
-            if ids.is_empty() {
-                out.push_str("<dt>");
-            } else {
-                let _ = write!(out, "<dt id=\"{}\">", escape(ids));
-            }
-            if !signature_references.is_empty() {
-                let mut cursor = 0;
-                for reference in signature_references {
-                    if reference.start < cursor
-                        || reference.end > sig_text.len()
-                        || reference.start >= reference.end
-                    {
-                        continue;
-                    }
-                    out.push_str(&escape(&sig_text[cursor..reference.start]));
-                    let _ = write!(
-                        out,
-                        "<a class=\"{}\" href=\"{}\">{}</a>",
-                        escape(&reference.classes),
-                        escape(&reference.uri),
-                        escape(&sig_text[reference.start..reference.end]),
-                    );
-                    cursor = reference.end;
+            if classes == "cpp-alias-signature" {
+                out.push_str("<dt class=\"sig sig-object cpp\">");
+                if signature_references.is_empty() {
+                    out.push_str(&escape(sig_text));
+                } else {
+                    write_signature_text(out, sig_text, signature_references);
                 }
-                out.push_str(&escape(&sig_text[cursor..]));
-            } else if options.highlight_object_signatures
-                && classes.split_whitespace().any(|class| class == "rust")
-            {
-                #[cfg(feature = "syntax-highlighting")]
-                if let Some(highlighted) = highlight_rust_signature(sig_text) {
-                    out.push_str(&highlighted);
+                out.push_str("<br />");
+                schedule(node, "</dt>", tasks);
+            } else {
+                if classes.is_empty() {
+                    out.push_str("<dl>");
+                } else {
+                    let _ = write!(out, "<dl class=\"{}\">", escape(classes));
+                }
+                if ids.is_empty() {
+                    out.push_str("<dt>");
+                } else {
+                    let _ = write!(out, "<dt id=\"{}\">", escape(ids));
+                }
+                if !signature_references.is_empty() {
+                    write_signature_text(out, sig_text, signature_references);
+                } else if options.highlight_object_signatures
+                    && classes.split_whitespace().any(|class| class == "rust")
+                {
+                    #[cfg(feature = "syntax-highlighting")]
+                    if let Some(highlighted) = highlight_rust_signature(sig_text) {
+                        out.push_str(&highlighted);
+                    } else {
+                        out.push_str(&escape(sig_text));
+                    }
+                    #[cfg(not(feature = "syntax-highlighting"))]
+                    out.push_str(&escape(sig_text));
                 } else {
                     out.push_str(&escape(sig_text));
                 }
-                #[cfg(not(feature = "syntax-highlighting"))]
-                out.push_str(&escape(sig_text));
-            } else {
-                out.push_str(&escape(sig_text));
+                if let Some(source_link) = source_link {
+                    let _ = write!(
+                        out,
+                        "<a class=\"reference internal\" href=\"{}\"><span class=\"viewcode-link\">[source]</span></a>",
+                        escape(source_link)
+                    );
+                }
+                if !ids.is_empty() {
+                    let escaped_id = escape(ids);
+                    let _ = write!(
+                        out,
+                        "<a class=\"headerlink\" href=\"#{escaped_id}\" title=\"Link to this definition\">¶</a>"
+                    );
+                }
+                out.push_str("</dt><dd>");
+                schedule(node, "</dd></dl>", tasks);
             }
-            if let Some(source_link) = source_link {
-                let _ = write!(
-                    out,
-                    "<a class=\"reference internal\" href=\"{}\"><span class=\"viewcode-link\">[source]</span></a>",
-                    escape(source_link)
-                );
-            }
-            if !ids.is_empty() {
-                let escaped_id = escape(ids);
-                let _ = write!(
-                    out,
-                    "<a class=\"headerlink\" href=\"#{escaped_id}\" title=\"Link to this definition\">¶</a>"
-                );
-            }
-            out.push_str("</dt><dd>");
-            schedule(node, "</dd></dl>", tasks);
         }
         NodeKind::Paragraph => {
             if node

@@ -2739,6 +2739,92 @@ impl BuildEnvironment {
         })
     }
 
+    fn resolve_cpp_aliases<B: crate::builders::Builder>(
+        &self,
+        tree: &mut Doctree,
+        docname: &str,
+        builder: &B,
+    ) {
+        use crate::util_osutil::relative_uri;
+
+        let source_uri = builder.get_target_uri(docname);
+        let alias_lists = (0..tree.nodes_len())
+            .filter(|&node_id| {
+                matches!(
+                    &tree.node(node_id).kind,
+                    NodeKind::Container { classes } if classes == "cpp-alias-list"
+                )
+            })
+            .collect::<Vec<_>>();
+
+        for list_id in alias_lists {
+            let original_children = tree.node(list_id).children.clone();
+            let mut expanded_children = Vec::new();
+            for child_id in original_children {
+                let target = match &tree.node(child_id).kind {
+                    NodeKind::ObjectDescription {
+                        classes, sig_text, ..
+                    } if classes == "cpp-alias-target" => sig_text.clone(),
+                    _ => {
+                        expanded_children.push(child_id);
+                        continue;
+                    }
+                };
+                let signatures = self.cpp_domain.alias_signatures(&target);
+                if signatures.is_empty() {
+                    tree.set_kind(
+                        child_id,
+                        NodeKind::ObjectDescription {
+                            classes: "cpp-alias-signature".to_string(),
+                            ids: String::new(),
+                            no_contents_entry: true,
+                            sig_text: target,
+                            signature_references: Vec::new(),
+                            source_link: None,
+                        },
+                    );
+                    expanded_children.push(child_id);
+                    continue;
+                }
+
+                for (index, signature) in signatures.into_iter().enumerate() {
+                    let target_uri = builder.get_target_uri(&signature.docname);
+                    let uri = if signature.docname == docname && !signature.anchor.is_empty() {
+                        format!("#{}", signature.anchor)
+                    } else {
+                        let relative = relative_uri(&source_uri, &target_uri);
+                        if signature.anchor.is_empty() {
+                            relative
+                        } else {
+                            format!("{relative}#{}", signature.anchor)
+                        }
+                    };
+                    let kind = NodeKind::ObjectDescription {
+                        classes: "cpp-alias-signature".to_string(),
+                        ids: String::new(),
+                        no_contents_entry: true,
+                        sig_text: signature.signature,
+                        signature_references: vec![docutilsrs::doctree::SignatureReference {
+                            start: signature.name_start,
+                            end: signature.name_end,
+                            uri,
+                            classes: "reference internal".to_string(),
+                        }],
+                        source_link: None,
+                    };
+                    if index == 0 {
+                        tree.set_kind(child_id, kind);
+                        expanded_children.push(child_id);
+                    } else {
+                        let extra_id = tree.append(list_id, kind);
+                        expanded_children.push(extra_id);
+                    }
+                }
+            }
+            tree.node_mut(list_id).children = expanded_children;
+        }
+    }
+
     fn resolve_signature_references(&self, tree: &mut Doctree, docname: &str) {
         use crate::domains::Domain as _;
         use crate::builders::Builder as _;
@@ -3485,6 +3571,7 @@ impl BuildEnvironment {
                 tree.append(span, NodeKind::Text(title));
             }
         }
+        self.resolve_cpp_aliases(tree, docname, builder);
         self.resolve_signature_references(tree, docname);
     }
 

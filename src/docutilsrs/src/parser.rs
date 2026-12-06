@@ -2794,7 +2794,10 @@ fn parse_directive(
                 .next()
                 .map(str::trim)
                 .unwrap_or(argument);
-            let sig_text = if name == "py:class" {
+            let is_cpp_alias = name == "cpp:alias";
+            let sig_text = if is_cpp_alias {
+                argument.to_string()
+            } else if name == "py:class" {
                 format!("class {argument}")
             } else if objtype == "py" || objtype == "std" {
                 argument.to_string()
@@ -2822,9 +2825,15 @@ fn parse_directive(
             } else {
                 format!("{objtype}-{}", normalize_id(argument))
             };
-            let classes = format!("{objtype} {}", name.replace(':', " "));
+            let classes = if is_cpp_alias {
+                "cpp-alias".to_string()
+            } else {
+                format!("{objtype} {}", name.replace(':', " "))
+            };
             *i_ref += 1;
-            let aliases = if name == "confval" || objtype == "std" || objtype == "py" {
+            let aliases = if is_cpp_alias {
+                collect_signature_aliases(lines, i_ref, base_indent, &name)
+            } else if name == "confval" || objtype == "std" || objtype == "py" {
                 collect_signature_aliases(lines, i_ref, base_indent, &name)
             } else {
                 Vec::new()
@@ -4378,6 +4387,34 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                 aliases,
                 children,
             } => {
+                if classes == "cpp-alias" {
+                    let list = tree.append(
+                        parent,
+                        NodeKind::Container {
+                            classes: "cpp-alias-list".to_string(),
+                        },
+                    );
+                    for target in std::iter::once(sig_text)
+                        .chain(aliases)
+                        .filter(|target| !target.trim().is_empty())
+                    {
+                        tree.append(
+                            list,
+                            NodeKind::ObjectDescription {
+                                classes: "cpp-alias-target".to_string(),
+                                ids: String::new(),
+                                no_contents_entry: true,
+                                sig_text: target,
+                                signature_references: Vec::new(),
+                                source_link: None,
+                            },
+                        );
+                    }
+                    for block in children.into_iter().rev() {
+                        tasks.push((list, block));
+                    }
+                    continue;
+                }
                 let is_standard_option = classes == "std option";
                 let option_ids = if is_standard_option {
                     sig_text
@@ -5972,6 +6009,23 @@ fn parse_inline(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, raw: &st
             push_text(tree, node, &name);
             cursor = end;
             text_start = cursor;
+        } else if let Some((email, end)) = try_match_email_reference(text, &pre.escaped, cursor) {
+            if cursor > text_start {
+                push_text(tree, parent, &text[text_start..cursor]);
+            }
+            push_text(tree, parent, "<");
+            let reference = tree.append(
+                parent,
+                NodeKind::Reference {
+                    name: email.clone(),
+                    refuri: format!("mailto:{email}"),
+                    anonymous: false,
+                    classes: String::new(),
+                },
+            );
+            push_text(tree, reference, &email);
+            cursor = end;
+            text_start = cursor;
         } else if let Some((role, content, end)) =
             try_match_interpreted_text(text, &pre.escaped, cursor)
         {
@@ -6547,6 +6601,53 @@ fn try_match_phrase_reference(
     };
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     Some((name, uri, abs_under_end, anonymous))
+}
+
+fn try_match_email_reference(
+    text: &str,
+    escaped: &[bool],
+    start: usize,
+) -> Option<(String, usize)> {
+    if escaped.get(start).copied().unwrap_or(false) || text.as_bytes().get(start) != Some(&b'<') {
+        return None;
+    }
+    if text[..start]
+        .chars()
+        .next_back()
+        .is_some_and(|character| !character.is_whitespace())
+    {
+        return None;
+    }
+
+    let end = start + 1 + text[start + 1..].find('>')?;
+    let email = &text[start + 1..end];
+    let (local, domain) = email.split_once('@')?;
+    if local.is_empty()
+        || domain.is_empty()
+        || email.matches('@').count() != 1
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+        || !local.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '%' | '+' | '-')
+        })
+    {
+        return None;
+    }
+    let labels = domain.split('.').collect::<Vec<_>>();
+    if labels.len() < 2
+        || labels.iter().any(|label| {
+            label.is_empty()
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        })
+    {
+        return None;
+    }
+    Some((email.to_string(), end))
 }
 
 fn try_match_reference(

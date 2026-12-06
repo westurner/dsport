@@ -164,6 +164,7 @@ impl HtmlBuilder {
             html5_options: Html5Options {
                 sphinx_compat: true,
                 suppress_system_messages: true,
+                cloak_email_addresses: Some("true".into()),
                 ..Html5Options::default()
             },
             common_options: CommonOptions::default(),
@@ -195,6 +196,7 @@ impl HtmlBuilder {
             html5_options: Html5Options {
                 sphinx_compat: true,
                 suppress_system_messages: true,
+                cloak_email_addresses: Some("true".into()),
                 ..Html5Options::default()
             },
             common_options: CommonOptions::default(),
@@ -2724,6 +2726,14 @@ mod tests {
         let (_title, html) = b.render_fragment_from_tree("empty", &tree);
         // Empty source → empty or minimal output, no panic.
         let _ = html; // just ensure it doesn't panic
+    }
+
+    #[test]
+    fn render_fragment_cloaks_email_address_links() {
+        let b = builder();
+        let tree = docutilsrs::parse_rst_with_source("Georg <georg@python.org>", "authors");
+        let (_title, html) = b.render_fragment_from_tree("authors", &tree);
+        assert!(html.contains("href=\"mailto:georg&#37;&#52;&#48;python&#46;org\""));
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────

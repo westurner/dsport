@@ -148,6 +148,87 @@ The template parameter :cpp:expr:`It` names the iterated type.
 }
 
 #[test]
+fn cpp_alias_lists_each_overload_with_a_link_to_its_definition() {
+    let source = "\
+.. cpp:namespace-push:: overload_example
+
+.. cpp:class:: C
+
+   .. cpp:function:: void f(double d) const
+
+   .. cpp:function:: void f(double d)
+
+.. cpp:namespace-pop::
+
+.. cpp:alias:: overload_example::C::f
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let expected_anchors = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                ids,
+                sig_text,
+                ..
+            } if classes.split_whitespace().any(|class| class == "function") => Some((
+                sig_text.trim_start_matches("cpp:function ").to_string(),
+                ids.clone(),
+            )),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(expected_anchors.len(), 2);
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let aliases = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                sig_text,
+                signature_references,
+                ..
+            } if classes == "cpp-alias-signature" => Some((
+                sig_text.clone(),
+                signature_references
+                    .first()
+                    .map(|reference| reference.uri.clone()),
+            )),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(aliases.len(), 2);
+    for (signature, anchor) in expected_anchors {
+        let local_signature = signature.replace("C::f", "f");
+        assert!(aliases.iter().any(|(alias_signature, uri)| {
+            alias_signature == &local_signature && uri.as_deref() == Some(&format!("#{anchor}"))
+        }));
+    }
+
+    let rendered = docutilsrs::html5_writer::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(rendered.contains("<dl><dt class=\"sig sig-object cpp\">"));
+    for (_, anchor) in (0..tree.nodes_len()).filter_map(|id| match &tree.node(id).kind {
+        NodeKind::ObjectDescription {
+            classes,
+            ids,
+            sig_text,
+            ..
+        } if classes.split_whitespace().any(|class| class == "function") => Some((sig_text, ids)),
+        _ => None,
+    }) {
+        assert!(rendered.contains(&format!("href=\"#{anchor}\"")));
+    }
+}
+
+#[test]
 fn c_nested_and_anonymous_ids_match_upstream_docs() {
     let (_src, _doctrees, mut env) = make_env(include_str!("../../sphinx/doc/usage/domains/c.rst"));
     env.find_files().unwrap();

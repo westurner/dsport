@@ -215,6 +215,16 @@ fn angle_only_embedded_uri_reference_resolves() {
 }
 
 #[test]
+fn angle_bracket_email_addresses_become_mailto_references() {
+    let tree = parse_rst("Contact Georg <georg@python.org>.");
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference { name, refuri, .. }
+            if name == "georg@python.org" && refuri == "mailto:georg@python.org"
+    )));
+}
+
+#[test]
 fn multiline_embedded_uri_reference_resolves() {
     let source =
         "See `reStructuredText User Documentation\n<https://docutils.sourceforge.io/rst.html>`_.";

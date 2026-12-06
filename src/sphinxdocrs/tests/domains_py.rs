@@ -59,6 +59,73 @@ fn read_all_registers_module_function_and_class() {
 }
 
 #[test]
+fn primary_python_domain_qualifies_bare_data_directives() {
+    let (_src, _dt, mut env) = make_disk_env(&[(
+        "index",
+        ".. data:: next\n\n   The next navigation entry.\n\n.. data:: master_doc\n          root_doc\n\n   The root document name.\n\nSee :data:`next` and :data:`root_doc`.\n",
+    )]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    assert!(
+        env.py_domain
+            .objects
+            .contains_key(&("data".to_string(), "root_doc".to_string())),
+        "{:?}",
+        env.py_domain.objects.keys()
+    );
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::ObjectDescription { classes, ids, .. }
+            if classes.split_whitespace().any(|class| class == "py")
+                && classes.split_whitespace().any(|class| class == "data")
+                && ids == "next"
+    )));
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference { refuri, .. } if refuri == "#next"
+    )));
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::ObjectDescription { classes, ids, .. }
+            if classes.split_whitespace().any(|class| class == "data") && ids == "root_doc"
+    )));
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference { refuri, .. } if refuri == "#root_doc"
+    )));
+}
+
+#[test]
+fn currentmodule_none_clears_python_object_qualification() {
+    let (_src, _dt, mut env) = make_disk_env(&[(
+        "index",
+        ".. py:module:: package\n\n.. py:currentmodule:: None\n\n.. data:: name\n",
+    )]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert!(
+        env.py_domain
+            .objects
+            .contains_key(&("data".to_string(), "name".to_string()))
+    );
+    assert!(
+        !env.py_domain
+            .objects
+            .contains_key(&("data".to_string(), "package.name".to_string()))
+    );
+    let tree = env.get_doctree("index").unwrap();
+    assert!(!(0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::ObjectDescription { ids, .. } if ids == "None"
+    )));
+}
+
+#[test]
 fn separate_parameter_and_return_type_fields_create_builtin_xrefs() {
     let (_src, _dt, mut env) = make_disk_env(&[(
         "api",
@@ -82,6 +149,22 @@ fn separate_parameter_and_return_type_fields_create_builtin_xrefs() {
 }
 
 #[test]
+fn reading_appapi_preserves_automethod_targets() {
+    let source = include_str!("../../sphinx/doc/extdev/appapi.rst");
+    let (_src, _dt, mut env) = make_disk_env(&[("extdev/appapi", source)]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("extdev/appapi").unwrap();
+
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::ObjectDescription { classes, sig_text, .. }
+            if classes.split_whitespace().any(|class| class == "method")
+                && sig_text.contains("sphinx.application.Sphinx.add_object_type")
+    )));
+}
+
+#[test]
 fn resolve_py_func_xref_across_documents() {
     let (_src, _dt, mut env) = make_disk_env(&[
         (
@@ -101,6 +184,39 @@ fn resolve_py_func_xref_across_documents() {
         }
         other => panic!("expected Resolved, got {other:?}"),
     }
+}
+
+#[test]
+fn py_func_role_can_resolve_an_exact_method_target() {
+    let (_src, _dt, mut env) = make_disk_env(&[
+        (
+            "api",
+            ".. py:module:: sphinx.application\n\n.. py:class:: Sphinx\n\n   .. py:method:: add_object_type()\n",
+        ),
+        (
+            "index",
+            "See :py:func:`sphinx.application.Sphinx.add_object_type`.\n",
+        ),
+        ("unqualified", "See :py:func:`add_object_type`.\n"),
+    ]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let resolved = env.resolve_references("index");
+    assert_eq!(resolved.len(), 1);
+    match &resolved[0] {
+        XrefResolution::Resolved { target, .. } => {
+            assert_eq!(target.docname, "api");
+            assert_eq!(target.anchor, "sphinx.application.Sphinx.add_object_type");
+        }
+        other => panic!("expected Resolved, got {other:?}"),
+    }
+
+    let unresolved = env.resolve_references("unqualified");
+    assert!(matches!(
+        unresolved.as_slice(),
+        [XrefResolution::Unresolved { .. }]
+    ));
 }
 
 #[test]

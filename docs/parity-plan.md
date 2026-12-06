@@ -22,8 +22,8 @@ starting with files under `_downloads`, `_static`, `_images`, and `_modules`.
 
 The latest `make otherdocs-sphinx` run rebuilt both trees and confirmed
 matching file inventories in `_downloads`, `_static`, `_images`, and `_modules`.
-The semantic gate still fails: 131 pages have 99.70% visible-text overlap,
-98.93% link overlap, and 99.25% heading/anchor overlap. `diffstat` shows
+The semantic gate still fails: 131 pages have 99.71% visible-text overlap,
+99.15% link overlap, and 99.40% heading/anchor overlap. `diffstat` shows
 content differences in shared `_modules` pages rather than missing files.
 
 The `LaTeXBuilder.name` autodoc anchor now expands to its fully qualified
@@ -48,8 +48,8 @@ reuses the theme's richer local-TOC extraction so described objects appear in
 nested toctrees.
 
 Nightly branch coverage for the full `sphinxdocrs` library is currently
-75.27% (4,249/5,645 branches across all targets); the requested 100% target
-is not yet met, with 1,396 uncovered branches. The latest run passed 1,231
+75.56% (4,303/5,695 branches across all targets); the requested 100% target
+is not yet met, with 1,392 uncovered branches. The latest run passed 1,231
 library tests.
 
 The C++ domain now registers template parameters against their owning
@@ -63,7 +63,19 @@ email addresses now become `mailto:` links, and the HTML builder applies
 Sphinx's default email cloaking; the email destination mismatch is also gone.
 Separate Python `:type:` and `:rtype:` fields now merge into parameter and
 return-type output with Python-domain cross-references, closing the `int`
-link gap on the Python-domain page.
+link gap on the Python-domain page. Python-domain cross-references now also
+resolve exact object names independently of role type, matching Sphinx's
+non-refspecific behavior without fuzzy cross-type suffix matches.
+
+The `otherdocs-sphinx` recipes now pass `-E` to both builders so they reread
+all documents and cannot compare output from stale doctrees.
+Intersphinx now resolves project-prefixed standard labels, RST role markup
+after a hyphen is parsed, and literal glossary examples no longer register
+phantom local terms. Nested directive-option targets are also indexed under
+their owning directive, closing the corresponding role-link gaps. Bare
+Python `data` directives and continuation aliases now honor the configured
+primary domain, including `currentmodule:: None`. Python object descriptions
+also emit Sphinx-compatible signature-anchor classes.
 
 ## Next steps
 

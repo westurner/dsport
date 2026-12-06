@@ -2677,6 +2677,11 @@ fn parse_directive(
             *i_ref += 1;
             Block::Program((!program.is_empty() && program != "None").then(|| program.to_string()))
         }
+        "currentmodule" | "py:currentmodule" => {
+            *i_ref += 1;
+            let _options = consume_indented_text(lines, i_ref, base_indent);
+            Block::Comment(String::new())
+        }
         "module" => {
             let module = args.trim().to_string();
             *i_ref += 1;
@@ -2771,7 +2776,6 @@ fn parse_directive(
         | "function"
         | "method"
         | "option"
-        | "currentmodule"
         | "moduleauthor" => {
             let (objtype, sig) = if let Some(stripped) = name.strip_prefix("py:") {
                 ("py", format!("py:{stripped} {}", args.trim()))
@@ -6437,7 +6441,9 @@ fn try_match_role(text: &str, escaped: &[bool], start: usize) -> Option<(String,
     if text.as_bytes().get(start)? != &b':' {
         return None;
     }
-    if !valid_start_context(text, start) {
+    if !valid_start_context(text, start)
+        && text[..start].chars().next_back() != Some('-')
+    {
         return None;
     }
     let after = &text[start + 1..];

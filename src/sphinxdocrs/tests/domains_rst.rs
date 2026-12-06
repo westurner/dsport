@@ -68,6 +68,31 @@ fn resolve_rst_dir_xref_across_documents() {
 }
 
 #[test]
+fn resolve_rst_dir_xref_to_nested_directive_option() {
+    let (_src, _dt, mut env) = make_disk_env(&[
+        (
+            "usage/autodoc",
+            ".. rst:directive:: .. autoclass:: name\n\n   .. rst:directive:option:: show-inheritance\n\n      Show inherited members.\n",
+        ),
+        (
+            "index",
+            "See :rst:dir:`autoclass:show-inheritance`.\n",
+        ),
+    ]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let resolved = env.resolve_references("index");
+    match &resolved[0] {
+        XrefResolution::Resolved { target, .. } => {
+            assert_eq!(target.docname, "usage/autodoc");
+            assert_eq!(target.anchor, "directive-option-autoclass-show-inheritance");
+        }
+        other => panic!("expected Resolved, got {other:?}"),
+    }
+}
+
+#[test]
 fn resolve_rst_xrefs_to_alternative_directive_and_role_signatures() {
     let (_src, _dt, mut env) = make_disk_env(&[
         (

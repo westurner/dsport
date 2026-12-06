@@ -228,6 +228,18 @@ impl PyDomain {
         }
         None
     }
+
+    fn lookup_exact_any_type(&self, target: &str) -> Option<(String, String)> {
+        let mut matches = self
+            .objects
+            .iter()
+            .filter(|((_, fullname), _)| fullname == target);
+        let (_, (docname, anchor, _)) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some((docname.clone(), anchor.clone()))
+    }
 }
 
 impl Domain for PyDomain {
@@ -251,7 +263,9 @@ impl Domain for PyDomain {
         } else {
             target
         };
-        let (docname, anchor) = self.lookup(objtypes, target)?;
+        let (docname, anchor) = self
+            .lookup(objtypes, target)
+            .or_else(|| self.lookup_exact_any_type(target))?;
         Some(XrefTarget {
             docname,
             anchor,

@@ -680,7 +680,9 @@ OTHERDOCS_RS_SETUP_docutilsrs = :
 
 OTHERDOCS_PY_SPHINXBUILD = $(abspath src/.venv/bin/sphinx-build)
 
-OTHERDOCS_PY_SPHINXOPTS_sphinx =
+# The parity build must reread every document; otherwise source docs with
+# unchanged mtimes can keep doctrees produced by an older implementation.
+OTHERDOCS_PY_SPHINXOPTS_sphinx = -E
 ifeq ($(filter 0 false,$(SPHINXDOCRS_BIBTEX)),)
 OTHERDOCS_PY_SPHINXOPTS_sphinxdocrs = -D extensions=sphinxdocrs.bibtex,myst_parser
 OTHERDOCS_PY_PREBUILD_sphinxdocrs =
@@ -693,7 +695,7 @@ endif
 OTHERDOCS_PY_SPHINXOPTS_docutilsrs = -E -D extensions=myst_parser
 
 OTHERDOCS_RS_SPHINXBUILD_sphinx = 'SPHINXDOCRS_NATIVE=1 SPHINXDOCRS_BIBTEX=0 SPHINXDOCRS_WEBMCP=0 cargo run --bin sphinx-build-rs --'
-OTHERDOCS_RS_SPHINXOPTS_sphinx =
+OTHERDOCS_RS_SPHINXOPTS_sphinx = -E
 OTHERDOCS_RS_PREBUILD_sphinx = \
 	$(OTHERDOCS_PY_SPHINXBUILD) -M clean $(abspath $(OTHERDOCS_DOCS_sphinx)) $(abspath $(OTHERDOCS_DOCS_sphinx)/_build_rs)
 OTHERDOCS_RS_SPHINXBUILD_sphinxdocrs = \

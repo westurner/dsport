@@ -362,7 +362,15 @@ pub fn scan_rst_domain_objects(source: &str) -> Vec<(String, String)> {
         let owner = directive_stack.last().map(|(_, name)| name.as_str());
         let qualify =
             |name: &str| owner.map_or_else(|| name.to_string(), |owner| format!("{owner}:{name}"));
-        out.push(("directive:option".to_string(), qualify(name)));
+        let qualified_name = name
+            .strip_prefix('@')
+            .and_then(|qualified| {
+                qualified
+                    .split_once('@')
+                    .map(|(owner, option)| format!("{owner}:{option}"))
+            })
+            .unwrap_or_else(|| qualify(name));
+        out.push(("directive:option".to_string(), qualified_name));
 
         let signature_indent = line_indent + ".. rst:directive:option:: ".len();
         for continuation in lines.iter().skip(line_idx + 1) {
@@ -916,7 +924,10 @@ pub fn scan_domain_objects(
         }
 
         if module_types.contains(&ty) {
-            if !args.is_empty() {
+            if ty == "currentmodule" && args == "None" {
+                current_module = None;
+                class_stack.clear();
+            } else if !args.is_empty() {
                 current_module = Some(args.to_string());
                 if ty == "module" {
                     out.push(ScannedObject {
@@ -961,9 +972,53 @@ pub fn scan_domain_objects(
 
         out.push(ScannedObject {
             objtype: ty.to_string(),
-            fullname,
+            fullname: fullname.clone(),
             signature,
         });
+
+        if domain == "py" {
+            let signature_indent = own_indent + domain.len() + ty.len() + 7;
+            for continuation in lines.iter().skip(line_index + 1) {
+                let continuation = *continuation;
+                if continuation.trim().is_empty() {
+                    break;
+                }
+                let indent = continuation.len() - continuation.trim_start().len();
+                if indent < signature_indent {
+                    break;
+                }
+                let alias = continuation.trim();
+                if alias.starts_with(':') {
+                    break;
+                }
+                let (alias_name, alias_signature) = signature_of(ty, alias);
+                if alias_name.is_empty() {
+                    break;
+                }
+                let mut alias_parts = Vec::new();
+                if let Some(module) = &current_module {
+                    alias_parts.push(module.clone());
+                }
+                for (_, class_name) in &class_stack {
+                    alias_parts.push(class_name.clone());
+                }
+                alias_parts.push(alias_name);
+                let mut alias_fullname = alias_parts.join(".");
+                if !has_no_index_entry
+                    && let Some(module) = &current_module
+                {
+                    let duplicate_prefix = format!("{module}.{module}.");
+                    if let Some(suffix) = alias_fullname.strip_prefix(&duplicate_prefix) {
+                        alias_fullname = format!("{module}.{suffix}");
+                    }
+                }
+                out.push(ScannedObject {
+                    objtype: ty.to_string(),
+                    fullname: alias_fullname,
+                    signature: alias_signature,
+                });
+            }
+        }
 
         if container_object_types.contains(&ty) {
             class_stack.push((own_indent, local_name));

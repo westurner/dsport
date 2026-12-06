@@ -821,10 +821,22 @@ fn emit_enter(
                 } else {
                     let _ = write!(out, "<dl class=\"{}\">", escape(classes));
                 }
-                if ids.is_empty() {
-                    out.push_str("<dt>");
+                if classes.split_whitespace().any(|class| class == "py") {
+                    if ids.is_empty() {
+                        out.push_str("<dt class=\"sig sig-object py\">");
+                    } else {
+                        let _ = write!(
+                            out,
+                            "<dt class=\"sig sig-object py\" id=\"{}\">",
+                            escape(ids)
+                        );
+                    }
                 } else {
-                    let _ = write!(out, "<dt id=\"{}\">", escape(ids));
+                    if ids.is_empty() {
+                        out.push_str("<dt>");
+                    } else {
+                        let _ = write!(out, "<dt id=\"{}\">", escape(ids));
+                    }
                 }
                 if !signature_references.is_empty() {
                     write_signature_text(out, sig_text, signature_references);
@@ -1471,6 +1483,9 @@ mod tests {
             &crate::cli::CommonOptions::default(),
         );
 
+        assert!(rendered.contains(
+            "<dt class=\"sig sig-object py\" id=\"pkg.function\">function(value:"
+        ));
         assert!(rendered.contains(
             "function(value: <a class=\"reference external\" href=\"https://docs.python.org/3/library/stdtypes.html#str\">str</a>)"
         ));

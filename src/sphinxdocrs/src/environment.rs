@@ -1632,6 +1632,13 @@ impl BuildEnvironment {
         );
         let qualified_source = qualify_rst_directive_options(&included_source);
         let source = qualified_source.as_deref().unwrap_or(&included_source);
+        let primary_domain_source = self
+            .config
+            .get("primary_domain")
+            .and_then(|value| {
+                qualify_primary_domain_data_directives(source, value.as_str().unwrap_or_default())
+            });
+        let source = primary_domain_source.as_deref().unwrap_or(source);
         let expanded_source = self.expand_autodoc(source);
         let autodoc_source = expanded_source.as_deref().unwrap_or(source);
         let expanded_attribute_docs = self.expand_autoattribute_docs(autodoc_source);
@@ -2321,7 +2328,8 @@ impl BuildEnvironment {
                 .note_label(name, docname, labelid, sectionname.unwrap_or_default());
         }
 
-        for term in scan::scan_glossary_terms(source) {
+        let glossary_scan_source = strip_opaque_literal_blocks(source);
+        for term in scan::scan_glossary_terms(&glossary_scan_source) {
             let labelid = format!("term-{}", crate::domains::normalize_id(&term));
             self.std_domain.note_term(term, docname, labelid);
         }
@@ -2541,12 +2549,24 @@ impl BuildEnvironment {
         reftype: &str,
         target: &str,
     ) -> Option<&crate::intersphinx::InventoryItem> {
+        let mappings = self.config.intersphinx_mapping();
+        let project_target = if domain == "std" && reftype == "ref" {
+            target.split_once(':').and_then(|(project, label)| {
+                mappings
+                    .iter()
+                    .find(|(name, _, _)| name == project)
+                    .map(|(_, base_url, _)| (label, base_url.as_str()))
+            })
+        } else {
+            None
+        };
+        let (target, project_base_url) = project_target
+            .map(|(label, base_url)| (label, Some(base_url)))
+            .unwrap_or((target, None));
         let inventories = self.external_inventories.get_or_init(|| {
-            let base_urls = self
-                .config
-                .intersphinx_mapping()
-                .into_iter()
-                .map(|(name, base_url, _)| (name, base_url))
+            let base_urls = mappings
+                .iter()
+                .map(|(name, base_url, _)| (name.clone(), base_url.clone()))
                 .collect::<HashMap<_, _>>();
             crate::intersphinx::fetch_inventories(&self.config, &self.doctreedir)
                 .into_iter()
@@ -2580,6 +2600,7 @@ impl BuildEnvironment {
             });
         }
         let item_types = match domain {
+            "std" if reftype == "ref" => vec!["std:label"],
             "py" => match reftype {
                 "class" => vec!["py:class", "py:exception", "py:data"],
                 "data" => vec!["py:data", "py:class"],
@@ -2668,7 +2689,9 @@ impl BuildEnvironment {
         for inventory in inventories {
             for item_type in &item_types {
                 if let Some(item) = inventory.get(item_type, target) {
-                    return Some(item);
+                    if project_base_url.is_none_or(|base_url| item.uri.starts_with(base_url)) {
+                        return Some(item);
+                    }
                 }
                 let mut matches = inventory
                     .objects_of_type(item_type)
@@ -5028,6 +5051,53 @@ fn qualify_rst_directive_options(source: &str) -> Option<String> {
     })
 }
 
+fn qualify_primary_domain_data_directives(source: &str, primary_domain: &str) -> Option<String> {
+    if primary_domain != "py" {
+        return None;
+    }
+
+    let scan_lines = strip_opaque_literal_blocks(source);
+    let scan_lines = scan_lines.lines().collect::<Vec<_>>();
+    let source_lines = source.lines().collect::<Vec<_>>();
+    let mut output = Vec::with_capacity(source_lines.len());
+    let mut changed = false;
+    let mut alias_indent = None;
+
+    for (line, scan_line) in source_lines.iter().zip(scan_lines) {
+        let trimmed = scan_line.trim_start();
+        let indent = scan_line.len() - trimmed.len();
+        if let Some(min_indent) = alias_indent {
+            if trimmed.is_empty() {
+                alias_indent = None;
+                output.push((*line).to_string());
+                continue;
+            }
+            if indent >= min_indent {
+                output.push(format!("   {line}"));
+                changed = true;
+                continue;
+            }
+            alias_indent = None;
+        }
+        if let Some(args) = trimmed.strip_prefix(".. data::") {
+            let prefix = &line[..line.len() - trimmed.len()];
+            output.push(format!("{prefix}.. py:data::{args}"));
+            alias_indent = Some(indent + ".. data:: ".len());
+            changed = true;
+        } else {
+            output.push((*line).to_string());
+        }
+    }
+
+    changed.then(|| {
+        let mut rewritten = output.join("\n");
+        if source.ends_with('\n') {
+            rewritten.push('\n');
+        }
+        rewritten
+    })
+}
+
 fn expand_rst_literalincludes(source: &str, base_dir: &Path, encoding: &str) -> String {
     let lines: Vec<&str> = source.lines().collect();
     let mut output = Vec::new();
@@ -7047,10 +7117,25 @@ mod tests {
             "expanded source:\n{expanded}"
         );
         assert!(
+            expanded.contains(".. py:method:: sphinx.application.Sphinx.add_object_type"),
+            "expanded source:\n{expanded}"
+        );
+        assert!(
             expanded.contains(".. py:attribute:: sphinx.application.Sphinx.project"),
             "expanded source:\n{expanded}"
         );
         assert!(!expanded.contains(".. automethod:: Sphinx.add_role"));
+
+        let tree = env.parse_source("extdev/appapi", &expanded).unwrap();
+        assert!(
+            (0..tree.nodes_len()).any(|id| matches!(
+                &tree.node(id).kind,
+                NodeKind::ObjectDescription { classes, sig_text, .. }
+                    if classes.split_whitespace().any(|class| class == "method")
+                        && sig_text.contains("add_object_type")
+            )),
+            "expanded source:\n{expanded}"
+        );
     }
 
     #[test]
@@ -9723,6 +9808,13 @@ chapters:
                     uri: "builtins/exceptions.html#Exception".into(),
                     display_name: "-".into(),
                 },
+                crate::intersphinx::InventoryEntry {
+                    name: "specialnames".into(),
+                    item_type: "std:label".into(),
+                    priority: 1,
+                    uri: "reference/datamodel.html#specialnames".into(),
+                    display_name: "'dunder' names".into(),
+                },
             ],
         )
         .unwrap();
@@ -9759,6 +9851,15 @@ chapters:
             &parameter_tree.node(id).kind,
             NodeKind::Reference { refuri, .. }
                 if refuri == "https://docs.python.org/3/builtins/stdtypes.html#str"
+        )));
+
+        let label_source = "See :ref:`'dunder' names <python:specialnames>`.\n";
+        let mut label_tree = env.parse_source("external-label", label_source).unwrap();
+        env.resolve_xref_nodes(&mut label_tree, "external-label");
+        assert!((0..label_tree.nodes_len()).any(|id| matches!(
+            &label_tree.node(id).kind,
+            NodeKind::Reference { refuri, .. }
+                if refuri == "https://docs.python.org/3/reference/datamodel.html#specialnames"
         )));
 
         let mut tree = Doctree::new_document("index");

@@ -5,6 +5,7 @@
 //! adapted to this port's text-scan accepted deviation (see
 //! `sphinxdocrs::domains`' module doc for why).
 
+use docutilsrs::doctree::NodeKind;
 use sphinxdocrs::config::SphinxConfig;
 use sphinxdocrs::domains::XrefResolution;
 use sphinxdocrs::environment::{BuildEnvironment, EnvProject};
@@ -69,6 +70,38 @@ fn resolve_ref_to_named_label_uses_section_title() {
 }
 
 #[test]
+fn glossary_source_directory_term_resolves_from_other_documents() {
+    let (_src, _dt, mut env) = make_disk_env(&[
+        (
+            "glossary",
+            include_str!("../../sphinx/doc/glossary.rst"),
+        ),
+        (
+            "usage/restructuredtext/directives",
+            include_str!("../../sphinx/doc/usage/restructuredtext/directives.rst"),
+        ),
+        ("usage", "See :term:`source directory`.\n"),
+    ]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    assert!(env.std_domain.terms.contains_key("source directory"));
+    assert!(!env.std_domain.local_terms.contains_key(&(
+        "usage/restructuredtext/directives".to_string(),
+        "source directory".to_string(),
+    )));
+
+    let resolved = env.resolve_references("usage");
+    assert_eq!(resolved.len(), 1);
+    match &resolved[0] {
+        XrefResolution::Resolved { target, .. } => {
+            assert_eq!(target.docname, "glossary");
+            assert_eq!(target.anchor, "term-source-directory");
+        }
+        other => panic!("expected Resolved, got {other:?}"),
+    }
+}
+
+#[test]
 fn resolve_ref_with_explicit_title_overrides_display_title() {
     let (_src, _dt, mut env) = make_disk_env(&[
         ("guide", ".. _setup-label:\n\nSetup\n=====\n"),
@@ -87,6 +120,31 @@ fn resolve_ref_with_explicit_title_overrides_display_title() {
         }
         other => panic!("expected Resolved, got {other:?}"),
     }
+}
+
+#[test]
+fn rst_role_cross_references_in_confval_bodies_resolve() {
+    let source = "\
+.. rst:role:: external
+
+.. confval:: intersphinx_disabled_reftypes
+   :type: list[str]
+
+   When a non-:rst:role:`external` cross-reference is being resolved.
+";
+    let (_src, _dt, mut env) = make_disk_env(&[("index", source)]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("index").unwrap();
+
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Reference { refuri, .. } if refuri == "#role-external"
+        )),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
 }
 
 #[test]

@@ -1552,7 +1552,7 @@ fn parse_field_list(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Op
             Some(v) => v,
             None => break,
         };
-        let body_indent = base_indent + 4; // default content indent
+        let body_indent = peek_inner_indent(lines, i + 1, base_indent).unwrap_or(base_indent + 4);
         let mut body_lines: Vec<String> = if body.is_empty() {
             Vec::new()
         } else {

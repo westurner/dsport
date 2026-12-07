@@ -22,7 +22,7 @@ starting with files under `_downloads`, `_static`, `_images`, and `_modules`.
 
 The latest `make otherdocs-sphinx` run rebuilt both trees and confirmed
 matching file inventories in `_downloads`, `_static`, `_images`, and `_modules`.
-The semantic gate still fails: 131 pages have 99.71% visible-text overlap,
+The semantic gate still fails: 131 pages have 99.77% visible-text overlap,
 99.43% link overlap, and 99.51% heading/anchor overlap. `diffstat` shows
 content differences in shared `_modules` pages rather than missing files.
 

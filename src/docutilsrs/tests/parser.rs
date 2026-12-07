@@ -154,6 +154,29 @@ fn named_target_uri_continuations_join_without_whitespace() {
 }
 
 #[test]
+fn nested_field_list_content_parses_at_its_actual_indent() {
+    let source = r#".. confval:: html_search_options
+
+   :Japanese:
+      ``type`` -- splitter type
+         ``JanomeSplitter``:
+            `Janome <https://pypi.org/project/Janome/>`_ is required.
+"#;
+    let tree = parse_rst_for_sphinx(
+        source,
+        "usage/configuration",
+        TitlePromotion::Preserve,
+        true,
+    );
+
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference { refuri, .. }
+            if refuri == "https://pypi.org/project/Janome/"
+    )), "{}", pseudo_xml(&tree));
+}
+
+#[test]
 fn phrase_reference_name_is_normalized_across_source_lines() {
     let tree = parse_rst(
         "`phrase reference\nacross lines`_.\n\n\

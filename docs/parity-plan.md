@@ -49,7 +49,7 @@ nested toctrees.
 
 Nightly branch coverage for the full `sphinxdocrs` library is currently
 75.46% (4,346/5,759 branches across all targets); the requested 100% target
-is not yet met, with 1,413 uncovered branches. The latest run passed 1,237
+is not yet met, with 1,413 uncovered branches. The latest run passed 1,238
 library tests.
 
 The C++ domain now registers template parameters against their owning
@@ -79,10 +79,10 @@ also emit Sphinx-compatible signature-anchor classes.
 Bare HTTP(S)/FTP URLs and escaped angle-bracket named targets now retain their
 external destinations. Previous/next theme navigation deduplicates documents
 in the same traversal order as Sphinx. The general index now includes
-standard-domain command-line options in both term directions, linked to their
-registered option anchors; generated entries from Python/C/C++/RST objects
-remain incomplete. C object-description signatures now resolve type tokens
-against local and intersphinx C-domain inventories.
+standard-domain command-line options and configuration-value pairs in both
+term directions, linked to their registered anchors; generated entries from
+Python/C/C++/RST objects remain incomplete. C object-description signatures
+now resolve type tokens against local and intersphinx C-domain inventories.
 
 Glossary definitions now have term permalinks, and `:term:` targets collapse
 line-wrapped whitespace before resolution. Figure images link to their copied

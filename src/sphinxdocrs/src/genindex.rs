@@ -3,8 +3,8 @@
 //! Python module index (Tier **H5e**).
 //!
 //! The general index uses `env.indexentries` (populated by
-//! [`crate::domains::scan::scan_index_entries`], **H3d**) and standard-domain
-//! program options. The Python module index uses
+//! [`crate::domains::scan::scan_index_entries`], **H3d**), standard-domain
+//! program options, and configuration values. The Python module index uses
 //! `env.py_domain.get_objects()` (**H3b**).
 //!
 //! **Accepted deviation:** grouping/sorting mirrors
@@ -14,7 +14,8 @@
 //! (`ignore_case`/normalization edge cases) and the `keyword`/`operator`
 //! quirks specific to the `py`/`c`/`cpp` domains' generated index
 //! entries aren't replicated. Explicit `.. index::` entries still use
-//! page-level targets; program options preserve their registered anchors.
+//! page-level targets; program options and configuration values preserve
+//! their registered anchors.
 
 use std::collections::BTreeMap;
 
@@ -36,9 +37,9 @@ pub struct GenIndexTerm {
 }
 
 /// Build the alphabetical general index from every document's
-/// `.. index::` entries and standard-domain program options, bucketed by
-/// first letter (uppercased) or `"Symbols"` for non-alphabetic leading
-/// characters.
+/// `.. index::` entries, standard-domain program options, and configuration
+/// values, bucketed by first letter (uppercased) or `"Symbols"` for
+/// non-alphabetic leading characters.
 ///
 /// Mirrors `IndexEntries.create_index`'s overall shape.
 pub fn build_genindex(env: &BuildEnvironment) -> Vec<(String, Vec<GenIndexTerm>)> {
@@ -100,6 +101,20 @@ pub fn build_genindex(env: &BuildEnvironment) -> Vec<(String, Vec<GenIndexTerm>)
         let link = (docname.clone(), anchor.clone());
         add_subterm_entry(&mut terms, &description, option, link.clone());
         add_subterm_entry(&mut terms, option, &description, link);
+    }
+
+    let mut confvals = env
+        .std_domain
+        .objects
+        .iter()
+        .filter(|((objtype, _), _)| objtype == "confval")
+        .map(|((_, name), (docname, anchor))| (name.clone(), docname.clone(), anchor.clone()))
+        .collect::<Vec<_>>();
+    confvals.sort_by(|left, right| left.0.cmp(&right.0));
+    for (name, docname, anchor) in confvals {
+        let link = (docname, anchor);
+        add_subterm_entry(&mut terms, &name, "configuration value", link.clone());
+        add_subterm_entry(&mut terms, "configuration value", &name, link);
     }
 
     for term in terms.values_mut() {
@@ -358,6 +373,46 @@ mod tests {
             vec![(
                 "--help".to_string(),
                 vec![("man/tool".to_string(), "cmdoption-tool-help".to_string())]
+            )]
+        );
+    }
+
+    #[test]
+    fn configuration_values_are_indexed_in_both_directions_with_their_anchor() {
+        let mut env = make_env();
+        env.std_domain.note_object(
+            "confval",
+            "html_sidebars",
+            "usage/configuration",
+            "confval-html_sidebars",
+        );
+
+        let index = build_genindex(&env);
+        let term = |name: &str| {
+            index
+                .iter()
+                .flat_map(|(_, terms)| terms)
+                .find(|term| term.name == name)
+                .unwrap()
+        };
+        assert_eq!(
+            term("html_sidebars").subterms,
+            vec![(
+                "configuration value".to_string(),
+                vec![(
+                    "usage/configuration".to_string(),
+                    "confval-html_sidebars".to_string()
+                )]
+            )]
+        );
+        assert_eq!(
+            term("configuration value").subterms,
+            vec![(
+                "html_sidebars".to_string(),
+                vec![(
+                    "usage/configuration".to_string(),
+                    "confval-html_sidebars".to_string()
+                )]
             )]
         );
     }

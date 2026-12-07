@@ -7183,6 +7183,34 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
                     .map(|(field, _)| *field)
             })
             .collect::<std::collections::HashSet<_>>();
+        let raised_exceptions = original_fields
+            .iter()
+            .filter_map(|&field| {
+                let children = &tree.node(field).children;
+                let (&name_id, &body_id) = (children.first()?, children.get(1)?);
+                if !matches!(tree.node(name_id).kind, NodeKind::FieldName)
+                    || !matches!(tree.node(body_id).kind, NodeKind::FieldBody)
+                {
+                    return None;
+                }
+                let parts = text_content(tree, name_id)
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>();
+                if !matches!(
+                    parts.first().map(String::as_str),
+                    Some("raise" | "raises" | "exception")
+                ) || parts.len() != 2
+                {
+                    return None;
+                }
+                Some((field, parts[1].clone(), body_id))
+            })
+            .collect::<Vec<_>>();
+        let raised_exception_ids = raised_exceptions
+            .iter()
+            .map(|(field, _, _)| *field)
+            .collect::<std::collections::HashSet<_>>();
 
         let parameter_list = if parameters.is_empty() {
             None
@@ -7221,6 +7249,50 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
             Some(field)
         };
 
+        let raises_list = if raised_exceptions.is_empty() {
+            None
+        } else {
+            let field = tree.append(field_list, NodeKind::Field);
+            let field_name = tree.append(field, NodeKind::FieldName);
+            tree.append(field_name, NodeKind::Text("Raises:".into()));
+            let body = tree.append(field, NodeKind::FieldBody);
+            let bullet_list = tree.append(body, NodeKind::BulletList { bullet: '-' });
+
+            for (_, exception, source_body) in &raised_exceptions {
+                let item = tree.append(bullet_list, NodeKind::ListItem);
+                let paragraph = tree.append(item, NodeKind::Paragraph);
+                let xref = tree.append(
+                    paragraph,
+                    NodeKind::PendingXref {
+                        reftype: "exc".into(),
+                        reftarget: exception.clone(),
+                        refdoc: String::new(),
+                        refdomain: "py".into(),
+                        refprogram: None,
+                        refexplicit: false,
+                        warn_missing: true,
+                    },
+                );
+                let strong = tree.append(xref, NodeKind::Strong);
+                tree.append(strong, NodeKind::Text(exception.clone()));
+                tree.append(paragraph, NodeKind::Text(" – ".into()));
+
+                let source_children = tree.node(*source_body).children.clone();
+                if source_children.len() == 1
+                    && matches!(tree.node(source_children[0]).kind, NodeKind::Paragraph)
+                {
+                    move_children(tree, source_children[0], paragraph);
+                } else {
+                    for child in source_children {
+                        tree.detach(child);
+                        tree.node_mut(child).parent = Some(item);
+                        tree.node_mut(item).children.push(child);
+                    }
+                }
+            }
+            Some(field)
+        };
+
         let parameter_ids = parameters
             .iter()
             .map(|(field, _, _, _)| *field)
@@ -7228,10 +7300,19 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
         let mut ordered_fields =
             Vec::with_capacity(original_fields.len() - parameter_ids.len() + 1);
         let mut inserted_parameters = false;
+        let mut inserted_raises = false;
         for field in original_fields {
             if let Some((canonical_id, _)) = &canonical_field
                 && *canonical_id == field
             {
+                tree.detach(field);
+                continue;
+            }
+            if raised_exception_ids.contains(&field) {
+                if !inserted_raises {
+                    ordered_fields.push(raises_list.expect("raised exceptions have a group"));
+                    inserted_raises = true;
+                }
                 tree.detach(field);
                 continue;
             }

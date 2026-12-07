@@ -149,6 +149,76 @@ fn separate_parameter_and_return_type_fields_create_builtin_xrefs() {
 }
 
 #[test]
+fn raises_docfields_group_exception_xrefs_and_descriptions() {
+    let (_src, _dt, mut env) = make_disk_env(&[(
+        "api",
+        ".. py:function:: send_message(body)\n\n   :raises ValueError: If the body is too long.\n   :raises TypeError: If the body is not text.\n",
+    )]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("api").unwrap();
+
+    let field_list = (0..tree.nodes_len())
+        .find(|&id| matches!(tree.node(id).kind, NodeKind::FieldList))
+        .expect("Python docfields should be present");
+    let raises_field = tree
+        .node(field_list)
+        .children
+        .iter()
+        .copied()
+        .find(|&id| {
+            let Some(&field_name) = tree.node(id).children.first() else {
+                return false;
+            };
+            matches!(
+                &tree.node(field_name).kind,
+                NodeKind::FieldName
+            ) && tree.node(field_name).children.iter().any(|&child| {
+                matches!(&tree.node(child).kind, NodeKind::Text(text) if text == "Raises:")
+            })
+        })
+        .expect("raises fields should be grouped");
+    let body = tree.node(raises_field).children[1];
+    let bullet_list = tree.node(body).children[0];
+    assert_eq!(tree.node(bullet_list).children.len(), 2);
+
+    let mut exceptions = Vec::new();
+    for &item in &tree.node(bullet_list).children {
+        let exception = (0..tree.nodes_len()).find_map(|id| match &tree.node(id).kind {
+            NodeKind::Inline { classes }
+                if classes == "xref py py-exc"
+                    && tree
+                        .node(id)
+                        .parent
+                        .is_some_and(|parent| tree.node(parent).parent == Some(item)) =>
+            {
+                Some(
+                    tree.node(id)
+                        .children
+                        .iter()
+                        .filter_map(|&child| match &tree.node(child).kind {
+                            NodeKind::Text(text) => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<String>(),
+                )
+            }
+            _ => None,
+        });
+        if let Some(exception) = exception {
+            exceptions.push(exception);
+        }
+    }
+    exceptions.sort();
+    assert_eq!(
+        exceptions,
+        ["TypeError", "ValueError"],
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn reading_appapi_preserves_automethod_targets() {
     let source = include_str!("../../sphinx/doc/extdev/appapi.rst");
     let (_src, _dt, mut env) = make_disk_env(&[("extdev/appapi", source)]);

@@ -23,7 +23,7 @@ starting with files under `_downloads`, `_static`, `_images`, and `_modules`.
 The latest `make otherdocs-sphinx` run rebuilt both trees and confirmed
 matching file inventories in `_downloads`, `_static`, `_images`, and `_modules`.
 The semantic gate still fails: 131 pages have 99.79% visible-text overlap,
-99.59% link overlap, and 99.60% heading/anchor overlap. `diffstat` shows
+99.60% link overlap, and 99.60% heading/anchor overlap. `diffstat` shows
 content differences in shared `_modules` pages rather than missing files.
 
 The `LaTeXBuilder.name` autodoc anchor now expands to its fully qualified
@@ -48,8 +48,8 @@ reuses the theme's richer local-TOC extraction so described objects appear in
 nested toctrees.
 
 Nightly branch coverage for the full `sphinxdocrs` library is currently
-75.37% (4,413/5,855 branches across all targets); the requested 100% target
-is not yet met, with 1,442 uncovered branches. The latest run passed 1,240
+75.32% (4,422/5,871 branches across all targets); the requested 100% target
+is not yet met, with 1,449 uncovered branches. The latest run passed 1,240
 library tests.
 
 The C++ domain now registers template parameters against their owning
@@ -101,6 +101,9 @@ for document and label references, applies case-insensitive matching to
 standard labels, and follows Python object-role types; Python module lookups
 stay exact unless explicitly relative. Python attribute string defaults are
 no longer parsed as type-alias signatures, avoiding false module links.
+Python `:raises:` fields are grouped under a `Raises:` label with exception
+cross-references, closing the `ValueError` and `TypeError` link gaps in the
+latest semantic report.
 
 ## Next steps
 

@@ -2598,6 +2598,8 @@ impl BuildEnvironment {
         let item_types = match domain {
             "std" if reftype == "ref" => vec!["std:label"],
             "std" if reftype == "doc" => vec!["std:doc"],
+            "std" if reftype == "keyword" => vec!["std:label"],
+            "std" if reftype == "option" => vec!["std:cmdoption"],
             "py" => match reftype {
                 "class" => vec!["py:class", "py:exception", "py:type"],
                 "data" => vec!["py:data"],
@@ -10439,6 +10441,20 @@ chapters:
                     display_name: "'dunder' names".into(),
                 },
                 crate::intersphinx::InventoryEntry {
+                    name: "type".into(),
+                    item_type: "std:label".into(),
+                    priority: 1,
+                    uri: "reference/simple_stmts.html#type".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
+                    name: "-v".into(),
+                    item_type: "std:cmdoption".into(),
+                    priority: 1,
+                    uri: "using/cmdline.html#cmdoption-v".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
                     name: "PendingDeprecationWarning".into(),
                     item_type: "py:exception".into(),
                     priority: 1,
@@ -10587,6 +10603,25 @@ chapters:
             NodeKind::Reference { refuri, .. }
                 if refuri == "https://docs.readthedocs.io/en/stable/tutorial/index.html#creating-a-read-the-docs-account"
         )));
+
+        let standard_source = "See :keyword:`type` and :option:`-v`.\n";
+        let mut standard_tree = env
+            .parse_source("external-standard-roles", standard_source)
+            .unwrap();
+        env.resolve_xref_nodes(&mut standard_tree, "external-standard-roles");
+        for uri in [
+            "https://docs.python.org/3/reference/simple_stmts.html#type",
+            "https://docs.python.org/3/using/cmdline.html#cmdoption-v",
+        ] {
+            assert!(
+                (0..standard_tree.nodes_len()).any(|id| matches!(
+                    &standard_tree.node(id).kind,
+                    NodeKind::Reference { refuri, .. } if refuri == uri
+                )),
+                "{uri}: {}",
+                docutilsrs::pseudo_xml(&standard_tree)
+            );
+        }
 
         let exception_source =
             "See :exc:`python:PendingDeprecationWarning` and :exc:`python:DeprecationWarning`.\n";

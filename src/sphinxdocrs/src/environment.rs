@@ -2885,7 +2885,20 @@ impl BuildEnvironment {
             .filter_map(|node_id| match &tree.node(node_id).kind {
                 NodeKind::ObjectDescription {
                     classes, sig_text, ..
-                } if classes.split_whitespace().any(|class| class == "py") => {
+                } if classes.split_whitespace().any(|class| class == "py")
+                    && classes.split_whitespace().last().is_some_and(|objtype| {
+                        matches!(
+                            objtype,
+                            "class"
+                                | "exception"
+                                | "function"
+                                | "method"
+                                | "classmethod"
+                                | "staticmethod"
+                                | "type"
+                        )
+                    }) =>
+                {
                     Some((node_id, sig_text.clone(), "py"))
                 }
                 NodeKind::ObjectDescription {
@@ -9770,6 +9783,35 @@ chapters:
             } if sig_text.contains("consume")
                 && signature_references.iter().any(|reference| reference.uri == "#pkg.Widget")
         )));
+    }
+
+    #[test]
+    fn attribute_string_defaults_are_not_resolved_as_type_aliases() {
+        let mut env = make_env();
+        env.py_domain
+            .note_object("module", "latex", "latex", "module-latex", "");
+        let mut tree = Doctree::new_document("api");
+        let attribute = tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "py py attribute".into(),
+                ids: "sphinx.builders.latex.LaTeXBuilder.name".into(),
+                no_contents_entry: false,
+                sig_text: "name = 'latex'".into(),
+                signature_references: Vec::new(),
+                source_link: None,
+            },
+        );
+
+        env.resolve_xref_nodes(&mut tree, "api");
+
+        assert!(matches!(
+            &tree.node(attribute).kind,
+            NodeKind::ObjectDescription {
+                signature_references,
+                ..
+            } if signature_references.is_empty()
+        ));
     }
 
     #[test]

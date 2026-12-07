@@ -1422,6 +1422,39 @@ fn py_no_index_option_omits_object_anchor_and_option_field() {
 }
 
 #[test]
+fn py_no_index_suppresses_all_signature_alias_anchors_and_contents() {
+    let source = r#".. py:function:: compile(source)
+                 compile(source, filename)
+                 compile(source, filename, symbol)
+   :no-index:
+"#;
+    let tree = parse_rst_for_sphinx(
+        source,
+        "usage/domains/python",
+        TitlePromotion::Preserve,
+        true,
+    );
+    let signatures = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                ids,
+                no_contents_entry,
+                sig_text,
+                ..
+            } if classes.split_whitespace().any(|class| class == "py")
+                && sig_text.contains("compile") =>
+            {
+                Some((ids.as_str(), *no_contents_entry))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(signatures, [("", true), ("", true), ("", true)]);
+}
+
+#[test]
 fn command_option_ids_preserve_short_option_case_and_aliases() {
     let tree = parse_rst(
         ".. program:: sphinx-apidoc\n\n.. option:: -T, --no-toc\n\n.. option:: -t, --templatedir=TEMPLATEDIR\n",

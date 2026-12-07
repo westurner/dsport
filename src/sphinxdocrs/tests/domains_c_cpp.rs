@@ -245,6 +245,55 @@ fn c_nested_and_anonymous_ids_match_upstream_docs() {
 }
 
 #[test]
+fn c_short_references_skip_anonymous_member_scopes() {
+    let source = "\
+.. c:struct:: Data
+
+   .. c:union:: @data
+
+      .. c:var:: int a
+
+Reference: :c:var:`Data.a`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference { refuri, .. } if refuri == "#c.Data.@data.a"
+    )));
+}
+
+#[test]
+fn c_namespace_control_directives_do_not_render_as_objects() {
+    let source = "\
+.. c:namespace-push:: @alias
+
+.. c:var:: int data
+
+.. c:namespace-pop::
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("index").unwrap();
+
+    let html = docutilsrs::html5_writer::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(html.contains("id=\"c.@alias.data\""), "got: {html}");
+    assert!(!html.contains("namespace-push"), "got: {html}");
+    assert!(!html.contains("namespace-pop"), "got: {html}");
+}
+
+#[test]
 fn c_namespace_ids_match_upstream() {
     let (_src, _doctrees, mut env) = make_env(include_str!(
         "../../sphinx/tests/roots/test-domain-c/namespace.rst"

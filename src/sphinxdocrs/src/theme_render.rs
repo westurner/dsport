@@ -751,9 +751,8 @@ fn toc_branch_contains(entry: &TocEntry, docname: &str) -> bool {
             .any(|child| toc_branch_contains(child, docname))
 }
 
-/// Extract the section-heading TOC for one document. Unlike the global
-/// toctree, this deliberately never follows document-level `.. toctree::`
-/// entries.
+/// Extract section headings for a page-local TOC. Unlike the global
+/// toctree, this never follows document-level `.. toctree::` entries.
 pub(crate) fn local_toc_from_doctree(
     doctree: Option<&docutilsrs::doctree::Doctree>,
     docname: &str,
@@ -817,7 +816,13 @@ pub(crate) fn local_toc_from_doctree(
                     no_contents_entry: true,
                     ..
                 } => {
-                    entries.extend(sections(tree, id, docname, level, document_title));
+                    entries.extend(sections(
+                        tree,
+                        id,
+                        docname,
+                        level,
+                        document_title,
+                    ));
                     continue;
                 }
                 docutilsrs::doctree::NodeKind::Section { ids, .. } => {
@@ -843,7 +848,13 @@ pub(crate) fn local_toc_from_doctree(
                             format!("{docname}#{ids}")
                         },
                         title,
-                        children: sections(tree, id, docname, level + 1, document_title),
+                        children: sections(
+                            tree,
+                            id,
+                            docname,
+                            level + 1,
+                            document_title,
+                        ),
                     })
                 }
                 docutilsrs::doctree::NodeKind::ObjectDescription {
@@ -866,6 +877,9 @@ pub(crate) fn local_toc_from_doctree(
                     ..
                 } if !ids.is_empty()
                     && classes != "std option"
+                    && classes != "describe"
+                    && classes != "object"
+                    && !classes.split_whitespace().any(|class| class == "envvar")
                     && !classes.split_whitespace().any(|class| class == "module") =>
                 {
                     let title = if classes
@@ -969,7 +983,13 @@ pub(crate) fn local_toc_from_doctree(
                     Some(TocEntry {
                         docname: format!("{docname}#{ids}"),
                         title,
-                        children: sections(tree, id, docname, level, document_title),
+                        children: sections(
+                            tree,
+                            id,
+                            docname,
+                            level,
+                            document_title,
+                        ),
                     })
                 }
                 docutilsrs::doctree::NodeKind::Container { classes }
@@ -983,7 +1003,13 @@ pub(crate) fn local_toc_from_doctree(
                             current_module.as_deref().unwrap_or_default()
                         ),
                         title: class_name.to_string(),
-                        children: sections(tree, id, docname, level + 1, document_title),
+                        children: sections(
+                            tree,
+                            id,
+                            docname,
+                            level + 1,
+                            document_title,
+                        ),
                     })
                 }
                 _ => None,
@@ -1034,6 +1060,9 @@ fn local_toc_for_theme(
     let has_document_title = entries
         .first()
         .is_some_and(|entry| entry.docname == document_target);
+    if entries.len() == 1 && has_document_title && entries[0].children.is_empty() {
+        return Vec::new();
+    }
     if theme_name == "sphinx13" {
         if !has_document_title
             && !entries.is_empty()
@@ -2758,6 +2787,27 @@ mod tests {
     }
 
     #[test]
+    fn local_toc_omits_non_toc_description_objects() {
+        let doctree = docutilsrs::parse_rst_with_options(
+            "Guide\n=====\n\n.. py:class:: Example\n\n.. describe:: MAKE\n\n.. envvar:: NO_COLOR\n",
+            "guide",
+            docutilsrs::TitlePromotion::Preserve,
+        );
+        let entries = local_toc_from_doctree(Some(&doctree), "guide");
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].title, "Guide");
+        let object_titles = entries[0]
+            .children
+            .iter()
+            .map(|entry| entry.title.as_str())
+            .collect::<Vec<_>>();
+        assert!(object_titles.contains(&"Example"), "got: {object_titles:?}");
+        assert!(!object_titles.contains(&"MAKE"), "got: {object_titles:?}");
+        assert!(!object_titles.contains(&"NO_COLOR"), "got: {object_titles:?}");
+    }
+
+    #[test]
     fn local_toc_includes_autoclass_members() {
         let doctree = docutilsrs::parse_rst_with_options(
             "Event Manager API\n=================\n\n.. py:module:: sphinx.events\n\n.. py:class:: sphinx.events.EventManager\n\n   .. py:method:: add(name)\n",
@@ -2791,6 +2841,20 @@ mod tests {
         assert_eq!(entries[0].docname, "index#");
         let html = render_toc_html(&entries, "index.html", PathStyle::Flat);
         assert!(html.contains("href=\"#\">Sphinx</a>"), "got: {html}");
+    }
+
+    #[test]
+    fn local_toc_suppresses_a_title_without_sections() {
+        let entries = vec![TocEntry {
+            docname: "usage/index#".into(),
+            title: "Using Sphinx".into(),
+            children: Vec::new(),
+        }];
+
+        assert!(
+            local_toc_for_theme("sphinx13", "usage/index", Some("Using Sphinx"), entries)
+                .is_empty()
+        );
     }
 
     #[test]

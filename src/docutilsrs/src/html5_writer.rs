@@ -821,7 +821,14 @@ fn emit_enter(
             source_link,
             ..
         } => {
-            if classes == "cpp-alias-signature" {
+            let object_type = classes.split_whitespace().last().unwrap_or_default();
+            let is_namespace_control = matches!(object_type, "namespace-push" | "namespace-pop")
+                && classes
+                    .split_whitespace()
+                    .any(|class| matches!(class, "c" | "cpp"));
+            if is_namespace_control {
+                schedule(node, "", tasks);
+            } else if classes == "cpp-alias-signature" {
                 out.push_str("<dt class=\"sig sig-object cpp\">");
                 if signature_references.is_empty() {
                     out.push_str(&escape(sig_text));

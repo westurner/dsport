@@ -4430,7 +4430,8 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                     continue;
                 }
                 let is_standard_option = classes == "std option";
-                let option_ids = if is_standard_option {
+                let has_index = !ids.is_empty();
+                let option_ids = if is_standard_option && has_index {
                     sig_text
                         .split(',')
                         .map(|option| command_option_id(ctx.current_program.as_deref(), option))
@@ -4468,7 +4469,7 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                     NodeKind::ObjectDescription {
                         classes: classes.clone(),
                         ids: ids.clone(),
-                        no_contents_entry,
+                        no_contents_entry: no_contents_entry || !has_index,
                         sig_text: sig_text.clone(),
                         signature_references: Vec::new(),
                         source_link: None,
@@ -4535,12 +4536,13 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                     } else {
                         (normalize_id(&alias), alias.clone())
                     };
+                    let alias_id = if has_index { alias_id } else { String::new() };
                     tree.append(
                         parent,
                         NodeKind::ObjectDescription {
                             classes: classes.clone(),
                             ids: alias_id,
-                            no_contents_entry: false,
+                            no_contents_entry: no_contents_entry || !has_index,
                             sig_text: alias_sig_text,
                             signature_references: Vec::new(),
                             source_link: None,

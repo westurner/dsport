@@ -7,6 +7,13 @@ use serde::{Deserialize, Serialize};
 use super::{Domain, ObjectEntry, XrefTarget};
 use crate::environment::BuildEnvironment;
 
+fn without_anonymous_scopes(name: &str) -> String {
+    name.split('.')
+        .filter(|part| !part.starts_with('@'))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 /// C declarations and function parameters registered by the read phase.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CDomain {
@@ -111,10 +118,13 @@ impl CDomain {
         let short_target = target.trim_start_matches('.');
         for objtype in objtypes {
             let mut matches = self.objects.iter().filter(|((kind, name), _)| {
+                let without_anonymous = without_anonymous_scopes(name);
                 kind == objtype
                     && (name == short_target
                         || name.ends_with(&format!(".{short_target}"))
-                        || name.ends_with(&format!("::{short_target}")))
+                        || name.ends_with(&format!("::{short_target}"))
+                        || without_anonymous == short_target
+                        || without_anonymous.ends_with(&format!(".{short_target}")))
             });
             if let Some((_, (docname, anchor, _))) = matches.next()
                 && matches.next().is_none()

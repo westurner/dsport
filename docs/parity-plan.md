@@ -22,8 +22,8 @@ starting with files under `_downloads`, `_static`, `_images`, and `_modules`.
 
 The latest `make otherdocs-sphinx` run rebuilt both trees and confirmed
 matching file inventories in `_downloads`, `_static`, `_images`, and `_modules`.
-The semantic gate still fails: 131 pages have 99.77% visible-text overlap,
-99.44% link overlap, and 99.51% heading/anchor overlap. `diffstat` shows
+The semantic gate still fails: 131 pages have 99.79% visible-text overlap,
+99.57% link overlap, and 99.58% heading/anchor overlap. `diffstat` shows
 content differences in shared `_modules` pages rather than missing files.
 
 The `LaTeXBuilder.name` autodoc anchor now expands to its fully qualified
@@ -48,8 +48,8 @@ reuses the theme's richer local-TOC extraction so described objects appear in
 nested toctrees.
 
 Nightly branch coverage for the full `sphinxdocrs` library is currently
-75.46% (4,346/5,759 branches across all targets); the requested 100% target
-is not yet met, with 1,413 uncovered branches. The latest run passed 1,238
+75.52% (4,361/5,775 branches across all targets); the requested 100% target
+is not yet met, with 1,414 uncovered branches. The latest run passed 1,240
 library tests.
 
 The C++ domain now registers template parameters against their owning
@@ -83,6 +83,9 @@ standard-domain command-line options and configuration-value pairs in both
 term directions, linked to their registered anchors; generated entries from
 Python/C/C++/RST objects remain incomplete. C object-description signatures
 now resolve type tokens against local and intersphinx C-domain inventories.
+C cross-references can omit anonymous-member scopes, and C
+`namespace-push`/`namespace-pop` directives now update scope without appearing
+as rendered objects. All 22 focused C/C++ domain tests pass.
 
 Glossary definitions now have term permalinks, and `:term:` targets collapse
 line-wrapped whitespace before resolution. Figure images link to their copied

@@ -2890,6 +2890,11 @@ impl BuildEnvironment {
                 }
                 NodeKind::ObjectDescription {
                     classes, sig_text, ..
+                } if classes.split_whitespace().any(|class| class == "c") => {
+                    Some((node_id, sig_text.clone(), "c"))
+                }
+                NodeKind::ObjectDescription {
+                    classes, sig_text, ..
                 } if classes.split_whitespace().any(|class| class == "cpp") => {
                     Some((node_id, sig_text.clone(), "cpp"))
                 }
@@ -2925,6 +2930,41 @@ impl BuildEnvironment {
                             &reference.reftype,
                             &reference.target,
                         ) {
+                            (target.uri.clone(), "reference external".to_string())
+                        } else {
+                            return None;
+                        };
+                        Some(docutilsrs::doctree::SignatureReference {
+                            start: reference.start,
+                            end: reference.end,
+                            uri,
+                            classes,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            } else if domain == "c" {
+                c_signature_type_references(&sig_text)
+                    .into_iter()
+                    .filter_map(|reference| {
+                        let local =
+                            self.c_domain
+                                .resolve_xref(self, docname, "type", &reference.target);
+                        let (uri, classes) = if let Some(target) = local {
+                            let target_uri = builder.get_target_uri(&target.docname);
+                            let href = if target.docname == docname && !target.anchor.is_empty() {
+                                format!("#{}", target.anchor)
+                            } else {
+                                let relative = relative_uri(&source_uri, &target_uri);
+                                if target.anchor.is_empty() {
+                                    relative
+                                } else {
+                                    format!("{relative}#{}", target.anchor)
+                                }
+                            };
+                            (href, "reference internal".to_string())
+                        } else if let Some(target) =
+                            self.resolve_external_xref("c", "type", &reference.target)
+                        {
                             (target.uri.clone(), "reference external".to_string())
                         } else {
                             return None;
@@ -6485,6 +6525,89 @@ fn c_expression_identifier_ranges(expression: &str) -> Vec<(usize, usize)> {
     ranges
 }
 
+fn c_signature_type_references(signature: &str) -> Vec<crate::autodoc::SignatureTypeReference> {
+    let Some(declaration_offset) = signature.find(' ').map(|index| index + 1) else {
+        return Vec::new();
+    };
+    let declaration = &signature[declaration_offset..];
+    let Some(open) = declaration.find('(') else {
+        return Vec::new();
+    };
+
+    let mut depth = 0usize;
+    let mut close = None;
+    for (offset, character) in declaration[open + 1..].char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' if depth == 0 => {
+                close = Some(open + 1 + offset);
+                break;
+            }
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    let Some(close) = close else {
+        return Vec::new();
+    };
+
+    let mut references = Vec::new();
+    let mut return_type_tokens = c_expression_identifier_ranges(&declaration[..open]);
+    return_type_tokens.pop();
+    for (start, end) in return_type_tokens {
+        references.push(crate::autodoc::SignatureTypeReference {
+            start: declaration_offset + start,
+            end: declaration_offset + end,
+            target: declaration[start..end].to_string(),
+            reftype: "type".to_string(),
+        });
+    }
+
+    let parameters = &declaration[open + 1..close];
+    let mut parameter_start = 0;
+    let mut depth = 0usize;
+    for (index, character) in parameters.char_indices() {
+        match character {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                append_c_parameter_type_references(
+                    &parameters[parameter_start..index],
+                    declaration_offset + open + 1 + parameter_start,
+                    &mut references,
+                );
+                parameter_start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    append_c_parameter_type_references(
+        &parameters[parameter_start..],
+        declaration_offset + open + 1 + parameter_start,
+        &mut references,
+    );
+    references
+}
+
+fn append_c_parameter_type_references(
+    parameter: &str,
+    offset: usize,
+    references: &mut Vec<crate::autodoc::SignatureTypeReference>,
+) {
+    let mut tokens = c_expression_identifier_ranges(parameter);
+    if tokens.len() > 1 {
+        tokens.pop();
+    }
+    for (start, end) in tokens {
+        references.push(crate::autodoc::SignatureTypeReference {
+            start: offset + start,
+            end: offset + end,
+            target: parameter[start..end].to_string(),
+            reftype: "type".to_string(),
+        });
+    }
+}
+
 fn cpp_template_introduction_signature_reference(
     signature: &str,
 ) -> Option<(usize, usize, String)> {
@@ -9885,6 +10008,27 @@ chapters:
                     display_name: "-".into(),
                 },
                 crate::intersphinx::InventoryEntry {
+                    name: "PyObject".into(),
+                    item_type: "c:type".into(),
+                    priority: 1,
+                    uri: "c-api/structures.html#c.PyObject".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
+                    name: "PyTypeObject".into(),
+                    item_type: "c:type".into(),
+                    priority: 1,
+                    uri: "c-api/type.html#c.PyTypeObject".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
+                    name: "Py_ssize_t".into(),
+                    item_type: "c:type".into(),
+                    priority: 1,
+                    uri: "c-api/intro.html#c.Py_ssize_t".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
                     name: "tutorial/index".into(),
                     item_type: "std:doc".into(),
                     priority: 1,
@@ -10022,6 +10166,40 @@ chapters:
                 if refuri == "https://docs.python.org/3/library/gettext.html#module-gettext"
         )));
 
+        let c_source = ".. c:function:: PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems)\n";
+        let mut c_tree = env.parse_source("external-c-signature", c_source).unwrap();
+        env.resolve_xref_nodes(&mut c_tree, "external-c-signature");
+        let (c_signature, c_references) = (0..c_tree.nodes_len())
+            .find_map(|id| match &c_tree.node(id).kind {
+                NodeKind::ObjectDescription {
+                    sig_text,
+                    signature_references,
+                    ..
+                } if sig_text.contains("PyType_GenericAlloc") => {
+                    Some((sig_text, signature_references))
+                }
+                _ => None,
+            })
+            .expect("C function signature should be registered");
+        for (type_name, uri) in [
+            (
+                "PyObject",
+                "https://docs.python.org/3/c-api/structures.html#c.PyObject",
+            ),
+            (
+                "PyTypeObject",
+                "https://docs.python.org/3/c-api/type.html#c.PyTypeObject",
+            ),
+            (
+                "Py_ssize_t",
+                "https://docs.python.org/3/c-api/intro.html#c.Py_ssize_t",
+            ),
+        ] {
+            assert!(c_references.iter().any(|reference| {
+                &c_signature[reference.start..reference.end] == type_name && reference.uri == uri
+            }));
+        }
+
         let mut tree = Doctree::new_document("index");
         let builtin = tree.append(
             tree.root(),
@@ -10156,6 +10334,19 @@ chapters:
                 reference.uri == "https://docs.python.org/3/builtins/functions.html#int"
             }),
             "quoted int annotations should resolve externally: {forward_references:?}"
+        );
+    }
+
+    #[test]
+    fn c_signature_type_references_ignore_missing_or_empty_prototypes() {
+        for signature in ["invalid", "c:function int", "c:function int f("] {
+            assert!(c_signature_type_references(signature).is_empty());
+        }
+        assert!(c_signature_type_references("c:function f()").is_empty());
+        assert!(
+            c_signature_type_references("c:function void f(PyTypeObject (*type))")
+                .iter()
+                .any(|reference| reference.target == "PyTypeObject")
         );
     }
 

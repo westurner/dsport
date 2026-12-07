@@ -196,23 +196,27 @@ impl PyDomain {
     }
 
     /// Look up `target` under one of `objtypes`, trying an exact match
-    /// first and falling back to a dotted-suffix match for a
-    /// leading-`.`-prefixed target.
+    /// first and optionally falling back to a unique dotted-suffix match.
     ///
-    /// **Accepted deviation:** upstream's `PyXrefRole.process_link`
-    /// resolves a leading `.` relative to the *live* `py:module`/
-    /// `py:class` ref-context at the role's call site. This port's
-    /// text-scan doesn't retain that per-role-site context, so a
-    /// leading `.` is instead resolved as "any registered name ending in
-    /// this dotted suffix" — usually equivalent, but ambiguous names
-    /// across modules could resolve differently than upstream.
-    fn lookup(&self, objtypes: &[&str], target: &str) -> Option<(String, String)> {
+    /// **Accepted deviation:** the read-phase text scan doesn't retain each
+    /// role's live module/class context. Unique dotted suffixes therefore
+    /// resolve for non-module roles, while module roles remain exact unless
+    /// explicitly prefixed with `.`.
+    fn lookup(
+        &self,
+        objtypes: &[&str],
+        target: &str,
+        allow_suffix_match: bool,
+    ) -> Option<(String, String)> {
         for objtype in objtypes {
             if let Some((docname, anchor, _sig)) =
                 self.objects.get(&(objtype.to_string(), target.to_string()))
             {
                 return Some((docname.clone(), anchor.clone()));
             }
+        }
+        if !allow_suffix_match {
+            return None;
         }
         let stripped = target.trim_start_matches('.');
         for objtype in objtypes {
@@ -264,7 +268,11 @@ impl Domain for PyDomain {
             target
         };
         let (docname, anchor) = self
-            .lookup(objtypes, target)
+            .lookup(
+                objtypes,
+                target,
+                reftype != "mod" || target.starts_with('.'),
+            )
             .or_else(|| self.lookup_exact_any_type(target))?;
         Some(XrefTarget {
             docname,

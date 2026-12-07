@@ -2550,16 +2550,12 @@ impl BuildEnvironment {
         target: &str,
     ) -> Option<&crate::intersphinx::InventoryItem> {
         let mappings = self.config.intersphinx_mapping();
-        let project_target = if domain == "std" && reftype == "ref" {
-            target.split_once(':').and_then(|(project, label)| {
-                mappings
-                    .iter()
-                    .find(|(name, _, _)| name == project)
-                    .map(|(_, base_url, _)| (label, base_url.as_str()))
-            })
-        } else {
-            None
-        };
+        let project_target = target.split_once(':').and_then(|(project, target)| {
+            mappings
+                .iter()
+                .find(|(name, _, _)| name == project)
+                .map(|(_, base_url, _)| (target, base_url.as_str()))
+        });
         let (target, project_base_url) = project_target
             .map(|(label, base_url)| (label, Some(base_url)))
             .unwrap_or((target, None));
@@ -2601,15 +2597,30 @@ impl BuildEnvironment {
         }
         let item_types = match domain {
             "std" if reftype == "ref" => vec!["std:label"],
+            "std" if reftype == "doc" => vec!["std:doc"],
             "py" => match reftype {
-                "class" => vec!["py:class", "py:exception", "py:data"],
-                "data" => vec!["py:data", "py:class"],
+                "class" => vec!["py:class", "py:exception", "py:type"],
+                "data" => vec!["py:data"],
+                "type" => vec!["py:type"],
                 "exc" => vec!["py:exception"],
                 "func" => vec!["py:function"],
                 "meth" => vec!["py:method", "py:classmethod", "py:staticmethod"],
                 "attr" => vec!["py:attribute", "py:property"],
                 "mod" => vec!["py:module"],
-                _ => vec!["py:class", "py:data", "py:exception"],
+                "obj" => vec![
+                    "py:class",
+                    "py:exception",
+                    "py:type",
+                    "py:function",
+                    "py:data",
+                    "py:method",
+                    "py:classmethod",
+                    "py:staticmethod",
+                    "py:attribute",
+                    "py:property",
+                    "py:module",
+                ],
+                _ => Vec::new(),
             },
             "c" => match reftype {
                 "data" | "member" | "var" => vec!["c:member", "c:functionParam"],
@@ -2690,6 +2701,20 @@ impl BuildEnvironment {
             for item_type in &item_types {
                 if let Some(item) = inventory.get(item_type, target) {
                     if project_base_url.is_none_or(|base_url| item.uri.starts_with(base_url)) {
+                        return Some(item);
+                    }
+                }
+                if item_type == &"std:label" {
+                    let mut matches = inventory
+                        .objects_of_type(item_type)
+                        .into_iter()
+                        .flat_map(|objects| objects.iter())
+                        .filter(|(name, item)| {
+                            name.eq_ignore_ascii_case(target)
+                                && project_base_url
+                                    .is_none_or(|base_url| item.uri.starts_with(base_url))
+                        });
+                    if let Some((_, item)) = matches.next() {
                         return Some(item);
                     }
                 }
@@ -9731,16 +9756,32 @@ chapters:
         );
         config.set(
             "intersphinx_mapping",
-            ConfigVal::Map(vec![(
-                "python".into(),
-                ConfigVal::List(vec![
-                    ConfigVal::Str("https://docs.python.org/3/".into()),
-                    ConfigVal::Str("objects.inv".into()),
-                ]),
-            )]),
+            ConfigVal::Map(vec![
+                (
+                    "python".into(),
+                    ConfigVal::List(vec![
+                        ConfigVal::Str("https://docs.python.org/3/".into()),
+                        ConfigVal::Str("objects.inv".into()),
+                    ]),
+                ),
+                (
+                    "readthedocs".into(),
+                    ConfigVal::List(vec![
+                        ConfigVal::Str("https://docs.readthedocs.io/en/stable".into()),
+                        ConfigVal::Str("objects.inv".into()),
+                    ]),
+                ),
+            ]),
         );
         let project = EnvProject::new(temp.path(), &[(".rst", "restructuredtext")]);
-        let env = BuildEnvironment::new(config, project, temp.path(), &doctreedir);
+        let mut env = BuildEnvironment::new(config, project, temp.path(), &doctreedir);
+        env.py_domain.note_object(
+            "module",
+            "sphinx.builders.gettext",
+            "usage/builders/index",
+            "module-sphinx.builders.gettext",
+            "",
+        );
         let inventory = crate::intersphinx::dumps(
             "Python",
             "3",
@@ -9815,10 +9856,71 @@ chapters:
                     uri: "reference/datamodel.html#specialnames".into(),
                     display_name: "'dunder' names".into(),
                 },
+                crate::intersphinx::InventoryEntry {
+                    name: "PendingDeprecationWarning".into(),
+                    item_type: "py:exception".into(),
+                    priority: 1,
+                    uri: "builtins/exceptions.html#PendingDeprecationWarning".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
+                    name: "DeprecationWarning".into(),
+                    item_type: "py:exception".into(),
+                    priority: 1,
+                    uri: "builtins/exceptions.html#DeprecationWarning".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
+                    name: "typing.Annotated".into(),
+                    item_type: "py:data".into(),
+                    priority: 1,
+                    uri: "library/typing.html#typing.Annotated".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
+                    name: "gettext".into(),
+                    item_type: "py:module".into(),
+                    priority: 0,
+                    uri: "library/gettext.html#module-gettext".into(),
+                    display_name: "-".into(),
+                },
+                crate::intersphinx::InventoryEntry {
+                    name: "tutorial/index".into(),
+                    item_type: "std:doc".into(),
+                    priority: 1,
+                    uri: "tutorial/index.html".into(),
+                    display_name: "Tutorial".into(),
+                },
             ],
         )
         .unwrap();
         std::fs::write(cache_dir.join("python_objects.inv"), inventory).unwrap();
+        let readthedocs_inventory = crate::intersphinx::dumps(
+            "Read the Docs",
+            "stable",
+            &[
+                crate::intersphinx::InventoryEntry {
+                    name: "tutorial/index".into(),
+                    item_type: "std:doc".into(),
+                    priority: 1,
+                    uri: "tutorial/index.html".into(),
+                    display_name: "Tutorial".into(),
+                },
+                crate::intersphinx::InventoryEntry {
+                    name: "tutorial/index:creating a read the docs account".into(),
+                    item_type: "std:label".into(),
+                    priority: 1,
+                    uri: "tutorial/index.html#creating-a-read-the-docs-account".into(),
+                    display_name: "Creating a Read the Docs account".into(),
+                },
+            ],
+        )
+        .unwrap();
+        std::fs::write(
+            cache_dir.join("readthedocs_objects.inv"),
+            readthedocs_inventory,
+        )
+        .unwrap();
 
         let alias_source = ".. py:type:: StrPattern\n   :canonical: str | re.Pattern[str]\n";
         let mut alias_tree = env.parse_source("type-alias", alias_source).unwrap();
@@ -9860,6 +9962,64 @@ chapters:
             &label_tree.node(id).kind,
             NodeKind::Reference { refuri, .. }
                 if refuri == "https://docs.python.org/3/reference/datamodel.html#specialnames"
+        )));
+
+        let doc_source = "See :doc:`readthedocs:tutorial/index`.\n";
+        let mut doc_tree = env.parse_source("external-python-doc", doc_source).unwrap();
+        env.resolve_xref_nodes(&mut doc_tree, "external-python-doc");
+        assert!((0..doc_tree.nodes_len()).any(|id| matches!(
+            &doc_tree.node(id).kind,
+            NodeKind::Reference { refuri, .. }
+                if refuri == "https://docs.readthedocs.io/en/stable/tutorial/index.html"
+        )));
+
+        let external_label_source =
+            "See :ref:`readthedocs:tutorial/index:Creating a Read the Docs account`.\n";
+        let mut external_label_tree = env
+            .parse_source("external-rtd-label", external_label_source)
+            .unwrap();
+        env.resolve_xref_nodes(&mut external_label_tree, "external-rtd-label");
+        assert!((0..external_label_tree.nodes_len()).any(|id| matches!(
+            &external_label_tree.node(id).kind,
+            NodeKind::Reference { refuri, .. }
+                if refuri == "https://docs.readthedocs.io/en/stable/tutorial/index.html#creating-a-read-the-docs-account"
+        )));
+
+        let exception_source =
+            "See :exc:`python:PendingDeprecationWarning` and :exc:`python:DeprecationWarning`.\n";
+        let mut exception_tree = env
+            .parse_source("external-python-exceptions", exception_source)
+            .unwrap();
+        env.resolve_xref_nodes(&mut exception_tree, "external-python-exceptions");
+        for warning in ["PendingDeprecationWarning", "DeprecationWarning"] {
+            let expected_uri =
+                format!("https://docs.python.org/3/builtins/exceptions.html#{warning}");
+            assert!((0..exception_tree.nodes_len()).any(|id| matches!(
+                &exception_tree.node(id).kind,
+                NodeKind::Reference { refuri, .. }
+                    if refuri == &expected_uri
+            )));
+        }
+
+        let annotated_source = "See :py:class:`~typing.Annotated`.\n";
+        let mut annotated_tree = env
+            .parse_source("unresolved-python-class", annotated_source)
+            .unwrap();
+        env.resolve_xref_nodes(&mut annotated_tree, "unresolved-python-class");
+        assert!((0..annotated_tree.nodes_len()).all(|id| !matches!(
+            &annotated_tree.node(id).kind,
+            NodeKind::Reference { refuri, .. } if refuri.contains("typing.html#typing.Annotated")
+        )));
+
+        let module_source = "See :mod:`gettext`.\n";
+        let mut module_tree = env
+            .parse_source("external-python-module", module_source)
+            .unwrap();
+        env.resolve_xref_nodes(&mut module_tree, "external-python-module");
+        assert!((0..module_tree.nodes_len()).any(|id| matches!(
+            &module_tree.node(id).kind,
+            NodeKind::Reference { refuri, .. }
+                if refuri == "https://docs.python.org/3/library/gettext.html#module-gettext"
         )));
 
         let mut tree = Doctree::new_document("index");

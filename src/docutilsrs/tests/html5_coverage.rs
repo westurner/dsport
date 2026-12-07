@@ -31,6 +31,21 @@ fn image_dimensions_are_preserved_in_html5_output() {
 }
 
 #[test]
+fn figure_images_link_to_the_image_resource() {
+    let tree =
+        docutilsrs::parse_rst(".. figure:: diagram.png\n   :alt: Diagram\n\n   A diagram.\n");
+    let html = html5(
+        &tree,
+        &Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(html.contains(
+        "<a class=\"reference internal image-reference\" href=\"diagram.png\"><img alt=\"Diagram\" src=\"diagram.png\" />\n</a>"
+    ), "{html}");
+}
+
+#[test]
 fn command_role_uses_sphinx_html_markup() {
     let tree = docutilsrs::parse_rst("Run :command:`sphinx-build`.\n");
     let html = html5(

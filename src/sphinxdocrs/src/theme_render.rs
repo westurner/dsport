@@ -1068,15 +1068,41 @@ struct Relation {
 /// Flatten the global toctree into pre-order `(docname, parent)` pairs, then
 /// derive `prev`/`next` from adjacency in that flattened order — mirrors
 /// `BuildEnvironment.collect_relations`'s traversal shape.
+#[cfg(test)]
 fn collect_relations(entries: &[TocEntry]) -> HashMap<String, Relation> {
     let mut flat: Vec<(String, Option<String>)> = Vec::new();
-    fn walk(entries: &[TocEntry], parent: Option<&str>, out: &mut Vec<(String, Option<String>)>) {
+    let mut paths: Vec<(String, Option<String>)> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut active = HashSet::new();
+    fn walk(
+        entries: &[TocEntry],
+        parent: Option<&str>,
+        flat: &mut Vec<(String, Option<String>)>,
+        paths: &mut Vec<(String, Option<String>)>,
+        seen: &mut HashSet<String>,
+        active: &mut HashSet<String>,
+    ) {
         for entry in entries {
-            out.push((entry.docname.clone(), parent.map(str::to_owned)));
-            walk(&entry.children, Some(&entry.docname), out);
+            if !active.insert(entry.docname.clone()) {
+                continue;
+            }
+            let parent = parent.map(str::to_owned);
+            paths.push((entry.docname.clone(), parent.clone()));
+            if seen.insert(entry.docname.clone()) {
+                flat.push((entry.docname.clone(), parent));
+            }
+            walk(
+                &entry.children,
+                Some(&entry.docname),
+                flat,
+                paths,
+                seen,
+                active,
+            );
+            active.remove(&entry.docname);
         }
     }
-    walk(entries, None, &mut flat);
+    walk(entries, None, &mut flat, &mut paths, &mut seen, &mut active);
 
     let mut relations = HashMap::new();
     for (i, (docname, parent)) in flat.iter().enumerate() {
@@ -1086,18 +1112,98 @@ fn collect_relations(entries: &[TocEntry]) -> HashMap<String, Relation> {
             None
         };
         let next = flat.get(i + 1).map(|(d, _)| d.clone());
-        let relation = relations.entry(docname.clone()).or_insert(Relation {
+        relations.entry(docname.clone()).or_insert(Relation {
             parent: parent.clone(),
             prev,
             next,
         });
+    }
+    for (docname, parent) in paths {
+        let relation = relations.entry(docname).or_default();
         if parent.as_ref().is_some_and(|candidate| {
             relation
                 .parent
                 .as_ref()
                 .is_none_or(|selected| candidate > selected)
         }) {
-            relation.parent = parent.clone();
+            relation.parent = parent;
+        }
+    }
+    relations
+}
+
+fn collect_environment_relations(
+    env: &crate::environment::BuildEnvironment,
+) -> HashMap<String, Relation> {
+    let root_doc = env.config.root_doc();
+    let mut flat = Vec::new();
+    let mut paths = Vec::new();
+    let mut traversed = HashSet::new();
+    let mut active = HashSet::new();
+
+    fn walk(
+        env: &crate::environment::BuildEnvironment,
+        docname: &str,
+        parent: Option<&str>,
+        flat: &mut Vec<(String, Option<String>)>,
+        paths: &mut Vec<(String, Option<String>)>,
+        traversed: &mut HashSet<String>,
+        active: &mut HashSet<String>,
+    ) {
+        if parent == Some(docname) || !active.insert(docname.to_string()) {
+            return;
+        }
+        let parent = parent.map(str::to_owned);
+        paths.push((docname.to_string(), parent.clone()));
+        if traversed.insert(docname.to_string()) {
+            flat.push((docname.to_string(), parent));
+        }
+        let children = env
+            .toctree_includes
+            .get(docname)
+            .into_iter()
+            .flatten()
+            .chain(
+                env.hidden_toctree_includes
+                    .get(docname)
+                    .into_iter()
+                    .flatten(),
+            );
+        for child in children {
+            walk(env, child, Some(docname), flat, paths, traversed, active);
+        }
+        active.remove(docname);
+    }
+
+    walk(
+        env,
+        &root_doc,
+        None,
+        &mut flat,
+        &mut paths,
+        &mut traversed,
+        &mut active,
+    );
+
+    let mut relations = HashMap::new();
+    for (index, (docname, parent)) in flat.iter().enumerate() {
+        relations.entry(docname.clone()).or_insert(Relation {
+            parent: parent.clone(),
+            prev: index
+                .checked_sub(1)
+                .map(|previous| flat[previous].0.clone()),
+            next: flat.get(index + 1).map(|(next, _)| next.clone()),
+        });
+    }
+    for (docname, parent) in paths {
+        let relation = relations.entry(docname).or_default();
+        if parent.as_ref().is_some_and(|candidate| {
+            relation
+                .parent
+                .as_ref()
+                .is_none_or(|selected| candidate > selected)
+        }) {
+            relation.parent = parent;
         }
     }
     relations
@@ -1303,7 +1409,7 @@ impl ThemeRenderer {
         for group in &mut toc_groups_with_hidden {
             enrich_toc_entries_with_sections(env, &mut group.entries);
         }
-        let mut relations = collect_relations(&toc_entries);
+        let mut relations = collect_environment_relations(env);
         if !relations.contains_key(&root_doc) {
             if let Some(first) = toc_entries.first() {
                 relations.insert(
@@ -2203,6 +2309,27 @@ mod tests {
     use docutilsrs::parse_rst_with_source;
 
     #[test]
+    fn collect_environment_relations_deduplicates_toctree_documents() {
+        let src = tempfile::TempDir::new().unwrap();
+        let doctrees = tempfile::TempDir::new().unwrap();
+        let config = crate::config::SphinxConfig::new_defaults();
+        let project =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let mut env =
+            crate::environment::BuildEnvironment::new(config, project, src.path(), doctrees.path());
+        env.note_toctree("index", vec!["a".into(), "b".into()]);
+        env.note_toctree("a", vec!["b".into()]);
+        env.note_toctree("b", vec!["c".into()]);
+        env.note_hidden_toctree("c", vec!["hidden".into()]);
+
+        let relations = collect_environment_relations(&env);
+        assert_eq!(relations["a"].next.as_deref(), Some("b"));
+        assert_eq!(relations["b"].next.as_deref(), Some("c"));
+        assert_eq!(relations["c"].prev.as_deref(), Some("b"));
+        assert_eq!(relations["c"].next.as_deref(), Some("hidden"));
+    }
+
+    #[test]
     fn canonical_page_url_joins_base_url_and_target() {
         assert_eq!(canonical_page_url("", "index.html"), None);
         assert_eq!(
@@ -2729,6 +2856,37 @@ mod tests {
         assert_eq!(rel["a1"].next.as_deref(), Some("b"));
         assert_eq!(rel["b"].prev.as_deref(), Some("a1"));
         assert_eq!(rel["b"].next, None);
+    }
+
+    #[test]
+    fn collect_relations_skips_duplicate_documents_in_next_prev_order() {
+        let entries = vec![
+            TocEntry {
+                docname: "a".into(),
+                title: "A".into(),
+                children: vec![TocEntry {
+                    docname: "b".into(),
+                    title: "B".into(),
+                    children: vec![],
+                }],
+            },
+            TocEntry {
+                docname: "b".into(),
+                title: "B".into(),
+                children: vec![],
+            },
+            TocEntry {
+                docname: "c".into(),
+                title: "C".into(),
+                children: vec![],
+            },
+        ];
+
+        let relations = collect_relations(&entries);
+        assert_eq!(relations["a"].next.as_deref(), Some("b"));
+        assert_eq!(relations["b"].prev.as_deref(), Some("a"));
+        assert_eq!(relations["b"].next.as_deref(), Some("c"));
+        assert_eq!(relations["c"].prev.as_deref(), Some("b"));
     }
 
     #[test]

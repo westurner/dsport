@@ -126,6 +126,34 @@ fn punctuated_phrase_targets_resolve() {
 }
 
 #[test]
+fn escaped_angle_brackets_in_named_targets_preserve_the_external_uri() {
+    let tree = parse_rst(
+        "See `\\<search\\>`_.\n\n\
+         .. _`\\<search\\>`: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/search",
+    );
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference { name, refuri, .. }
+            if name == "<search>"
+                && refuri == "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/search"
+    )), "{}", pseudo_xml(&tree));
+}
+
+#[test]
+fn named_target_uri_continuations_join_without_whitespace() {
+    let tree = parse_rst(
+        "See favicon_.\n\n.. _favicon: https://developer.mozilla.org/en-US/\n    docs/Web/HTML/Attributes/rel#icon",
+    );
+
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference { name, refuri, .. }
+            if name == "favicon"
+                && refuri == "https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/rel#icon"
+    )), "{}", pseudo_xml(&tree));
+}
+
+#[test]
 fn phrase_reference_name_is_normalized_across_source_lines() {
     let tree = parse_rst(
         "`phrase reference\nacross lines`_.\n\n\
@@ -222,6 +250,48 @@ fn angle_bracket_email_addresses_become_mailto_references() {
         NodeKind::Reference { name, refuri, .. }
             if name == "georg@python.org" && refuri == "mailto:georg@python.org"
     )));
+}
+
+#[test]
+fn moduleauthor_renders_as_emphasized_metadata_without_an_object_anchor() {
+    let tree = parse_rst_for_sphinx(
+        ".. moduleauthor:: Georg Brandl\n",
+        "index",
+        TitlePromotion::Preserve,
+        true,
+    );
+    let html = html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+
+    assert!(html.contains("<p><em>Module author: Georg Brandl</em></p>"));
+    assert!(!html.contains("id=\"georg-brandl\""));
+}
+
+#[test]
+fn bare_http_urls_become_external_references() {
+    let tree = parse_rst(
+        "Docs: https://docs.python.org/ and https://example.test/page. \
+         <https://manpages.debian.org/man(1)>.\n",
+    );
+    let uris = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } if refuri.starts_with("https://") => {
+                Some(refuri.as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        uris,
+        vec![
+            "https://docs.python.org/",
+            "https://example.test/page",
+            "https://manpages.debian.org/man(1)"
+        ]
+    );
 }
 
 #[test]

@@ -1778,11 +1778,14 @@ fn parse_explicit(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Opti
     // Hyperlink target: `.. _name: refuri` or a URI on indented lines.
     if let Some((name, mut refuri, anonymous)) = parse_target_inline(rest) {
         *i_ref = i + 1;
-        if refuri.is_empty() && !anonymous {
-            refuri = consume_indented_text(lines, i_ref, base_indent)
-                .iter()
-                .map(|line| line.trim())
-                .collect();
+        if !anonymous {
+            let continuation = consume_indented_text(lines, i_ref, base_indent);
+            refuri.push_str(
+                &continuation
+                    .iter()
+                    .map(|line| line.trim())
+                    .collect::<String>(),
+            );
         }
         return Some(Block::Target {
             name,
@@ -1925,7 +1928,7 @@ fn parse_target_inline(rest: &str) -> Option<(String, String, bool)> {
         return None;
     }
     let name = if let Some(s) = name.strip_prefix('`') {
-        s.strip_suffix('`')?.to_string()
+        preprocess_escapes(s.strip_suffix('`')?).text
     } else {
         if name.contains(['<', '>', '\n']) {
             return None;
@@ -2682,6 +2685,14 @@ fn parse_directive(
             let _options = consume_indented_text(lines, i_ref, base_indent);
             Block::Comment(String::new())
         }
+        "moduleauthor" => {
+            let line = *i_ref as u32 + 1;
+            *i_ref += 1;
+            Block::Paragraph {
+                text: format!("*Module author: {}*", args.trim()),
+                line,
+            }
+        }
         "module" => {
             let module = args.trim().to_string();
             *i_ref += 1;
@@ -2775,8 +2786,7 @@ fn parse_directive(
         | "exception"
         | "function"
         | "method"
-        | "option"
-        | "moduleauthor" => {
+        | "option" => {
             let (objtype, sig) = if let Some(stripped) = name.strip_prefix("py:") {
                 ("py", format!("py:{stripped} {}", args.trim()))
             } else if let Some(stripped) = name.strip_prefix("c:") {
@@ -5885,6 +5895,24 @@ fn parse_inline(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, raw: &st
             text_start = cursor;
             continue;
         }
+        if let Some((uri, end)) = try_match_bare_uri(text, &pre.escaped, cursor) {
+            if cursor > text_start {
+                push_text(tree, parent, &text[text_start..cursor]);
+            }
+            let reference = tree.append(
+                parent,
+                NodeKind::Reference {
+                    name: uri.clone(),
+                    refuri: uri.clone(),
+                    anonymous: false,
+                    classes: String::new(),
+                },
+            );
+            push_text(tree, reference, &uri);
+            cursor = end;
+            text_start = cursor;
+            continue;
+        }
         // Footnote / citation reference: `[label]_`.
         if let Some((label, end)) = try_match_footnote_reference(text, &pre.escaped, cursor) {
             if cursor > text_start {
@@ -6477,6 +6505,40 @@ fn try_match_role(text: &str, escaped: &[bool], start: usize) -> Option<(String,
     Some((role, content.to_string(), content_start + end_rel + 1))
 }
 
+fn try_match_bare_uri(text: &str, escaped: &[bool], start: usize) -> Option<(String, usize)> {
+    if escaped.get(start).copied().unwrap_or(false) || !valid_start_context(text, start) {
+        return None;
+    }
+    let remaining = &text[start..];
+    let scheme_len = ["https://", "http://", "ftp://"]
+        .iter()
+        .find_map(|scheme| remaining.starts_with(scheme).then_some(scheme.len()))?;
+    let mut end = start + scheme_len;
+    while end < text.len() {
+        let character = text[end..].chars().next()?;
+        if character.is_whitespace() || matches!(character, '<' | '>') {
+            break;
+        }
+        end += character.len_utf8();
+    }
+    while end > start + scheme_len {
+        let last = text[..end].chars().next_back()?;
+        let uri = &text[start..end];
+        let unmatched_closing_delimiter = match last {
+            ')' => uri.matches(')').count() > uri.matches('(').count(),
+            ']' => uri.matches(']').count() > uri.matches('[').count(),
+            '}' => uri.matches('}').count() > uri.matches('{').count(),
+            _ => false,
+        };
+        if matches!(last, '.' | ',' | ';' | ':' | '!') || unmatched_closing_delimiter {
+            end -= last.len_utf8();
+        } else {
+            break;
+        }
+    }
+    (end > start + scheme_len).then(|| (text[start..end].to_string(), end))
+}
+
 /// Match interpreted text with no prefixed role: `` `text` `` (bare, using the
 /// current default role) or the postfix form `` `text`:role: ``.
 ///
@@ -6584,9 +6646,14 @@ fn try_match_phrase_reference(
         return None;
     }
     let inner = &text[start + 1..abs_close];
+    let inner_start = start + 1;
     // Embedded URI: `text <uri>` where the URI must be at the end and
     // preceded by whitespace.
-    let (name, uri) = if inner.starts_with('<') && inner.ends_with('>') {
+    let angle_only_uri = inner.starts_with('<')
+        && inner.ends_with('>')
+        && !escaped.get(inner_start).copied().unwrap_or(false)
+        && !escaped.get(abs_close - 1).copied().unwrap_or(false);
+    let (name, uri) = if angle_only_uri {
         let uri = inner[1..inner.len() - 1].trim().to_string();
         (uri.clone(), Some(uri))
     } else if inner.ends_with('>') {
@@ -6595,6 +6662,11 @@ fn try_match_phrase_reference(
                 .chars()
                 .next_back()
                 .is_some_and(char::is_whitespace)
+            && !escaped
+                .get(inner_start + lt)
+                .copied()
+                .unwrap_or(false)
+            && !escaped.get(abs_close - 1).copied().unwrap_or(false)
         {
             let name = inner[..lt].trim().to_string();
             let uri = inner[lt + 1..inner.len() - 1].trim().to_string();

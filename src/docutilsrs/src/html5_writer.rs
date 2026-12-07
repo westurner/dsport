@@ -598,8 +598,20 @@ fn emit_enter(
             let in_reference = node
                 .parent
                 .is_some_and(|parent| matches!(tree.node(parent).kind, NodeKind::Reference { .. }));
+            let link_figure_image = in_figure
+                && !in_reference
+                && !classes
+                    .split_whitespace()
+                    .any(|class| class == "no-scaled-link");
             let image_alt = alt.as_deref().unwrap_or(uri);
             if in_figure {
+                if link_figure_image {
+                    let _ = write!(
+                        out,
+                        "<a class=\"reference internal image-reference\" href=\"{}\">",
+                        escape(uri)
+                    );
+                }
                 out.push_str("<img");
                 let _ = write!(out, " alt=\"{}\"", escape(image_alt));
                 if !classes.is_empty() {
@@ -617,6 +629,9 @@ fn emit_enter(
                     let _ = write!(out, " style=\"{}\"", styles.join(" "));
                 }
                 out.push_str(" />\n");
+                if link_figure_image {
+                    out.push_str("</a>\n");
+                }
             } else {
                 let linked = !in_reference
                     && (width.is_some() || height.is_some())
@@ -1044,7 +1059,14 @@ fn emit_enter(
         NodeKind::Term => {
             if let Some(id) = glossary_term_id(tree, id) {
                 let _ = write!(out, "<dt id=\"{}\">", escape(&id));
-                schedule(node, "</dt>", tasks);
+                schedule(
+                    node,
+                    format!(
+                        "<a class=\"headerlink\" href=\"#{}\" title=\"Link to this term\">¶</a></dt>",
+                        escape(&id)
+                    ),
+                    tasks,
+                );
             } else {
                 out.push_str("<dt>");
                 schedule(node, "</dt>", tasks);
@@ -1390,7 +1412,9 @@ mod tests {
             &crate::cli::CommonOptions::default(),
         );
 
-        assert!(rendered.contains("<dt id=\"term-builder\">builder</dt>"));
+        assert!(rendered.contains(
+            "<dt id=\"term-builder\">builder<a class=\"headerlink\" href=\"#term-builder\" title=\"Link to this term\">¶</a></dt>"
+        ));
     }
 
     #[test]
@@ -1406,11 +1430,12 @@ mod tests {
             &crate::cli::CommonOptions::default(),
         );
 
-        assert!(
-            rendered
-                .contains("<dt id=\"term-RemoveInSphinxXXXWarning\">RemoveInSphinxXXXWarning</dt>")
-        );
-        assert!(rendered.contains("<dt id=\"term-reStructuredText\">reStructuredText</dt>"));
+        assert!(rendered.contains(
+            "<dt id=\"term-RemoveInSphinxXXXWarning\">RemoveInSphinxXXXWarning<a class=\"headerlink\" href=\"#term-RemoveInSphinxXXXWarning\" title=\"Link to this term\">¶</a></dt>"
+        ));
+        assert!(rendered.contains(
+            "<dt id=\"term-reStructuredText\">reStructuredText<a class=\"headerlink\" href=\"#term-reStructuredText\" title=\"Link to this term\">¶</a></dt>"
+        ));
     }
 
     #[test]

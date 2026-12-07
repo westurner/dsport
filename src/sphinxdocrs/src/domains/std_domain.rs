@@ -218,13 +218,14 @@ impl StdDomain {
 
     /// `_resolve_term_xref` (falls back to a case-insensitive match).
     fn resolve_term(&self, fromdocname: &str, target: &str) -> Option<(String, String)> {
+        let target = target.split_whitespace().collect::<Vec<_>>().join(" ");
         if let Some(anchor) = self
             .local_terms
             .get(&(fromdocname.to_string(), target.to_lowercase()))
         {
             return Some((fromdocname.to_string(), anchor.clone()));
         }
-        if let Some((d, l)) = self.objects.get(&("term".to_string(), target.to_string())) {
+        if let Some((d, l)) = self.objects.get(&("term".to_string(), target.clone())) {
             return Some((d.clone(), l.clone()));
         }
         self.terms.get(&target.to_lowercase()).cloned()
@@ -470,6 +471,20 @@ mod tests {
             .unwrap();
         assert_eq!(target.docname, "glossary");
         assert_eq!(target.anchor, "term-widget");
+    }
+
+    #[test]
+    fn resolve_term_collapses_whitespace_across_source_lines() {
+        let mut env = make_env();
+        env.std_domain
+            .note_term("root document", "glossary", "term-root-document");
+
+        let target = env
+            .std_domain
+            .resolve_xref(&env, "usage", "term", "root\n    document")
+            .unwrap();
+        assert_eq!(target.docname, "glossary");
+        assert_eq!(target.anchor, "term-root-document");
     }
 
     #[test]

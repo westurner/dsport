@@ -2,8 +2,9 @@
 //! (`sphinx.environment.adapters.indexentries.IndexEntries`) plus the
 //! Python module index (Tier **H5e**).
 //!
-//! Built over `env.indexentries` (populated by
-//! [`crate::domains::scan::scan_index_entries`], **H3d**) and
+//! The general index uses `env.indexentries` (populated by
+//! [`crate::domains::scan::scan_index_entries`], **H3d**) and standard-domain
+//! program options. The Python module index uses
 //! `env.py_domain.get_objects()` (**H3b**).
 //!
 //! **Accepted deviation:** grouping/sorting mirrors
@@ -12,8 +13,8 @@
 //! upstream nuance — collapsing of near-duplicate keys
 //! (`ignore_case`/normalization edge cases) and the `keyword`/`operator`
 //! quirks specific to the `py`/`c`/`cpp` domains' generated index
-//! entries aren't replicated. Anchors are page-level (no in-page id
-//! tracking — see the `domains` module doc for the same deviation).
+//! entries aren't replicated. Explicit `.. index::` entries still use
+//! page-level targets; program options preserve their registered anchors.
 
 use std::collections::BTreeMap;
 
@@ -35,8 +36,9 @@ pub struct GenIndexTerm {
 }
 
 /// Build the alphabetical general index from every document's
-/// `.. index::` entries, bucketed by first letter (uppercased) or
-/// `"Symbols"` for non-alphabetic leading characters.
+/// `.. index::` entries and standard-domain program options, bucketed by
+/// first letter (uppercased) or `"Symbols"` for non-alphabetic leading
+/// characters.
 ///
 /// Mirrors `IndexEntries.create_index`'s overall shape.
 pub fn build_genindex(env: &BuildEnvironment) -> Vec<(String, Vec<GenIndexTerm>)> {
@@ -88,6 +90,18 @@ pub fn build_genindex(env: &BuildEnvironment) -> Vec<(String, Vec<GenIndexTerm>)
         }
     }
 
+    let mut program_options: Vec<_> = env.std_domain.progoptions.iter().collect();
+    program_options.sort_by(|left, right| left.0.cmp(right.0));
+    for ((program, option), (docname, anchor)) in program_options {
+        let description = program
+            .as_ref()
+            .map(|program| format!("{program} command line option"))
+            .unwrap_or_else(|| "command line option".to_string());
+        let link = (docname.clone(), anchor.clone());
+        add_subterm_entry(&mut terms, &description, option, link.clone());
+        add_subterm_entry(&mut terms, option, &description, link);
+    }
+
     for term in terms.values_mut() {
         term.subterms.sort_by(|a, b| a.0.cmp(&b.0));
     }
@@ -104,6 +118,24 @@ pub fn build_genindex(env: &BuildEnvironment) -> Vec<(String, Vec<GenIndexTerm>)
         buckets.entry(letter).or_default().push(term);
     }
     buckets.into_iter().collect()
+}
+
+fn add_subterm_entry(
+    terms: &mut BTreeMap<String, GenIndexTerm>,
+    name: &str,
+    subterm: &str,
+    link: (String, String),
+) {
+    let term = terms
+        .entry(name.to_lowercase())
+        .or_insert_with(|| GenIndexTerm {
+            name: name.to_string(),
+            ..Default::default()
+        });
+    match term.subterms.iter_mut().find(|(text, _)| text == subterm) {
+        Some((_, links)) => links.push(link),
+        None => term.subterms.push((subterm.to_string(), vec![link])),
+    }
 }
 
 /// One module entry in the Python module index.
@@ -258,6 +290,76 @@ mod tests {
             .insert("guide".to_string(), vec![single("42-widget")]);
         let index = build_genindex(&env);
         assert!(index.iter().any(|(l, _)| l == "Symbols"));
+    }
+
+    #[test]
+    fn program_options_are_indexed_in_both_directions_with_their_anchor() {
+        let mut env = make_env();
+        env.indexentries.insert(
+            "man/sphinx-build".to_string(),
+            vec![single("--builder; sphinx-build command line option")],
+        );
+        env.std_domain.note_program_option(
+            Some("sphinx-build"),
+            "--builder",
+            "man/sphinx-build",
+            "cmdoption-sphinx-build-b",
+        );
+        env.std_domain.note_program_option(
+            Some("sphinx-build"),
+            "-b",
+            "man/sphinx-build",
+            "cmdoption-sphinx-build-b",
+        );
+        env.std_domain
+            .note_program_option(None, "--help", "man/tool", "cmdoption-tool-help");
+
+        let index = build_genindex(&env);
+        let term = |name: &str| {
+            index
+                .iter()
+                .flat_map(|(_, terms)| terms)
+                .find(|term| term.name == name)
+                .unwrap()
+        };
+        let option = term("--builder");
+        assert_eq!(
+            option.subterms[0].1,
+            vec![
+                ("man/sphinx-build".to_string(), String::new()),
+                (
+                    "man/sphinx-build".to_string(),
+                    "cmdoption-sphinx-build-b".to_string()
+                )
+            ]
+        );
+        let option_aliases = &term("sphinx-build command line option").subterms;
+        assert_eq!(
+            option_aliases,
+            &vec![
+                (
+                    "--builder".to_string(),
+                    vec![(
+                        "man/sphinx-build".to_string(),
+                        "cmdoption-sphinx-build-b".to_string(),
+                    )],
+                ),
+                (
+                    "-b".to_string(),
+                    vec![(
+                        "man/sphinx-build".to_string(),
+                        "cmdoption-sphinx-build-b".to_string(),
+                    )],
+                )
+            ]
+        );
+        assert_eq!(
+            term("command line option").subterms,
+            vec![(
+                "--help".to_string(),
+                vec![("man/tool".to_string(), "cmdoption-tool-help".to_string())]
+            )]
+        );
     }
 
     #[test]

@@ -23,7 +23,7 @@ starting with files under `_downloads`, `_static`, `_images`, and `_modules`.
 The latest `make otherdocs-sphinx` run rebuilt both trees and confirmed
 matching file inventories in `_downloads`, `_static`, `_images`, and `_modules`.
 The semantic gate still fails: 131 pages have 99.71% visible-text overlap,
-99.15% link overlap, and 99.40% heading/anchor overlap. `diffstat` shows
+99.42% link overlap, and 99.51% heading/anchor overlap. `diffstat` shows
 content differences in shared `_modules` pages rather than missing files.
 
 The `LaTeXBuilder.name` autodoc anchor now expands to its fully qualified
@@ -48,8 +48,8 @@ reuses the theme's richer local-TOC extraction so described objects appear in
 nested toctrees.
 
 Nightly branch coverage for the full `sphinxdocrs` library is currently
-75.56% (4,303/5,695 branches across all targets); the requested 100% target
-is not yet met, with 1,392 uncovered branches. The latest run passed 1,231
+75.49% (4,322/5,725 branches across all targets); the requested 100% target
+is not yet met, with 1,403 uncovered branches. The latest run passed 1,235
 library tests.
 
 The C++ domain now registers template parameters against their owning
@@ -76,6 +76,20 @@ their owning directive, closing the corresponding role-link gaps. Bare
 Python `data` directives and continuation aliases now honor the configured
 primary domain, including `currentmodule:: None`. Python object descriptions
 also emit Sphinx-compatible signature-anchor classes.
+Bare HTTP(S)/FTP URLs and escaped angle-bracket named targets now retain their
+external destinations. Previous/next theme navigation deduplicates documents
+in the same traversal order as Sphinx. The general index now includes
+standard-domain command-line options in both term directions, linked to their
+registered option anchors; generated entries from Python/C/C++/RST objects
+remain incomplete.
+
+Glossary definitions now have term permalinks, and `:term:` targets collapse
+line-wrapped whitespace before resolution. Figure images link to their copied
+image resources. Wrapped hyperlink-target URIs are concatenated, and bare URLs
+retain balanced parentheses. Intersphinx resolution now honors project names
+for document and label references, applies case-insensitive matching to
+standard labels, and follows Python object-role types; Python module lookups
+stay exact unless explicitly relative.
 
 ## Next steps
 

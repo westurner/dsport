@@ -70,6 +70,30 @@ fn resolve_ref_to_named_label_uses_section_title() {
 }
 
 #[test]
+fn resolve_ref_to_label_preceding_an_overlined_title() {
+    let (_src, _dt, mut env) = make_disk_env(&[
+        (
+            "guide",
+            ".. _templating:\n\n==========\nTemplating\n==========\n\nGuide.\n",
+        ),
+        ("index", "See :ref:`templating`.\n"),
+    ]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let resolved = env.resolve_references("index");
+    assert_eq!(resolved.len(), 1);
+    match &resolved[0] {
+        XrefResolution::Resolved { target, .. } => {
+            assert_eq!(target.docname, "guide");
+            assert_eq!(target.anchor, "templating");
+            assert_eq!(target.title, "Templating");
+        }
+        other => panic!("expected Resolved, got {other:?}"),
+    }
+}
+
+#[test]
 fn glossary_source_directory_term_resolves_from_other_documents() {
     let (_src, _dt, mut env) = make_disk_env(&[
         (

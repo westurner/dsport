@@ -48,8 +48,8 @@ reuses the theme's richer local-TOC extraction so described objects appear in
 nested toctrees.
 
 Nightly branch coverage for the full `sphinxdocrs` library is currently
-75.33% (4,427/5,877 branches across all targets); the requested 100% target
-is not yet met, with 1,450 uncovered branches. The latest run passed 1,240
+75.35% (4,436/5,887 branches across all targets); the requested 100% target
+is not yet met, with 1,451 uncovered branches. The latest run passed 1,240
 library tests.
 
 The C++ domain now registers template parameters against their owning
@@ -105,7 +105,9 @@ Python `:raises:` fields are grouped under a `Raises:` label with exception
 cross-references, closing the `ValueError` and `TypeError` link gaps in the
 latest semantic report. Intersphinx resolution now maps standard keywords
 through label entries and options through `std:cmdoption`, closing the
-`type` and `-v` link gaps.
+`type` and `-v` link gaps. Explicit labels immediately preceding overlined
+section titles now resolve by their displayed title, closing the autosummary
+page's cross-reference to the templating guide.
 
 ## Next steps
 

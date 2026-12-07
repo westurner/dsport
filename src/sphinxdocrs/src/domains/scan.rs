@@ -15,8 +15,8 @@ use super::{IndexEntry, IndexEntryKind, PendingXref};
 /// following it, if any.
 ///
 /// Returns `(label_name, Some(sectionname))` when the target sits
-/// directly above an underlined section title or a definition/field-list
-/// term, else `(label_name, None)`.
+/// directly above a section title or a definition/field-list term, else
+/// `(label_name, None)`.
 ///
 /// Mirrors the subset of `docutils.transforms.references.PropagateTargets`
 /// and `StandardDomain.process_doc` relevant to plain `:ref:` resolution:
@@ -26,7 +26,7 @@ use super::{IndexEntry, IndexEntryKind, PendingXref};
 /// common non-section-title pattern in this corpus (an explicit target
 /// directly above a term like ``` ``'fontpkg'`` ``` introducing its
 /// definition). Rubrics, enumerable captions, and field-list terms are
-/// accepted deviations, same as overline+title+underline sections and
+/// accepted deviations, as are
 /// multi-target chains such as `` .. _a:\n.. _b:\n\nTitle\n===== `` (only
 /// the single target directly preceding a title/term is recognized).
 pub fn scan_labels(source: &str) -> Vec<(String, Option<String>)> {
@@ -52,7 +52,18 @@ pub fn scan_labels(source: &str) -> Vec<(String, Option<String>)> {
         while j < lines.len() && lines[j].trim().is_empty() {
             j += 1;
         }
-        let sectionname = if j < lines.len() && j + 1 < lines.len() {
+        let sectionname = if j + 2 < lines.len()
+            && let (Some(overline), title, underline) = (
+                lines[j].trim().chars().next(),
+                lines[j + 1].trim(),
+                lines[j + 2].trim(),
+            )
+            && lines[j + 2].trim().chars().next() == Some(overline)
+            && is_section_underline(lines[j].trim(), title)
+            && is_section_underline(underline, title)
+        {
+            Some(lines[j + 1].trim().to_string())
+        } else if j < lines.len() && j + 1 < lines.len() {
             let title_line = lines[j].trim();
             let under_line = lines[j + 1].trim();
             if !title_line.is_empty() && is_section_underline(under_line, title_line) {
@@ -1037,6 +1048,15 @@ mod tests {
         let labels = scan_labels(src);
         assert_eq!(
             labels,
+            vec![("my-label".to_string(), Some("My Section".to_string()))]
+        );
+    }
+
+    #[test]
+    fn scan_labels_with_overlined_section() {
+        let src = ".. _my-label:\n\n===========\nMy Section\n===========\n\nBody text.\n";
+        assert_eq!(
+            scan_labels(src),
             vec![("my-label".to_string(), Some("My Section".to_string()))]
         );
     }

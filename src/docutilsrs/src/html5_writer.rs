@@ -457,6 +457,9 @@ fn emit_enter(
             // `<div class="{classes} docutils container">`.
             if classes.split_whitespace().any(|class| class == "contents") {
                 out.push_str(&render_contents(tree, id, classes));
+            } else if classes == "c-alias-list" {
+                out.push_str("<dl>");
+                schedule(node, "</dl>", tasks);
             } else if classes == "cpp-alias-list" {
                 out.push_str("<dl>");
                 schedule(node, "<dd></dd></dl>", tasks);
@@ -828,6 +831,15 @@ fn emit_enter(
                     .any(|class| matches!(class, "c" | "cpp"));
             if is_namespace_control {
                 schedule(node, "", tasks);
+            } else if classes == "c-alias-signature" {
+                out.push_str("<dt class=\"sig sig-object c\">");
+                if signature_references.is_empty() {
+                    out.push_str(&escape(sig_text));
+                } else {
+                    write_signature_text(out, sig_text, signature_references);
+                }
+                out.push_str("<br />");
+                schedule(node, "</dt>", tasks);
             } else if classes == "cpp-alias-signature" {
                 out.push_str("<dt class=\"sig sig-object cpp\">");
                 if signature_references.is_empty() {

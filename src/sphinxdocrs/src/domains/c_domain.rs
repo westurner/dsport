@@ -107,12 +107,12 @@ impl CDomain {
         }
     }
 
-    fn lookup(&self, objtypes: &[&str], target: &str) -> Option<(String, String)> {
+    fn lookup_entry(&self, objtypes: &[&str], target: &str) -> Option<(String, String, String)> {
         for objtype in objtypes {
-            if let Some((docname, anchor, _)) =
+            if let Some((docname, anchor, signature)) =
                 self.objects.get(&(objtype.to_string(), target.to_string()))
             {
-                return Some((docname.clone(), anchor.clone()));
+                return Some((docname.clone(), anchor.clone(), signature.clone()));
             }
         }
         let short_target = target.trim_start_matches('.');
@@ -126,13 +126,44 @@ impl CDomain {
                         || without_anonymous == short_target
                         || without_anonymous.ends_with(&format!(".{short_target}")))
             });
-            if let Some((_, (docname, anchor, _))) = matches.next()
+            if let Some((_, (docname, anchor, signature))) = matches.next()
                 && matches.next().is_none()
             {
-                return Some((docname.clone(), anchor.clone()));
+                return Some((docname.clone(), anchor.clone(), signature.clone()));
             }
         }
         None
+    }
+
+    fn lookup(&self, objtypes: &[&str], target: &str) -> Option<(String, String)> {
+        self.lookup_entry(objtypes, target)
+            .map(|(docname, anchor, _)| (docname, anchor))
+    }
+
+    pub(crate) fn alias_signature(
+        &self,
+        target: &str,
+        scope: Option<&str>,
+    ) -> Option<(String, String, String)> {
+        let objtypes = [
+            "function",
+            "member",
+            "var",
+            "functionParam",
+            "type",
+            "struct",
+            "union",
+            "enum",
+            "enumerator",
+            "macro",
+        ];
+        if !target.starts_with('.')
+            && let Some(scope) = scope
+            && let Some(entry) = self.lookup_entry(&objtypes, &format!("{scope}.{target}"))
+        {
+            return Some(entry);
+        }
+        self.lookup_entry(&objtypes, target)
     }
 }
 

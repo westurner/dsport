@@ -294,6 +294,54 @@ fn c_namespace_control_directives_do_not_render_as_objects() {
 }
 
 #[test]
+fn c_alias_directive_renders_links_to_registered_declarations() {
+    let source = "\
+.. c:function:: int f(int i)
+
+.. c:namespace-push:: @alias
+
+.. c:var:: int data
+   :no-contents-entry:
+   :no-index-entry:
+
+.. c:function:: int f(double k)
+   :no-contents-entry:
+   :no-index-entry:
+
+.. c:alias:: data
+             f
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Container { classes } if classes == "c-alias-list"
+    )));
+    let html = docutilsrs::html5_writer::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(!html.contains("c:alias data"), "got: {html}");
+    assert!(
+        html.matches("href=\"#c.@alias.data\"").count() >= 2,
+        "alias should link to the data declaration: {html}"
+    );
+    assert!(
+        html.matches("href=\"#c.@alias.f\"").count() >= 2,
+        "alias should link to the function declaration: {html}"
+    );
+    assert!(
+        html.contains("href=\"#c.@alias.f\">f</a>(double k)"),
+        "alias lookup should prefer the current C namespace: {html}"
+    );
+}
+
+#[test]
 fn c_namespace_ids_match_upstream() {
     let (_src, _doctrees, mut env) = make_env(include_str!(
         "../../sphinx/tests/roots/test-domain-c/namespace.rst"

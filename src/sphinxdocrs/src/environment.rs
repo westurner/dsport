@@ -2787,6 +2787,135 @@ impl BuildEnvironment {
         })
     }
 
+    fn resolve_c_aliases<B: crate::builders::Builder>(
+        &self,
+        tree: &mut Doctree,
+        docname: &str,
+        builder: &B,
+    ) {
+        use crate::util_osutil::relative_uri;
+
+        let source_uri = builder.get_target_uri(docname);
+        let aliases = (0..tree.nodes_len())
+            .filter(|&node_id| {
+                matches!(
+                    &tree.node(node_id).kind,
+                    NodeKind::ObjectDescription { classes, .. } if classes == "c c alias"
+                )
+            })
+            .collect::<Vec<_>>();
+
+        for alias_id in aliases {
+            let (signature, ids, children) = match &tree.node(alias_id).kind {
+                NodeKind::ObjectDescription { sig_text, ids, .. } => (
+                    sig_text.clone(),
+                    ids.clone(),
+                    tree.node(alias_id).children.clone(),
+                ),
+                _ => continue,
+            };
+            let Some(first_target) = signature.strip_prefix("c:alias ") else {
+                continue;
+            };
+            let scope = ids.strip_prefix("c.").and_then(|fullname| {
+                fullname
+                    .rsplit_once('.')
+                    .map(|(scope, _)| scope.to_string())
+            });
+            let mut targets = vec![first_target.trim().to_string()];
+            for child_id in children {
+                let mut text = String::new();
+                let mut pending = vec![child_id];
+                while let Some(node_id) = pending.pop() {
+                    let node = tree.node(node_id);
+                    if let NodeKind::Text(value) = &node.kind {
+                        text.push_str(value);
+                    }
+                    pending.extend(node.children.iter().rev().copied());
+                }
+                targets.extend(text.split_whitespace().map(str::to_string));
+            }
+            targets.retain(|target| !target.is_empty());
+            if targets.is_empty() {
+                continue;
+            }
+
+            let resolved = targets
+                .iter()
+                .map(|target| self.c_domain.alias_signature(target, scope.as_deref()))
+                .collect::<Option<Vec<_>>>();
+            let Some(resolved) = resolved else {
+                continue;
+            };
+            let signatures = resolved
+                .into_iter()
+                .map(|(target_docname, anchor, signature)| {
+                    let (_, declaration) = signature.split_once(' ')?;
+                    let declaration = declaration.trim();
+                    let name_end = declaration.find('(').unwrap_or(declaration.len());
+                    let head = declaration[..name_end].trim_end();
+                    let name_start = head
+                        .rfind(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+                        .map_or(0, |index| index + 1);
+                    let name = &head[name_start..];
+                    if name.is_empty() {
+                        return None;
+                    }
+                    Some((
+                        target_docname,
+                        anchor,
+                        declaration.to_string(),
+                        name_start,
+                        name_start + name.len(),
+                    ))
+                })
+                .collect::<Option<Vec<_>>>();
+            let Some(signatures) = signatures else {
+                continue;
+            };
+
+            for child_id in tree.node(alias_id).children.clone() {
+                tree.detach(child_id);
+            }
+            tree.set_kind(
+                alias_id,
+                NodeKind::Container {
+                    classes: "c-alias-list".to_string(),
+                },
+            );
+
+            for (target_docname, anchor, declaration, start, end) in signatures {
+                let target_uri = builder.get_target_uri(&target_docname);
+                let uri = if target_docname == docname && !anchor.is_empty() {
+                    format!("#{anchor}")
+                } else {
+                    let relative = relative_uri(&source_uri, &target_uri);
+                    if anchor.is_empty() {
+                        relative
+                    } else {
+                        format!("{relative}#{anchor}")
+                    }
+                };
+                tree.append(
+                    alias_id,
+                    NodeKind::ObjectDescription {
+                        classes: "c-alias-signature".to_string(),
+                        ids: String::new(),
+                        no_contents_entry: true,
+                        sig_text: declaration,
+                        signature_references: vec![docutilsrs::doctree::SignatureReference {
+                            start,
+                            end,
+                            uri,
+                            classes: "reference internal".to_string(),
+                        }],
+                        source_link: None,
+                    },
+                );
+            }
+        }
+    }
+
     fn resolve_cpp_aliases<B: crate::builders::Builder>(
         &self,
         tree: &mut Doctree,
@@ -3672,6 +3801,7 @@ impl BuildEnvironment {
                 tree.append(span, NodeKind::Text(title));
             }
         }
+        self.resolve_c_aliases(tree, docname, builder);
         self.resolve_cpp_aliases(tree, docname, builder);
         self.resolve_signature_references(tree, docname);
     }

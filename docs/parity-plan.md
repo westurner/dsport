@@ -23,7 +23,7 @@ starting with files under `_downloads`, `_static`, `_images`, and `_modules`.
 The latest `make otherdocs-sphinx` run rebuilt both trees and confirmed
 matching file inventories in `_downloads`, `_static`, `_images`, and `_modules`.
 The semantic gate still fails: 131 pages have 99.79% visible-text overlap,
-99.58% link overlap, and 99.60% heading/anchor overlap. `diffstat` shows
+99.59% link overlap, and 99.60% heading/anchor overlap. `diffstat` shows
 content differences in shared `_modules` pages rather than missing files.
 
 The `LaTeXBuilder.name` autodoc anchor now expands to its fully qualified
@@ -48,8 +48,8 @@ reuses the theme's richer local-TOC extraction so described objects appear in
 nested toctrees.
 
 Nightly branch coverage for the full `sphinxdocrs` library is currently
-75.43% (4,379/5,805 branches across all targets); the requested 100% target
-is not yet met, with 1,426 uncovered branches. The latest run passed 1,240
+75.37% (4,413/5,855 branches across all targets); the requested 100% target
+is not yet met, with 1,442 uncovered branches. The latest run passed 1,240
 library tests.
 
 The C++ domain now registers template parameters against their owning
@@ -87,8 +87,11 @@ C cross-references can omit anonymous-member scopes, and C
 `namespace-push`/`namespace-pop` directives now update scope without appearing
 as rendered objects. C `alias` directives now expand registered declarations
 into linked signatures, preferring declarations in the current C namespace;
-the C-alias link gap is no longer present in the semantic report. All 23
-focused C/C++ domain tests pass.
+the C-alias link gap is no longer present in the semantic report. All 24
+focused C/C++ domain tests pass. C++ signature type references now link
+template parameters to their owning concept, and template-introduction
+function parameters and partial-specialization parameters link back to their
+declarations. All 24 focused C/C++ domain tests pass.
 
 Glossary definitions now have term permalinks, and `:term:` targets collapse
 line-wrapped whitespace before resolution. Figure images link to their copied

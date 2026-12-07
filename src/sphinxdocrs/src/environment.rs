@@ -3120,31 +3120,78 @@ impl BuildEnvironment {
                     })
                     .collect::<Vec<_>>()
             } else {
-                cpp_template_introduction_signature_reference(&sig_text)
-                    .and_then(|(start, end, target)| {
-                        let target =
-                            self.cpp_domain
-                                .resolve_xref(self, docname, "concept", &target)?;
-                        let target_uri = builder.get_target_uri(&target.docname);
-                        let uri = if target.docname == docname && !target.anchor.is_empty() {
-                            format!("#{}", target.anchor)
+                let mut references = Vec::new();
+                if let Some((start, end, target)) =
+                    cpp_template_introduction_signature_reference(&sig_text)
+                    && let Some(target) = self
+                        .cpp_domain
+                        .resolve_xref(self, docname, "concept", &target)
+                {
+                    let target_uri = builder.get_target_uri(&target.docname);
+                    let uri = if target.docname == docname && !target.anchor.is_empty() {
+                        format!("#{}", target.anchor)
+                    } else {
+                        let relative = relative_uri(&source_uri, &target_uri);
+                        if target.anchor.is_empty() {
+                            relative
                         } else {
-                            let relative = relative_uri(&source_uri, &target_uri);
-                            if target.anchor.is_empty() {
-                                relative
-                            } else {
-                                format!("{relative}#{}", target.anchor)
-                            }
-                        };
-                        Some(docutilsrs::doctree::SignatureReference {
+                            format!("{relative}#{}", target.anchor)
+                        }
+                    };
+                    references.push(docutilsrs::doctree::SignatureReference {
+                        start,
+                        end,
+                        uri,
+                        classes: "reference internal".to_string(),
+                    });
+                }
+                if let Some((start, end, target)) =
+                    cpp_template_parameter_type_reference(tree, node_id, &sig_text)
+                    && let Some(target) =
+                        self.cpp_domain
+                            .resolve_xref(self, docname, "templateparam", &target)
+                {
+                    let target_uri = builder.get_target_uri(&target.docname);
+                    let uri = if target.docname == docname && !target.anchor.is_empty() {
+                        format!("#{}", target.anchor)
+                    } else {
+                        let relative = relative_uri(&source_uri, &target_uri);
+                        if target.anchor.is_empty() {
+                            relative
+                        } else {
+                            format!("{relative}#{}", target.anchor)
+                        }
+                    };
+                    references.push(docutilsrs::doctree::SignatureReference {
+                        start,
+                        end,
+                        uri,
+                        classes: "reference internal".to_string(),
+                    });
+                }
+                let anchor = match &tree.node(node_id).kind {
+                    NodeKind::ObjectDescription { ids, .. } => ids,
+                    _ => "",
+                };
+                if !anchor.is_empty() {
+                    for (start, end) in cpp_template_introduction_parameter_references(&sig_text) {
+                        references.push(docutilsrs::doctree::SignatureReference {
                             start,
                             end,
-                            uri,
+                            uri: format!("#{anchor}"),
                             classes: "reference internal".to_string(),
-                        })
-                    })
-                    .into_iter()
-                    .collect()
+                        });
+                    }
+                    for (start, end) in cpp_template_declaration_parameter_references(&sig_text) {
+                        references.push(docutilsrs::doctree::SignatureReference {
+                            start,
+                            end,
+                            uri: format!("#{anchor}"),
+                            classes: "reference internal".to_string(),
+                        });
+                    }
+                }
+                references
             };
             if let NodeKind::ObjectDescription {
                 signature_references,
@@ -6749,6 +6796,165 @@ fn append_c_parameter_type_references(
             reftype: "type".to_string(),
         });
     }
+}
+
+fn cpp_template_parameter_type_reference(
+    tree: &Doctree,
+    node_id: NodeId,
+    signature: &str,
+) -> Option<(usize, usize, String)> {
+    let (objtype, declaration) = signature.split_once(' ')?;
+    if !matches!(objtype, "cpp:var" | "cpp:member") {
+        return None;
+    }
+    let tokens = declaration.split_whitespace().collect::<Vec<_>>();
+    if tokens.len() < 2 {
+        return None;
+    }
+    let type_name = tokens[..tokens.len() - 1].iter().find_map(|token| {
+        let name = token.trim_matches(['*', '&']);
+        (!matches!(
+            name,
+            "const"
+                | "volatile"
+                | "typename"
+                | "class"
+                | "struct"
+                | "enum"
+                | "signed"
+                | "unsigned"
+                | "short"
+                | "long"
+                | "int"
+                | "char"
+                | "float"
+                | "double"
+                | "void"
+                | "auto"
+        ) && !name.is_empty())
+        .then_some(name)
+    })?;
+    let scope = cpp_parent_scope(tree, node_id).join("::");
+    if scope.is_empty() {
+        return None;
+    }
+    let start = signature.find(type_name)?;
+    Some((
+        start,
+        start + type_name.len(),
+        format!("{scope}::{type_name}"),
+    ))
+}
+
+fn cpp_template_introduction_parameter_references(signature: &str) -> Vec<(usize, usize)> {
+    let Some(opening_brace) = signature.find('{') else {
+        return Vec::new();
+    };
+    let Some(closing_brace) = signature[opening_brace + 1..]
+        .find('}')
+        .map(|offset| opening_brace + 1 + offset)
+    else {
+        return Vec::new();
+    };
+    let parameters = signature[opening_brace + 1..closing_brace]
+        .split(',')
+        .map(str::trim)
+        .filter(|parameter| !parameter.is_empty())
+        .collect::<Vec<_>>();
+    if parameters.is_empty() {
+        return Vec::new();
+    }
+    let Some(opening_paren) = signature[closing_brace + 1..]
+        .find('(')
+        .map(|offset| closing_brace + 1 + offset)
+    else {
+        return Vec::new();
+    };
+    let Some(closing_paren) = signature[opening_paren + 1..]
+        .find(')')
+        .map(|offset| opening_paren + 1 + offset)
+    else {
+        return Vec::new();
+    };
+    let declaration_parameters = &signature[opening_paren + 1..closing_paren];
+    let mut references = Vec::new();
+    let mut start = 0;
+    let mut depth = 0usize;
+    for (offset, character) in declaration_parameters
+        .char_indices()
+        .chain(std::iter::once((declaration_parameters.len(), ',')))
+    {
+        match character {
+            '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                let parameter = &declaration_parameters[start..offset];
+                let mut identifiers = c_expression_identifier_ranges(parameter);
+                if identifiers.len() > 1 {
+                    identifiers.pop();
+                }
+                for (identifier_start, identifier_end) in identifiers {
+                    if parameters
+                        .iter()
+                        .any(|name| *name == &parameter[identifier_start..identifier_end])
+                    {
+                        let absolute_start = opening_paren + 1 + start + identifier_start;
+                        references.push((
+                            absolute_start,
+                            absolute_start + identifier_end - identifier_start,
+                        ));
+                    }
+                }
+                start = offset + character.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    references
+}
+
+fn cpp_template_declaration_parameter_references(signature: &str) -> Vec<(usize, usize)> {
+    let names = crate::domains::cpp_template_parameter_names(signature);
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let Some(template_start) = signature.find("template") else {
+        return Vec::new();
+    };
+    let Some(open_angle) = signature[template_start..]
+        .find('<')
+        .map(|offset| template_start + offset)
+    else {
+        return Vec::new();
+    };
+    let mut depth = 1usize;
+    let mut close_angle = None;
+    for (offset, character) in signature[open_angle + 1..].char_indices() {
+        match character {
+            '<' => depth += 1,
+            '>' => {
+                depth -= 1;
+                if depth == 0 {
+                    close_angle = Some(open_angle + 1 + offset);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(close_angle) = close_angle else {
+        return Vec::new();
+    };
+    let declaration = &signature[close_angle + 1..];
+    c_expression_identifier_ranges(declaration)
+        .into_iter()
+        .filter_map(|(start, end)| {
+            names
+                .iter()
+                .any(|name| name == &declaration[start..end])
+                .then_some((close_angle + 1 + start, close_angle + 1 + end))
+        })
+        .collect()
 }
 
 fn cpp_template_introduction_signature_reference(

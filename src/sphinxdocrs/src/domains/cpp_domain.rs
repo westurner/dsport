@@ -340,7 +340,7 @@ fn alias_signature_parts(
     })
 }
 
-fn cpp_template_parameter_names(signature: &str) -> Vec<String> {
+pub(crate) fn cpp_template_parameter_names(signature: &str) -> Vec<String> {
     let Some(template_start) = signature.find("template") else {
         return Vec::new();
     };

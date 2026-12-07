@@ -38,6 +38,7 @@ pub mod scan;
 
 pub mod c_domain;
 pub mod cpp_domain;
+pub(crate) use cpp_domain::cpp_template_parameter_names;
 pub mod js_domain;
 pub mod py_domain;
 pub mod rst_domain;

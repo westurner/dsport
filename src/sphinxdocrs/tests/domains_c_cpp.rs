@@ -121,7 +121,13 @@ fn cpp_concept_template_parameters_resolve_to_the_concept_anchor() {
 
    A concept for iterators.
 
+   .. cpp:var:: It r
+
+      An lvalue.
+
 The template parameter :cpp:expr:`It` names the iterated type.
+
+.. cpp:function:: std::Iterator{It} void advance(It &it)
 ";
     let (_src, _doctrees, mut env) = make_env(source);
     env.find_files().unwrap();
@@ -145,6 +151,72 @@ The template parameter :cpp:expr:`It` names the iterated type.
         &tree.node(id).kind,
         NodeKind::Reference { refuri, .. } if refuri == &format!("#{concept_anchor}")
     )));
+    let (variable_signature, variable_references) = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                sig_text,
+                signature_references,
+                ..
+            } if sig_text == "cpp:var It r" => Some((sig_text, signature_references)),
+            _ => None,
+        })
+        .expect("concept notation variable should be present");
+    assert!(variable_references.iter().any(|reference| {
+        &variable_signature[reference.start..reference.end] == "It"
+            && reference.uri == format!("#{concept_anchor}")
+    }));
+    let (function_signature, function_anchor, function_references) = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                ids,
+                sig_text,
+                signature_references,
+                ..
+            } if classes.split_whitespace().any(|class| class == "function")
+                && sig_text.contains("advance") =>
+            {
+                Some((sig_text, ids, signature_references))
+            }
+            _ => None,
+        })
+        .expect("template-introduction function should be present");
+    assert!(function_references.iter().any(|reference| {
+        &function_signature[reference.start..reference.end] == "It"
+            && reference.uri == format!("#{function_anchor}")
+    }));
+}
+
+#[test]
+fn cpp_template_parameter_uses_its_declaration_anchor() {
+    let source = ".. cpp:class:: template<typename T> Outer<T*>\n";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let (signature, anchor, references) = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                ids,
+                sig_text,
+                signature_references,
+                ..
+            } if classes.split_whitespace().any(|class| class == "class")
+                && sig_text.contains("Outer<T*>") =>
+            {
+                Some((sig_text, ids, signature_references))
+            }
+            _ => None,
+        })
+        .expect("partial specialization should be present");
+    assert!(references.iter().any(|reference| {
+        &signature[reference.start..reference.end] == "T"
+            && reference.uri == format!("#{anchor}")
+    }));
 }
 
 #[test]

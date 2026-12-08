@@ -391,6 +391,52 @@ fn c_member_definition_table_keeps_declared_identifiers() {
 }
 
 #[test]
+fn c_member_attribute_table_preserves_declared_names() {
+    let attributes = [
+        "[[]]",
+        "[[a]]",
+        "__attribute__(())",
+        "__attribute__((a))",
+        "__attribute__((a, b))",
+        "__attribute__((optimize(3)))",
+        "__attribute__((format(printf, 1, 2)))",
+        "id_attr",
+        "paren_attr()",
+        "paren_attr(a)",
+        "paren_attr(\"\")",
+        "paren_attr(()[{}][]{})",
+    ];
+    let declarations = attributes
+        .iter()
+        .enumerate()
+        .map(|(index, attribute)| (format!("member_{index}"), format!("{attribute} int member_{index}")))
+        .collect::<Vec<_>>();
+    let source = declarations
+        .iter()
+        .map(|(_, declaration)| format!(".. c:member:: {declaration}\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (name, _) in declarations {
+        let expected = format!("c.{name}");
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&("member".into(), name)),
+            "missing member for attribute declaration {expected}"
+        );
+        assert!(
+            ids.contains(&expected),
+            "missing target for attribute declaration {expected}: {ids:?}"
+        );
+    }
+}
+
+#[test]
 fn c_macro_definition_table_registers_fixed_and_variadic_names() {
     let definitions = [
         "M0",

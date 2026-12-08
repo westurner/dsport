@@ -901,8 +901,9 @@ names through registration and reference matching. The focused regressions are
 `c_and_cpp_function_pointer_parameters_register_all_parameter_targets`,
 `cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form`,
 `cpp_conversion_and_symbol_operators_register_and_resolve_natively`,
-`cpp_literal_and_three_way_operators_keep_canonical_names` (a port of the
-upstream operator-family cases), and the `domains::signature` unit cases.
+`cpp_literal_and_three_way_operators_keep_canonical_names`, and
+`cpp_operator_lookup_fixture_matches_upstream_resolution` (ported from the
+upstream operator-lookup fixture), plus the `domains::signature` unit cases.
 This closes only these parameter-target and operator-name cases; it does not
 complete either declaration grammar.
 

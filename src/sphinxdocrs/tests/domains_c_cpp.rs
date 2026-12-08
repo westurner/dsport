@@ -47,6 +47,19 @@ fn make_env_with_inventory(
 }
 
 fn unresolved_xrefs(tree: &Doctree) -> Vec<String> {
+    fn text_content(tree: &Doctree, root: usize) -> String {
+        let mut text = String::new();
+        let mut pending = vec![root];
+        while let Some(node_id) = pending.pop() {
+            let node = tree.node(node_id);
+            if let NodeKind::Text(value) = &node.kind {
+                text.push_str(value);
+            }
+            pending.extend(node.children.iter().rev().copied());
+        }
+        text
+    }
+
     (0..tree.nodes_len())
         .filter_map(|id| match &tree.node(id).kind {
             NodeKind::PendingXref {
@@ -61,7 +74,7 @@ fn unresolved_xrefs(tree: &Doctree) -> Vec<String> {
                     || classes.starts_with("c:")
                     || classes.starts_with("cpp:") =>
             {
-                Some(classes.clone())
+                Some(format!("{classes} {}", text_content(tree, id)))
             }
             _ => None,
         })
@@ -580,6 +593,28 @@ References: :cpp:func:`Widget::operator\"\"_udl()` and
     for anchor in anchors {
         assert!(links.contains(&format!("#{anchor}")));
     }
+}
+
+#[test]
+fn cpp_operator_lookup_fixture_matches_upstream_resolution() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-cpp/operator-lookup.rst");
+    let (_src, _doctrees, mut env) = make_env_with_file("operator-lookup.rst", source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("operator-lookup").unwrap();
+    env.resolve_xref_nodes(&mut tree, "operator-lookup");
+
+    let mut unresolved = unresolved_xrefs(&tree);
+    unresolved.sort();
+    let mut expected = vec![
+        "xref cpp cpp-func int h()",
+        "xref cpp cpp-func int operator+(bool, bool)",
+        "xref cpp cpp-func int operator\"\"_udl()",
+        "xref cpp cpp-func operator bool()",
+    ];
+    expected.sort();
+    assert_eq!(unresolved, expected, "{}", docutilsrs::pseudo_xml(&tree));
 }
 
 #[test]

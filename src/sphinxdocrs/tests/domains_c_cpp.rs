@@ -815,6 +815,37 @@ References: :cpp:func:`f`, :cpp:func:`g`, and :cpp:func:`h`.
 }
 
 #[test]
+fn cpp_function_pointer_to_member_parameter_ids_match_upstream() {
+    let source = "\
+.. cpp:function:: void f(int C::*)
+
+.. cpp:function:: void g(int C::*const)
+
+References: :cpp:func:`f` and :cpp:func:`g`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for expected in ["_CPPv41fM1Ci", "_CPPv41gKM1Ci"] {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "expected the canonical pointer-to-member anchor {expected}, got {ids:?}"
+        );
+    }
+
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_class_id_matches_upstream() {
     let (_src, _doctrees, mut env) = make_env(".. cpp:class:: _class\n");
     env.find_files().unwrap();

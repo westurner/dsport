@@ -6939,6 +6939,28 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
     }
     let mut ty = format!("{}{declarator}", type_words.join(" "));
     ty = ty.trim().to_string();
+    if let Some((member_type, class_name, pointer_qualifiers)) =
+        cpp_member_pointer_type_parts(&ty)
+    {
+        let mut encoded = String::new();
+        if pointer_qualifiers
+            .split_whitespace()
+            .any(|qualifier| qualifier == "volatile")
+        {
+            encoded.push('V');
+        }
+        if pointer_qualifiers
+            .split_whitespace()
+            .any(|qualifier| qualifier == "const")
+        {
+            encoded.push('K');
+        }
+        encoded.push('M');
+        encoded.push_str(&cpp_encode_name(class_name.trim_start_matches("::"))?);
+        encoded.push_str(&cpp_encode_type(member_type)?);
+        return Some(encoded);
+    }
+
     if let Some((pointed_to, pointer_qualifiers)) = cpp_pointer_type_parts(&ty) {
         let mut encoded = String::from("P");
         if pointer_qualifiers
@@ -6992,6 +7014,47 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
             other => return cpp_encode_name(other),
         }
     ))
+}
+
+fn cpp_member_pointer_type_parts(ty: &str) -> Option<(&str, &str, &str)> {
+    let (mut angle_depth, mut paren_depth, mut bracket_depth) = (0usize, 0usize, 0usize);
+    let mut member_pointer = None;
+    for (index, character) in ty.char_indices() {
+        if angle_depth == 0
+            && paren_depth == 0
+            && bracket_depth == 0
+            && ty[index..].starts_with("::*")
+        {
+            member_pointer = Some(index);
+        }
+        match character {
+            '<' => angle_depth += 1,
+            '>' => angle_depth = angle_depth.saturating_sub(1),
+            '(' => paren_depth += 1,
+            ')' => paren_depth = paren_depth.saturating_sub(1),
+            '[' => bracket_depth += 1,
+            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    let member_pointer = member_pointer?;
+    let prefix = ty[..member_pointer].trim_end();
+    let class_start = prefix
+        .char_indices()
+        .rev()
+        .find_map(|(index, character)| character.is_whitespace().then_some(index + 1))
+        .unwrap_or(0);
+    let member_type = prefix[..class_start].trim();
+    let class_name = prefix[class_start..].trim();
+    if member_type.is_empty() || class_name.is_empty() {
+        return None;
+    }
+
+    let pointer_qualifiers = ty[member_pointer + "::*".len()..].trim();
+    pointer_qualifiers
+        .split_whitespace()
+        .all(|qualifier| matches!(qualifier, "const" | "volatile"))
+        .then_some((member_type, class_name, pointer_qualifiers))
 }
 
 fn cpp_pointer_type_parts(ty: &str) -> Option<(&str, &str)> {

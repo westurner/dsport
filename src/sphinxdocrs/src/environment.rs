@@ -6939,6 +6939,23 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
     }
     let mut ty = format!("{}{declarator}", type_words.join(" "));
     ty = ty.trim().to_string();
+    if let Some((pointed_to, pointer_qualifiers)) = cpp_pointer_type_parts(&ty) {
+        let mut encoded = String::from("P");
+        if pointer_qualifiers
+            .split_whitespace()
+            .any(|qualifier| qualifier == "volatile")
+        {
+            encoded.push('V');
+        }
+        if pointer_qualifiers
+            .split_whitespace()
+            .any(|qualifier| qualifier == "const")
+        {
+            encoded.push('C');
+        }
+        return Some(format!("{encoded}{}", cpp_encode_type(pointed_to)?));
+    }
+
     let mut prefix = String::new();
     if let Some(unqualified) = ty.strip_prefix("const ") {
         prefix.push('K');
@@ -6975,6 +6992,35 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
             other => return cpp_encode_name(other),
         }
     ))
+}
+
+fn cpp_pointer_type_parts(ty: &str) -> Option<(&str, &str)> {
+    let (mut angle_depth, mut paren_depth, mut bracket_depth) = (0usize, 0usize, 0usize);
+    let mut pointer = None;
+    for (index, character) in ty.char_indices() {
+        match character {
+            '<' => angle_depth += 1,
+            '>' => angle_depth = angle_depth.saturating_sub(1),
+            '(' => paren_depth += 1,
+            ')' => paren_depth = paren_depth.saturating_sub(1),
+            '[' => bracket_depth += 1,
+            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            '*' if angle_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
+                pointer = Some(index);
+            }
+            _ => {}
+        }
+    }
+    let pointer = pointer?;
+    let pointed_to = ty[..pointer].trim_end();
+    if pointed_to.ends_with(':') {
+        return None;
+    }
+    let qualifiers = ty[pointer + 1..].trim();
+    qualifiers
+        .split_whitespace()
+        .all(|qualifier| matches!(qualifier, "const" | "volatile"))
+        .then_some((pointed_to, qualifiers))
 }
 
 fn cpp_reference_candidates(expression: &str) -> Vec<String> {

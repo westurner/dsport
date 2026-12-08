@@ -963,6 +963,9 @@ from `test_domain_cpp_ast_function_definitions` for volatile/const member
 functions and lvalue/rvalue ref qualifiers. The ID generator now emits the
 canonical `N`, `V`, `K`, `R`, and `O` qualifier sequence, including the nested
 name terminator for unqualified member functions.
+`cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
+`const`/`volatile` parameter IDs from the same upstream matrix, including
+canonical pointer-level and pointee-level qualifier ordering.
 
 The `cpp_unqualified_xrefs_resolve_in_the_active_namespace` regression verifies
 that identical short C++ names in separate namespaces resolve relative to the
@@ -1007,7 +1010,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 51
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 52
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,248
 library tests plus all default integration/binary targets) pass.
 `rustfmt --check` passes for `signature.rs` and `tests/domains_c_cpp.rs`;

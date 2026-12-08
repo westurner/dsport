@@ -805,7 +805,7 @@ pub(crate) fn local_toc_from_doctree(
     ) -> Vec<TocEntry> {
         let mut entries = Vec::new();
         let mut current_module = None;
-        for (index, &id) in tree.node(parent).children.iter().enumerate() {
+        for &id in &tree.node(parent).children {
             let node = tree.node(id);
             if let docutilsrs::doctree::NodeKind::Target { ids, .. } = &node.kind {
                 current_module = ids.strip_prefix("module-").map(str::to_string);
@@ -836,7 +836,7 @@ pub(crate) fn local_toc_from_doctree(
                     let module_target = module_target_in_section(tree, id);
                     Some(TocEntry {
                         docname: if level == 0
-                            && index == 0
+                            && entries.is_empty()
                             && (document_title.is_empty() || title == document_title)
                         {
                             format!("{docname}#")
@@ -2841,6 +2841,19 @@ mod tests {
         assert_eq!(entries[0].docname, "index#");
         let html = render_toc_html(&entries, "index.html", PathStyle::Flat);
         assert!(html.contains("href=\"#\">Sphinx</a>"), "got: {html}");
+    }
+
+    #[test]
+    fn local_toc_document_title_uses_page_anchor_after_leading_target() {
+        let doctree = docutilsrs::parse_rst_with_options(
+            ".. highlight:: rst\n\n.. _page:\n\n======\nSphinx\n======\n\nGet started\n-----------\n",
+            "index",
+            docutilsrs::TitlePromotion::Preserve,
+        );
+        let entries = local_toc_from_doctree(Some(&doctree), "index");
+
+        assert_eq!(entries[0].title, "Sphinx");
+        assert_eq!(entries[0].docname, "index#");
     }
 
     #[test]

@@ -1029,9 +1029,12 @@ The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
 **Verification (2026-12-08):** all 6 signature-helper unit tests, all 56
-`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,248
+`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,249
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 65 tests.
+`theme_render::tests::local_toc_document_title_uses_page_anchor_after_leading_target`
+guards the root TOC anchor when a document preamble directive precedes its
+title section.
 `rustfmt --check` passes for `signature.rs` and `tests/domains_c_cpp.rs`;
 `environment.rs`, `html5_writer.rs`, and `text_writer.rs` have unrelated
 pre-existing formatting differences outside the changed C++ logic.
@@ -1042,14 +1045,14 @@ Package-wide `cargo clippy --all-targets -- -D warnings` remains blocked by
 existing workspace/crate lints; `cargo clippy -p sphinxdocrs --lib --no-deps`
 completes with 24 existing warnings; `cargo clippy -p docutilsrs --lib
 --no-deps` completes with 8 existing warnings.
-The fresh `make otherdocs-sphinx-diff` run after native signature HTML changes
-has 131 shared source pages and remains below the strict gate: 99.80% visible
-text, 99.61% link destinations, and 99.60% heading/anchor overlap. The C++
-domain page improved from 98.9% to 99.4% visible-text overlap but remains
-below threshold. The separate feature-gated parity target's latest recorded
-result is 95/106, with an unresolved role in `_modules/sphinx/directives.html`
-and snapshot assertions still to review. No snapshots were refreshed; H11
-and the complete H3f grammar/parity gate remain open.
+The latest `make otherdocs-sphinx-diff` run has 131 shared source pages and
+remains below the strict gate: 99.83% visible text, 99.71% link destinations,
+and 99.60% heading/anchor overlap. The leading-preamble TOC fix removes the
+extra `#the-c-domain` link; the C++ domain page remains at 99.4% visible-text
+overlap. The separate feature-gated parity target's latest recorded result is
+95/106, with an unresolved role in `_modules/sphinx/directives.html` and
+snapshot assertions still to review. No snapshots were refreshed; H11 and the
+complete H3f grammar/parity gate remain open.
 
 **Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
 `test_domain_c_build_*`/`test_domain_c_parse_*` cases in

@@ -964,6 +964,9 @@ without altering a function's canonical target.
 the complete target title, including its return type, when a `cpp:func` target
 is itself a full signature; it also ports full-signature matching through
 `:cpp:any:` while leaving arbitrary `cpp:any` overload lookup unchanged.
+`cpp_function_xref_parser_accepts_name_and_return_type_forms` ports the bare,
+parenthesized, and return-typed function targets from
+`test_domain_cpp_ast_xref_parsing`.
 `cpp_xref_consistency_fixture_matches_upstream_role_class_contracts` ports
 `test_domain_cpp_build_xref_consistency`, checking resolved `any` and
 `cpp:any` code classes, `cpp:expr`/`cpp:texpr` root classes, and shared
@@ -1100,7 +1103,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 72
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 73
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

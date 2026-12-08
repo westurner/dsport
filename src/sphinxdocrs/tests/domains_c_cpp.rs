@@ -2296,6 +2296,36 @@ Also through any: :cpp:any:`void C::f()`.
 }
 
 #[test]
+fn cpp_function_xref_parser_accepts_name_and_return_type_forms() {
+    let source = "\
+.. cpp:function:: void f()
+
+.. cpp:function:: T g()
+
+References: :cpp:func:`f`, :cpp:func:`f()`,
+:cpp:func:`void f()`, and :cpp:func:`T g()`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        links,
+        ["#_CPPv41fv", "#_CPPv41fv", "#_CPPv41fv", "#_CPPv41gv"]
+    );
+    assert!(unresolved_xrefs(&tree).is_empty());
+}
+
+#[test]
 fn cpp_template_introduction_signatures_link_concepts() {
     let source = "\
 .. cpp:concept:: template<typename It> std::Iterator

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::signature::{function_parameter_range, parameter_name, split_parameters};
 use super::{Domain, ObjectEntry, XrefTarget};
 use crate::environment::BuildEnvironment;
 
@@ -69,27 +70,17 @@ impl CDomain {
             if objtype != "function" {
                 continue;
             }
-            let Some(open_paren) = declaration.find('(') else {
+            let Some((open_paren, close_paren)) = function_parameter_range(declaration) else {
                 continue;
             };
             let function_name = declaration[..open_paren]
                 .split_whitespace()
                 .last()
                 .unwrap_or_default();
-            let Some(parameters) = declaration[open_paren + 1..].split_once(')') else {
-                continue;
-            };
-            for parameter in parameters.0.split(',') {
-                let parameter = parameter.split('=').next().unwrap_or(parameter).trim();
-                let parameter_name = parameter
-                    .split_whitespace()
-                    .last()
-                    .unwrap_or_default()
-                    .trim_start_matches(['*', '&'])
-                    .trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_');
-                if parameter_name.is_empty() || parameter_name == "void" {
+            for parameter in split_parameters(&declaration[open_paren + 1..close_paren]) {
+                let Some(parameter_name) = parameter_name(parameter) else {
                     continue;
-                }
+                };
                 for alias in [
                     parameter_name.to_string(),
                     format!("{function_name}.{parameter_name}"),

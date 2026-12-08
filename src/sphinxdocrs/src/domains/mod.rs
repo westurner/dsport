@@ -33,6 +33,7 @@
 //! resolution; `numfig`-aware `:numref:` title formatting.
 
 mod py_sig;
+mod signature;
 
 pub mod scan;
 

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::signature::{function_parameter_range, parameter_name, split_parameters};
 use super::{Domain, ObjectEntry, XrefTarget};
 use crate::environment::BuildEnvironment;
 
@@ -32,6 +33,35 @@ pub struct CPPDomain {
     pub objects: HashMap<(String, String), (String, String, String)>,
     #[serde(default)]
     function_overloads: Vec<CppFunctionOverload>,
+}
+
+fn cpp_function_name_prefix(prefix: &str) -> Option<String> {
+    let prefix = prefix.trim_end();
+    if let Some(operator) = prefix.rfind("operator") {
+        let before_operator = prefix[..operator].trim_end();
+        let scope = before_operator
+            .split_whitespace()
+            .last()
+            .filter(|part| part.ends_with("::"))
+            .unwrap_or_default();
+        return Some(format!("{scope}{}", prefix[operator..].trim()));
+    }
+    prefix.split_whitespace().last().map(str::to_string)
+}
+
+fn cpp_function_declaration_name(declaration: &str) -> Option<String> {
+    let (open, _) = function_parameter_range(declaration)?;
+    cpp_function_name_prefix(&declaration[..open])
+}
+
+fn call_operator_reference(target: &str) -> Option<String> {
+    let operator = target.find("operator()")?;
+    let name_end = operator + "operator()".len();
+    let suffix = target[name_end..].trim();
+    if suffix.is_empty() || suffix == "()" {
+        return Some(format!("{}operator()", target[..operator].trim_end()));
+    }
+    None
 }
 
 impl CPPDomain {
@@ -76,24 +106,26 @@ impl CPPDomain {
             if ids.is_empty() {
                 continue;
             }
-            let name_part = if objtype == "function" {
-                declaration.split_once('(').map(|(name, _)| name)
+            let name = if objtype == "function" {
+                cpp_function_declaration_name(declaration)
             } else {
-                declaration.split(['=', '(']).next()
+                declaration
+                    .split(['=', '('])
+                    .next()
+                    .and_then(|name| name.split_whitespace().last())
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string)
             };
-            let Some(name) = name_part
-                .and_then(|name| name.split_whitespace().last())
-                .filter(|name| !name.is_empty())
-            else {
+            let Some(name) = name else {
                 continue;
             };
             let mut scope = namespace_contexts.get(&id).cloned().unwrap_or_default();
-            let object_name = cpp_qualified_name(tree, id, name);
+            let object_name = cpp_qualified_name(tree, id, &name);
             extend_cpp_scope(&mut scope, &object_name);
             let qualified_name = scope.join("::");
             let mut names = vec![qualified_name.clone()];
             if qualified_name != name {
-                names.push(name.to_string());
+                names.push(name.clone());
             }
             if !name.starts_with('@') {
                 let without_anonymous_scopes = qualified_name
@@ -133,23 +165,13 @@ impl CPPDomain {
             if objtype != "function" {
                 continue;
             }
-            let Some(open_paren) = declaration.find('(') else {
+            let Some((open_paren, close_paren)) = function_parameter_range(declaration) else {
                 continue;
             };
-            let Some(parameters) = declaration[open_paren + 1..].split_once(')') else {
-                continue;
-            };
-            for parameter in parameters.0.split(',') {
-                let parameter = parameter.split('=').next().unwrap_or(parameter).trim();
-                let parameter_name = parameter
-                    .split_whitespace()
-                    .last()
-                    .unwrap_or_default()
-                    .trim_start_matches(['*', '&'])
-                    .trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_');
-                if parameter_name.is_empty() || parameter_name == "void" {
+            for parameter in split_parameters(&declaration[open_paren + 1..close_paren]) {
+                let Some(parameter_name) = parameter_name(parameter) else {
                     continue;
-                }
+                };
                 for alias in [
                     parameter_name.to_string(),
                     format!("{name}::{parameter_name}"),
@@ -200,6 +222,12 @@ impl CPPDomain {
     }
 
     fn lookup_function(&self, target: &str) -> Option<(String, String)> {
+        if let Some(name) = call_operator_reference(target)
+            && let Some(target) = self.lookup(&["function"], &name)
+        {
+            return Some(target);
+        }
+
         if let Some(requested) = parse_cpp_function_signature(target)
             && requested.is_signature
         {
@@ -373,10 +401,10 @@ pub(crate) fn cpp_template_parameter_names(signature: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut depth = 0usize;
     let mut start = 0;
-    for (offset, character) in parameters.char_indices().chain(std::iter::once((
-        parameters.len(),
-        ',',
-    ))) {
+    for (offset, character) in parameters
+        .char_indices()
+        .chain(std::iter::once((parameters.len(), ',')))
+    {
         match character {
             '<' => depth += 1,
             '>' => depth = depth.saturating_sub(1),
@@ -392,9 +420,9 @@ pub(crate) fn cpp_template_parameter_names(signature: &str) -> Vec<String> {
                         .trim_end_matches("...")
                         .trim_matches(['*', '&']);
                     if !name.is_empty()
-                        && name.chars().all(|character| {
-                            character == '_' || character.is_ascii_alphanumeric()
-                        })
+                        && name
+                            .chars()
+                            .all(|character| character == '_' || character.is_ascii_alphanumeric())
                     {
                         names.push(name.to_string());
                     }
@@ -560,14 +588,9 @@ struct ParsedCppFunctionSignature {
 
 fn parse_cpp_function_signature(signature: &str) -> Option<ParsedCppFunctionSignature> {
     let signature = signature.trim();
-    let open = signature.find('(')?;
-    let close = matching_cpp_parenthesis(signature, open)?;
-    let name = signature[..open]
-        .split_whitespace()
-        .last()?
-        .trim()
-        .to_string();
-    let parameters = split_cpp_parameters(&signature[open + 1..close])
+    let (open, close) = function_parameter_range(signature)?;
+    let name = cpp_function_name_prefix(&signature[..open])?;
+    let parameters = split_parameters(&signature[open + 1..close])
         .into_iter()
         .map(normalize_cpp_parameter)
         .collect::<Vec<_>>();
@@ -589,51 +612,6 @@ fn parse_cpp_function_signature(signature: &str) -> Option<ParsedCppFunctionSign
         qualifiers,
         is_signature,
     })
-}
-
-fn matching_cpp_parenthesis(source: &str, open: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    for (offset, character) in source[open..].char_indices() {
-        match character {
-            '(' => depth += 1,
-            ')' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(open + offset);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn split_cpp_parameters(parameters: &str) -> Vec<&str> {
-    if parameters.trim().is_empty() {
-        return Vec::new();
-    }
-    let mut result = Vec::new();
-    let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
-    let mut start = 0;
-    for (index, character) in parameters.char_indices() {
-        match character {
-            '<' => angle += 1,
-            '>' => angle = angle.saturating_sub(1),
-            '(' => paren += 1,
-            ')' => paren = paren.saturating_sub(1),
-            '[' => bracket += 1,
-            ']' => bracket = bracket.saturating_sub(1),
-            '{' => brace += 1,
-            '}' => brace = brace.saturating_sub(1),
-            ',' if angle == 0 && paren == 0 && bracket == 0 && brace == 0 => {
-                result.push(parameters[start..index].trim());
-                start = index + character.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    result.push(parameters[start..].trim());
-    result
 }
 
 fn normalize_cpp_parameter(parameter: &str) -> String {
@@ -780,9 +758,7 @@ impl Domain for CPPDomain {
     fn get_objects(&self) -> Vec<ObjectEntry> {
         self.objects
             .iter()
-            .filter(|((objtype, _), _)| {
-                objtype != "functionParam" && objtype != "templateParam"
-            })
+            .filter(|((objtype, _), _)| objtype != "functionParam" && objtype != "templateParam")
             .map(|((obj_type, name), (docname, anchor, _))| ObjectEntry {
                 obj_type: obj_type.clone(),
                 name: name.clone(),

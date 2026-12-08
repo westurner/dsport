@@ -214,8 +214,7 @@ fn cpp_template_parameter_uses_its_declaration_anchor() {
         })
         .expect("partial specialization should be present");
     assert!(references.iter().any(|reference| {
-        &signature[reference.start..reference.end] == "T"
-            && reference.uri == format!("#{anchor}")
+        &signature[reference.start..reference.end] == "T" && reference.uri == format!("#{anchor}")
     }));
 }
 
@@ -466,6 +465,45 @@ fn cpp_class_id_matches_upstream() {
 }
 
 #[test]
+fn cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form() {
+    let source = "\
+.. cpp:function:: void paren_5::operator()(int)
+
+.. cpp:function:: void paren_6::operator()(int)
+
+References: :cpp:func:`paren_5::operator()` and :cpp:func:`paren_6::operator()()`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let first = env
+        .cpp_domain
+        .objects
+        .get(&("function".to_string(), "paren_5::operator()".to_string()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("call operator should use its complete canonical name");
+    let second = env
+        .cpp_domain
+        .objects
+        .get(&("function".to_string(), "paren_6::operator()".to_string()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("second call operator should use its complete canonical name");
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(links.contains(&format!("#{first}")));
+    assert!(links.contains(&format!("#{second}")));
+}
+
+#[test]
 fn cpp_template_and_const_member_ids_match_upstream_docs() {
     let (_src, _doctrees, mut env) =
         make_env(include_str!("../../sphinx/doc/usage/domains/cpp.rst"));
@@ -713,7 +751,10 @@ Explicit: :cpp:var:`Data::@data::a`. Short: :cpp:var:`Data::a`.
             )
         })
         .count();
-    assert_eq!(links, 2, "both C++ anonymous-member references should resolve");
+    assert_eq!(
+        links, 2,
+        "both C++ anonymous-member references should resolve"
+    );
 }
 
 #[test]
@@ -741,6 +782,71 @@ fn c_function_parameter_references_link_to_the_function_anchor() {
             .objects
             .contains_key(&("functionParam".into(), "i".into()))
     );
+}
+
+#[test]
+fn c_and_cpp_function_pointer_parameters_register_all_parameter_targets() {
+    let source = "\
+.. c:function:: void c_api(void (*callback)(int, double), int status, struct Device *device)
+
+.. cpp:function:: void cpp_api(void (*callback)(std::pair<int, double>, int), int status, const std::pair<int, double>& value)
+
+C parameters: :c:var:`c_api.callback`, :c:var:`c_api.status`, :c:var:`c_api.device`.
+
+C++ parameters: :cpp:var:`cpp_api::callback`, :cpp:var:`cpp_api::status`, :cpp:var:`cpp_api::value`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let c_anchor = env
+        .c_domain
+        .objects
+        .get(&("function".to_string(), "c_api".to_string()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("C function should be registered");
+    let cpp_anchor = env
+        .cpp_domain
+        .objects
+        .get(&("function".to_string(), "cpp_api".to_string()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("C++ function should be registered");
+
+    for parameter in ["callback", "status", "device"] {
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&("functionParam".into(), format!("c_api.{parameter}"))),
+            "C parameter {parameter} should resolve to {c_anchor}"
+        );
+    }
+    for parameter in ["callback", "status", "value"] {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&("functionParam".into(), format!("cpp_api::{parameter}"))),
+            "C++ parameter {parameter} should resolve to {cpp_anchor}"
+        );
+    }
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for expected in [c_anchor.as_str(), cpp_anchor.as_str()] {
+        assert_eq!(
+            links
+                .iter()
+                .filter(|uri| **uri == format!("#{expected}"))
+                .count(),
+            3,
+            "all parameter references should resolve to {expected}"
+        );
+    }
 }
 
 #[test]

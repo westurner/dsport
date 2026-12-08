@@ -894,6 +894,23 @@ unknown declarations as successful text scans.
    close the `usage/domains/c.html` and `usage/domains/cpp.html` gaps through
    H11. Do not relax semantic thresholds or page coverage.
 
+**Landed slice (2026-12-08):** shared signature helpers now find balanced
+function parameter lists, split nested/template/quoted commas, extract named
+indirect declarators, and retain C++ `operator()` names through domain
+registration and either reference spelling. The focused regressions are
+`c_and_cpp_function_pointer_parameters_register_all_parameter_targets`,
+`cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form`,
+and the `domains::signature` unit cases. This closes only these parameter-
+target/name cases; it does not complete either declaration grammar.
+
+**Verification (2026-12-08):** the 3 signature-helper unit tests, all 26
+`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` pass.
+`cargo fmt -p sphinxdocrs -- --check` passes. The feature-gated parity target
+ran 106 cases with 95 passing and 11 failing; the content gate reports an
+unresolved role in `_modules/sphinx/directives.html`, and snapshot assertions
+also need review. No snapshots were refreshed; H11 and the complete H3f
+grammar/parity gate remain open.
+
 **Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
 `test_domain_c_build_*`/`test_domain_c_parse_*` cases in
 `test_domain_c.py`, including xrefs, intersphinx, duplicate declarations,
@@ -905,7 +922,10 @@ line-length cases. Extend `tests/domains_c_cpp.rs` with parser/domain cases
 and add a feature-gated C/C++ output-parity target if the current fixture
 target cannot express the upstream matrix. H3f is complete only when both
 upstream suites' in-scope cases are mapped to native tests and the strict
-whole-doc comparator has no C/C++-owned gaps.
+whole-doc comparator has no C/C++-owned gaps. The new parameter regression
+extends the upstream C `test_domain_c_build_function_param_target` contract
+with nested function-pointer parameters; the call-operator regression
+extends the upstream `test_domain_cpp.py` operator and role fixtures.
 
 Design note: define
 `trait Domain { fn name(); fn resolve_xref(..); fn get_objects(..); fn merge_domaindata(..); }`

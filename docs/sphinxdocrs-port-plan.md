@@ -939,6 +939,11 @@ identifier rather than the leading return type for pointer declarators; this
 also covers the upstream `test_domain_c_parse_cfunction`, `test_domain_c_parse_cmember`,
 and `test_domain_c_parse_cvar` object-registration contracts.
 
+The `cpp_enum_class_and_enum_struct_register_scoped_enumerators` regression
+ports C++ `enum-class` and `enum-struct` registration, canonical enum object
+types, scoped enumerator names, and cross-reference resolution from
+`test_domain_cpp_ast_enum_definitions`.
+
 The `c_and_cpp_no_index_entry_declarations_remain_cross_referenceable` test
 ports the target-retention half of
 `test_domain_c_parse_no_index_entry` and
@@ -961,7 +966,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** the 5 signature-helper unit tests, all 42
+**Verification (2026-12-08):** the 5 signature-helper unit tests, all 43
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,246
 library tests plus all default integration/binary targets) pass.
 `rustfmt --check` passes for the modified Rust sources and tests.

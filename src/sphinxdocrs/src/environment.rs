@@ -6278,7 +6278,7 @@ fn cpp_parent_scope(tree: &Doctree, node_id: NodeId) -> Vec<String> {
             let object_type = classes.split_whitespace().last().unwrap_or_default();
             if matches!(
                 object_type,
-                "class" | "struct" | "union" | "enum" | "concept"
+                "class" | "struct" | "union" | "enum" | "enum-class" | "enum-struct" | "concept"
             ) && let Some((_, declaration)) = sig_text.split_once(' ')
                 && let Some(name) = cpp_declaration_name(object_type, declaration)
             {
@@ -6349,7 +6349,7 @@ fn cpp_parent_contexts(tree: &Doctree, source: &str) -> HashMap<NodeId, Vec<Stri
         );
         if matches!(
             object_type,
-            "class" | "struct" | "union" | "enum" | "concept"
+            "class" | "struct" | "union" | "enum" | "enum-class" | "enum-struct" | "concept"
         ) && let Some((_, declaration)) = sig_text.split_once(' ')
             && let Some(name) = cpp_declaration_name(object_type, declaration)
         {

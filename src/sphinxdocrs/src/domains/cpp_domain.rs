@@ -118,6 +118,10 @@ impl CPPDomain {
             let Some(("cpp", objtype)) = qualified_type.split_once(':') else {
                 continue;
             };
+            let objtype = match objtype {
+                "enum-class" | "enum-struct" => "enum",
+                other => other,
+            };
             if ids.is_empty() {
                 continue;
             }
@@ -477,7 +481,7 @@ fn cpp_qualified_name(tree: &docutilsrs::doctree::Doctree, node_id: usize, name:
             let parent_type = classes.split_whitespace().last().unwrap_or_default();
             if matches!(
                 parent_type,
-                "class" | "struct" | "union" | "enum" | "concept"
+                "class" | "struct" | "union" | "enum" | "enum-class" | "enum-struct" | "concept"
             ) && let Some(parent_name) = declaration_name(parent_type, sig_text)
             {
                 ancestors.push(parent_name);

@@ -829,6 +829,49 @@ Plain references: :cpp:func:`f1`, :cpp:func:`f2()`,
 }
 
 #[test]
+fn cpp_enum_class_and_enum_struct_register_scoped_enumerators() {
+    let source = "\
+.. cpp:enum-class:: MyScopedEnum
+
+   .. cpp:enumerator:: Ready
+
+.. cpp:enum-struct:: MyScopedStruct : int
+
+   .. cpp:enumerator:: Item
+
+References: :cpp:enum:`MyScopedEnum` and
+:cpp:enumerator:`MyScopedEnum::Ready`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for (objtype, fullname) in [
+        ("enum", "MyScopedEnum"),
+        ("enumerator", "MyScopedEnum::Ready"),
+        ("enum", "MyScopedStruct"),
+        ("enumerator", "MyScopedStruct::Item"),
+    ] {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&(objtype.into(), fullname.into())),
+            "missing {objtype} {fullname}: {:?}",
+            env.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form() {
     let source = "\
 .. cpp:function:: void paren_5::operator()(int)

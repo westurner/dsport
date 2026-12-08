@@ -391,6 +391,47 @@ fn c_member_definition_table_keeps_declared_identifiers() {
 }
 
 #[test]
+fn c_macro_definition_table_registers_fixed_and_variadic_names() {
+    let definitions = [
+        "M0",
+        "M1()",
+        "M2(arg)",
+        "M3(arg1, arg2)",
+        "M4(arg1, arg2, arg3)",
+        "M5(...)",
+        "M6(arg, ...)",
+        "M7(arg1, arg2, ...)",
+        "M8(arg1, arg2, arg3, ...)",
+        "M9(arg1, arg2, arg3...)",
+    ];
+    let source = definitions
+        .iter()
+        .map(|definition| format!(".. c:macro:: {definition}\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for index in 0..definitions.len() {
+        let name = format!("M{index}");
+        let anchor = format!("c.{name}");
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&("macro".into(), name.clone())),
+            "missing macro {name}: {:?}",
+            env.c_domain.objects.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            ids.contains(&anchor),
+            "missing macro anchor {anchor}: {ids:?}"
+        );
+    }
+}
+
+#[test]
 fn c_function_pointer_and_nested_return_declarators_keep_function_ids() {
     let source = "\
 .. c:function:: void f(...)

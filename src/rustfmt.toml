@@ -1,6 +1,0 @@
-## rustfmt.toml
-
-## skip due to upstream cargo fmt errors
-#ignore = [
-#    "src/RaTeX",
-#]

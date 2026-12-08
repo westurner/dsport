@@ -2789,6 +2789,232 @@ impl BuildEnvironment {
         })
     }
 
+    fn resolve_autosummary_nodes<B: crate::builders::Builder>(
+        &self,
+        tree: &mut Doctree,
+        docname: &str,
+        builder: &B,
+    ) {
+        use crate::domains::Domain as _;
+        use crate::util_osutil::relative_uri;
+
+        fn text_content(tree: &Doctree, root: NodeId) -> String {
+            let mut text = String::new();
+            let mut pending = vec![root];
+            while let Some(node_id) = pending.pop() {
+                let node = tree.node(node_id);
+                if let NodeKind::Text(value) = &node.kind {
+                    text.push_str(value);
+                }
+                pending.extend(node.children.iter().rev().copied());
+            }
+            text
+        }
+
+        fn first_sentence(docstring: &str) -> String {
+            let paragraph = docstring
+                .trim()
+                .split("\n\n")
+                .next()
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            paragraph
+                .find(". ")
+                .map_or(paragraph.clone(), |end| paragraph[..=end].to_string())
+        }
+
+        let source_uri = builder.get_target_uri(docname);
+        let autosummary_nodes = (0..tree.nodes_len())
+            .filter(|&node_id| {
+                matches!(
+                    &tree.node(node_id).kind,
+                    NodeKind::ObjectDescription { classes, .. }
+                        if classes == "autodoc autosummary"
+                )
+            })
+            .collect::<Vec<_>>();
+
+        for node_id in autosummary_nodes {
+            let children = tree.node(node_id).children.clone();
+            if children
+                .iter()
+                .any(|&child| !matches!(tree.node(child).kind, NodeKind::Paragraph))
+            {
+                continue;
+            }
+            let names = children
+                .iter()
+                .flat_map(|&child| text_content(tree, child).split_whitespace().map(str::to_string).collect::<Vec<_>>())
+                .filter(|name| {
+                    !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|character| character.is_ascii_alphanumeric() || "._~".contains(character))
+                })
+                .collect::<Vec<_>>();
+            if names.is_empty() {
+                continue;
+            }
+
+            let entries = names
+                .into_iter()
+                .map(|name| {
+                    let target = self.py_domain.resolve_xref(self, docname, "obj", &name);
+                    let details = target.as_ref().and_then(|resolved| {
+                        [
+                            "class",
+                            "exception",
+                            "function",
+                            "method",
+                            "classmethod",
+                            "staticmethod",
+                            "attribute",
+                            "property",
+                            "data",
+                        ]
+                        .iter()
+                        .find_map(|objtype| {
+                            self.py_domain
+                                .objects
+                                .get(&((*objtype).to_string(), resolved.anchor.clone()))
+                                .map(|(_, _, signature)| {
+                                    ((*objtype).to_string(), signature.clone())
+                                })
+                        })
+                    });
+                    let (signature, summary) = match details {
+                        Some((objtype, stored_signature)) => {
+                            if let Some((module_name, object_name)) =
+                                target.as_ref().and_then(|resolved| resolved.anchor.rsplit_once('.'))
+                            {
+                                let inspected = match objtype.as_str() {
+                                    "class" | "exception" => {
+                                        crate::autodoc_runtime::introspect_class(
+                                            module_name,
+                                            object_name,
+                                            &[],
+                                        )
+                                        .map(|info| (info.signature, info.docstring))
+                                    }
+                                    "function" | "method" | "classmethod" | "staticmethod" => {
+                                        crate::autodoc_runtime::introspect_function(
+                                            module_name,
+                                            object_name,
+                                            &[],
+                                        )
+                                        .map(|info| (info.signature, info.docstring))
+                                    }
+                                    _ => Ok((None, None)),
+                                };
+                                match inspected {
+                                    Ok((signature, docstring)) => (
+                                        signature.unwrap_or(stored_signature),
+                                        docstring
+                                            .as_deref()
+                                            .map(first_sentence)
+                                            .unwrap_or_default(),
+                                    ),
+                                    Err(error) => {
+                                        eprintln!(
+                                            "Warning: autosummary: cannot introspect {}: {error}",
+                                            target.as_ref().map_or(name.as_str(), |target| target.anchor.as_str())
+                                        );
+                                        (stored_signature, String::new())
+                                    }
+                                }
+                            } else {
+                                (stored_signature, String::new())
+                            }
+                        }
+                        None => (String::new(), String::new()),
+                    };
+                    (name, target, signature, summary)
+                })
+                .collect::<Vec<_>>();
+
+            for child in children {
+                tree.detach(child);
+            }
+            tree.set_kind(
+                node_id,
+                NodeKind::Container {
+                    classes: "autosummary-list".to_string(),
+                },
+            );
+            let table = tree.append(node_id, NodeKind::Table);
+            let group = tree.append(table, NodeKind::Tgroup { cols: 2 });
+            tree.append(group, NodeKind::Colspec { colwidth: 1 });
+            tree.append(group, NodeKind::Colspec { colwidth: 1 });
+            let body = tree.append(group, NodeKind::Tbody);
+            for (name, target, signature, summary) in entries {
+                let row = tree.append(body, NodeKind::Row);
+                let name_cell = tree.append(
+                    row,
+                    NodeKind::Entry {
+                        morecols: 0,
+                        morerows: 0,
+                        classes: String::new(),
+                    },
+                );
+                let paragraph = tree.append(name_cell, NodeKind::Paragraph);
+                let display_name = name
+                    .rsplit('.')
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join(".");
+                let destination = target.map(|target| {
+                    let target_uri = builder.get_target_uri(&target.docname);
+                    if target.docname == docname && !target.anchor.is_empty() {
+                        format!("#{}", target.anchor)
+                    } else {
+                        let relative = relative_uri(&source_uri, &target_uri);
+                        if target.anchor.is_empty() {
+                            relative
+                        } else {
+                            format!("{relative}#{}", target.anchor)
+                        }
+                    }
+                });
+                if let Some(refuri) = destination {
+                    let reference = tree.append(
+                        paragraph,
+                        NodeKind::Reference {
+                            name: display_name.clone(),
+                            refuri,
+                            anonymous: false,
+                            classes: "reference internal".to_string(),
+                        },
+                    );
+                    let literal = tree.append(reference, NodeKind::Literal);
+                    tree.append(literal, NodeKind::Text(display_name));
+                } else {
+                    let literal = tree.append(paragraph, NodeKind::Literal);
+                    tree.append(literal, NodeKind::Text(display_name));
+                }
+                if !signature.is_empty() {
+                    tree.append(paragraph, NodeKind::Text(signature));
+                }
+                let summary_cell = tree.append(
+                    row,
+                    NodeKind::Entry {
+                        morecols: 0,
+                        morerows: 0,
+                        classes: String::new(),
+                    },
+                );
+                if !summary.is_empty() {
+                    let paragraph = tree.append(summary_cell, NodeKind::Paragraph);
+                    tree.append(paragraph, NodeKind::Text(summary));
+                }
+            }
+        }
+    }
+
     fn resolve_c_aliases<B: crate::builders::Builder>(
         &self,
         tree: &mut Doctree,
@@ -3850,6 +4076,7 @@ impl BuildEnvironment {
                 tree.append(span, NodeKind::Text(title));
             }
         }
+        self.resolve_autosummary_nodes(tree, docname, builder);
         self.resolve_c_aliases(tree, docname, builder);
         self.resolve_cpp_aliases(tree, docname, builder);
         self.resolve_signature_references(tree, docname);

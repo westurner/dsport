@@ -219,6 +219,24 @@ fn raises_docfields_group_exception_xrefs_and_descriptions() {
 }
 
 #[test]
+fn autosummary_entries_link_registered_python_objects() {
+    let (_src, _dt, mut env) = make_disk_env(&[(
+        "api",
+        ".. py:module:: pkg\n\n.. py:class:: Widget\n\n   A widget.\n\n.. autosummary::\n\n   pkg.Widget\n",
+    )]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("api").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "api");
+
+    assert!((0..tree.nodes_len()).any(|id| matches!(
+        &tree.node(id).kind,
+        NodeKind::Reference { refuri, .. } if refuri == "#pkg.Widget"
+    )), "{}", docutilsrs::pseudo_xml(&tree));
+}
+
+#[test]
 fn reading_appapi_preserves_automethod_targets() {
     let source = include_str!("../../sphinx/doc/extdev/appapi.rst");
     let (_src, _dt, mut env) = make_disk_env(&[("extdev/appapi", source)]);

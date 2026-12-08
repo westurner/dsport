@@ -929,6 +929,11 @@ registration and xref portion of `test_domain_cpp_ast_requires_clauses` for
 leading/trailing and nested logical requires clauses. Exact Itanium IDs for
 requires expressions and full constrained-template grammar remain open.
 
+`cpp_member_arrays_and_bit_fields_register_the_declared_names` ports
+representative `test_domain_cpp_ast_member_definitions` declarators; the
+shared signature-name extraction now handles array suffixes and bit-field
+widths without registering the bound or array extent as the member name.
+
 The `cpp_template_parameter_qualification_fixture_keeps_unknown_targets_unresolved`
 test ports the known-good versus unknown qualified template-parameter
 references from `test_domain_cpp_build_warn_template_param_qualified_name`.
@@ -986,17 +991,20 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** the 5 signature-helper unit tests, all 47
+**Verification (2026-12-08):** the 5 signature-helper unit tests, all 48
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,246
 library tests plus all default integration/binary targets) pass.
-`rustfmt --check` passes for the modified Rust sources and tests.
+`rustfmt --check` passes for `cpp_domain.rs` and `tests/domains_c_cpp.rs`.
+`cargo fmt --package sphinxdocrs -- --check` still reports unrelated existing
+formatting differences elsewhere in the crate, including unrelated sections
+of `environment.rs`.
 Package-wide `cargo clippy --all-targets -- -D warnings` remains blocked by
-existing workspace/crate lints; the non-denying library Clippy run reports no
-new warning in the shared signature helper. The feature-gated parity target
-ran 106 cases with 95 passing and 11 failing; its content gate reports an
-unresolved role in `_modules/sphinx/directives.html`, and snapshot assertions
-also need review. No snapshots were refreshed; H11 and the complete H3f
-grammar/parity gate remain open.
+existing workspace/crate lints; `cargo clippy -p sphinxdocrs --lib --no-deps`
+completes with existing warnings. The feature-gated parity target ran 106
+cases with 95 passing and 11 failing; its content gate reports an unresolved
+role in `_modules/sphinx/directives.html`, and snapshot assertions also need
+review. No snapshots were refreshed; H11 and the complete H3f grammar/parity
+gate remain open.
 
 **Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
 `test_domain_c_build_*`/`test_domain_c_parse_*` cases in

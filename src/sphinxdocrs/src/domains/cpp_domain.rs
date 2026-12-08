@@ -131,8 +131,12 @@ impl CPPDomain {
             *occurrence += 1;
             let name = if objtype == "function" {
                 cpp_function_declaration_name(declaration)
-            } else {
+            } else if declaration.trim_start().starts_with("template") {
                 last_top_level_word(declaration).map(str::to_string)
+            } else {
+                parameter_name(declaration)
+                    .or_else(|| last_top_level_word(declaration))
+                    .map(str::to_string)
             };
             let Some(name) = name else {
                 continue;

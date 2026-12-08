@@ -6555,13 +6555,8 @@ fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> O
         )
     } else {
         (
-            declaration
-                .split_once(" : ")
-                .map_or(declaration, |(name, _)| name)
-                .split(['(', '='])
-                .next()?
-                .split_whitespace()
-                .last()?,
+            crate::domains::parameter_name(declaration)
+                .or_else(|| crate::domains::last_top_level_word(declaration))?,
             None,
             "",
         )

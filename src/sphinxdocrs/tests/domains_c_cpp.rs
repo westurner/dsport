@@ -872,6 +872,41 @@ References: :cpp:enum:`MyScopedEnum` and
 }
 
 #[test]
+fn cpp_member_arrays_and_bit_fields_register_the_declared_names() {
+    let source = "\
+.. cpp:class:: Storage
+
+   .. cpp:member:: const std::string &name [ n ]
+
+   .. cpp:member:: int b : 8 = 42
+
+References: :cpp:member:`Storage::name` and :cpp:member:`Storage::b`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for member in ["name", "b"] {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&("member".into(), format!("Storage::{member}"))),
+            "missing member {member}: {:?}",
+            env.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form() {
     let source = "\
 .. cpp:function:: void paren_5::operator()(int)

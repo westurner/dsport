@@ -8,7 +8,7 @@
 //! Output is a fragment (no `<html>`/`<head>`/`<body>` envelope).
 
 use crate::doctree::{Doctree, Node, NodeId, NodeKind, SignatureReference};
-use crate::signature::cpp_signature_text;
+use crate::signature::{CppSignatureText, cpp_signature_text};
 use std::fmt::Write as _;
 
 pub fn html5(
@@ -71,17 +71,28 @@ fn write_signature_text(out: &mut String, sig_text: &str, references: &[Signatur
     out.push_str(&escape(&sig_text[cursor..]));
 }
 
-fn signature_references_after_prefix(
+fn signature_references_after_display(
     references: &[SignatureReference],
-    removed_prefix: usize,
-    added_prefix: usize,
+    display: &CppSignatureText,
 ) -> Vec<SignatureReference> {
     references
         .iter()
         .filter_map(|reference| {
+            let start = reference.start.checked_sub(display.removed_prefix)?;
+            let end = reference.end.checked_sub(display.removed_prefix)?;
+            let start_shift = if reference.start >= display.insertion_point {
+                display.inserted_len
+            } else {
+                0
+            };
+            let end_shift = if reference.end > display.insertion_point {
+                display.inserted_len
+            } else {
+                0
+            };
             Some(SignatureReference {
-                start: reference.start.checked_sub(removed_prefix)? + added_prefix,
-                end: reference.end.checked_sub(removed_prefix)? + added_prefix,
+                start: start + start_shift,
+                end: end + end_shift,
                 uri: reference.uri.clone(),
                 classes: reference.classes.clone(),
             })
@@ -881,20 +892,10 @@ fn emit_enter(
                 } else {
                     classes.to_string()
                 };
-                let (visible_signature, removed_prefix, added_prefix) = if is_cpp {
-                    cpp_signature_text(sig_text)
-                } else {
-                    (sig_text.clone(), 0, 0)
-                };
-                let visible_references = if removed_prefix == 0 && added_prefix == 0 {
-                    signature_references.to_vec()
-                } else {
-                    signature_references_after_prefix(
-                        signature_references,
-                        removed_prefix,
-                        added_prefix,
-                    )
-                };
+                let signature_display = cpp_signature_text(sig_text);
+                let visible_signature = &signature_display.text;
+                let visible_references =
+                    signature_references_after_display(signature_references, &signature_display);
                 if classes.is_empty() {
                     out.push_str("<dl>");
                 } else {
@@ -928,20 +929,20 @@ fn emit_enter(
                     }
                 }
                 if !visible_references.is_empty() {
-                    write_signature_text(out, &visible_signature, &visible_references);
+                    write_signature_text(out, visible_signature, &visible_references);
                 } else if options.highlight_object_signatures
                     && classes.split_whitespace().any(|class| class == "rust")
                 {
                     #[cfg(feature = "syntax-highlighting")]
-                    if let Some(highlighted) = highlight_rust_signature(&visible_signature) {
+                    if let Some(highlighted) = highlight_rust_signature(visible_signature) {
                         out.push_str(&highlighted);
                     } else {
-                        out.push_str(&escape(&visible_signature));
+                        out.push_str(&escape(visible_signature));
                     }
                     #[cfg(not(feature = "syntax-highlighting"))]
-                    out.push_str(&escape(&visible_signature));
+                    out.push_str(&escape(visible_signature));
                 } else {
-                    out.push_str(&escape(&visible_signature));
+                    out.push_str(&escape(visible_signature));
                 }
                 if let Some(source_link) = source_link {
                     let _ = write!(
@@ -1590,6 +1591,46 @@ mod tests {
             "<a class=\"reference internal\" href=\"#_CPPv4NSt8IteratorE\">std::Iterator</a>"
         ));
         assert!(!rendered.contains("cpp:class"));
+    }
+
+    #[test]
+    fn cpp_concept_signature_places_keyword_after_template_parameters() {
+        let signature = "cpp:concept template<typename It> std::Iterator";
+        let mut tree = Doctree::new_document("api.rst");
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "cpp cpp concept".into(),
+                ids: "_CPPv4I0ENSt8IteratorE".into(),
+                sig_text: signature.into(),
+                signature_references: vec![
+                    SignatureReference {
+                        start: signature.find("It").unwrap(),
+                        end: signature.find("It").unwrap() + "It".len(),
+                        uri: "#concept-param".into(),
+                        classes: "reference internal".into(),
+                    },
+                    SignatureReference {
+                        start: signature.find("std::Iterator").unwrap(),
+                        end: signature.find("std::Iterator").unwrap() + "std::Iterator".len(),
+                        uri: "#iterator-concept".into(),
+                        classes: "reference internal".into(),
+                    },
+                ],
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(rendered.contains(
+            "template&lt;typename <a class=\"reference internal\" href=\"#concept-param\">It</a>&gt; concept <a class=\"reference internal\" href=\"#iterator-concept\">std::Iterator</a>"
+        ));
     }
 
     #[test]

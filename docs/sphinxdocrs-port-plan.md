@@ -983,7 +983,9 @@ shape, including nested pointer levels, from
 and `docutilsrs::text_writer::tests::cpp_object_description_text_uses_visible_signature`
 check shared C++ directive-prefix removal in native HTML and text output;
 the HTML case also verifies deduplicated domain classes and shifted
-signature-reference ranges.
+signature-reference ranges. `cpp_concept_signature_places_keyword_after_template_parameters`
+keeps `concept` after its template parameter list while preserving linked
+parameter and concept-name ranges.
 
 The `cpp_unqualified_xrefs_resolve_in_the_active_namespace` regression verifies
 that identical short C++ names in separate namespaces resolve relative to the
@@ -1031,7 +1033,7 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 **Verification (2026-12-08):** all 6 signature-helper unit tests, all 56
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,249
 library tests plus all default integration/binary targets) pass.
-`cargo test -p docutilsrs` passes all 65 tests.
+`cargo test -p docutilsrs` passes all 66 tests.
 `theme_render::tests::local_toc_document_title_uses_page_anchor_after_leading_target`
 guards the root TOC anchor when a document preamble directive precedes its
 title section.
@@ -1048,7 +1050,7 @@ completes with 24 existing warnings; `cargo clippy -p docutilsrs --lib
 The latest `make otherdocs-sphinx-diff` run has 131 shared source pages and
 remains below the strict gate: 99.83% visible text, 99.71% link destinations,
 and 99.60% heading/anchor overlap. The leading-preamble TOC fix removes the
-extra `#the-c-domain` link; the C++ domain page remains at 99.4% visible-text
+extra `#the-c-domain` link; the C++ domain page is at 99.5% visible-text
 overlap. The separate feature-gated parity target's latest recorded result is
 95/106, with an unresolved role in `_modules/sphinx/directives.html` and
 snapshot assertions still to review. No snapshots were refreshed; H11 and the

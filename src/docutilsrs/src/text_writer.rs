@@ -358,7 +358,7 @@ fn render_block_recursive(tree: &Doctree, id: NodeId, depth: usize, blocks: &mut
                 render_block(tree, c, depth, &mut inner);
             }
             let signature = if classes.split_whitespace().any(|class| class == "cpp") {
-                cpp_signature_text(sig_text).0
+                cpp_signature_text(sig_text).text
             } else {
                 sig_text.clone()
             };

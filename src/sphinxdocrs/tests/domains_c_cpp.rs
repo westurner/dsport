@@ -907,6 +907,44 @@ References: :cpp:member:`Storage::name` and :cpp:member:`Storage::b`.
 }
 
 #[test]
+fn cpp_bit_field_widths_with_compact_syntax_register_member_names() {
+    let source = "\
+.. cpp:class:: Storage
+
+   .. cpp:member:: int compact:3
+
+   .. cpp:member:: int braced:8{42}
+
+   .. cpp:member:: int expression:1 || new int{0}
+
+References: :cpp:member:`Storage::compact`,
+:cpp:member:`Storage::braced`, and :cpp:member:`Storage::expression`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for member in ["compact", "braced", "expression"] {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&("member".into(), format!("Storage::{member}"))),
+            "missing member {member}: {:?}",
+            env.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form() {
     let source = "\
 .. cpp:function:: void paren_5::operator()(int)

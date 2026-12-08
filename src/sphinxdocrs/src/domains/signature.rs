@@ -261,12 +261,8 @@ fn top_level_declaration_prefix(source: &str) -> &str {
                 return &source[..index];
             }
             if character == ':'
-                && index > 0
-                && source.as_bytes()[index - 1].is_ascii_whitespace()
-                && source[index + character.len_utf8()..]
-                    .chars()
-                    .next()
-                    .is_some_and(char::is_whitespace)
+                && !source[..index].ends_with(':')
+                && !source[index + character.len_utf8()..].starts_with(':')
             {
                 return &source[..index];
             }
@@ -303,7 +299,7 @@ fn trailing_identifier(source: &str) -> Option<&str> {
 }
 
 pub(crate) fn parameter_name(parameter: &str) -> Option<&str> {
-    let parameter = strip_default_value(parameter).trim();
+    let parameter = top_level_declaration_prefix(strip_default_value(parameter)).trim();
     if parameter.is_empty() || parameter == "void" || parameter == "..." {
         return None;
     }
@@ -463,6 +459,18 @@ mod tests {
         assert_eq!(parameter_name("struct Device"), None);
         assert_eq!(parameter_name("void (*)(int, double)"), None);
         assert_eq!(parameter_name("unsigned long"), None);
+    }
+
+    #[test]
+    fn extracts_bit_field_names_with_compact_and_initialized_widths() {
+        for (declaration, name) in [
+            ("int b:3", "b"),
+            ("int b:8 = 42", "b"),
+            ("int b:8{42}", "b"),
+            ("int b:1 || new int{0}", "b"),
+        ] {
+            assert_eq!(parameter_name(declaration), Some(name), "{declaration}");
+        }
     }
 
     #[test]

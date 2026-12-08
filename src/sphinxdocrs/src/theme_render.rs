@@ -850,6 +850,15 @@ pub(crate) fn local_toc_from_doctree(
                 continue;
             }
             let entry = match &node.kind {
+                docutilsrs::doctree::NodeKind::ObjectDescription { classes, .. }
+                    if classes.split_whitespace().any(|class| class == "cpp")
+                        && classes
+                            .split_whitespace()
+                            .any(|class| matches!(class, "namespace-push" | "namespace-pop")) =>
+                {
+                    entries.extend(sections(tree, id, docname, level, document_title));
+                    continue;
+                }
                 docutilsrs::doctree::NodeKind::ObjectDescription {
                     no_contents_entry: true,
                     ..
@@ -2754,6 +2763,18 @@ mod tests {
         let entries = local_toc_from_doctree(Some(&doctree), "index");
 
         assert_eq!(entries[0].children[0].title, "Iterator::r");
+    }
+
+    #[test]
+    fn local_toc_ignores_cpp_namespace_control_directives() {
+        let doctree = docutilsrs::parse_rst_with_options(
+            ".. cpp:namespace-push:: overload_example\n\n.. cpp:namespace-pop::\n",
+            "index",
+            docutilsrs::TitlePromotion::Preserve,
+        );
+        let entries = local_toc_from_doctree(Some(&doctree), "index");
+
+        assert!(entries.is_empty(), "{entries:?}");
     }
 
     #[test]

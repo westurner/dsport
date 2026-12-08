@@ -897,6 +897,14 @@ References: :cpp:member:`Storage::name` and :cpp:member:`Storage::b`.
     }
 
     let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for expected in ["_CPPv4N7Storage4nameE", "_CPPv4N7Storage1bE"] {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "missing {expected}: {ids:?}"
+        );
+    }
+
     env.resolve_xref_nodes(&mut tree, "index");
     let unresolved = unresolved_xrefs(&tree);
     assert!(
@@ -935,6 +943,19 @@ References: :cpp:member:`Storage::compact`,
     }
 
     let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for expected in [
+        "_CPPv4N7Storage7compactE",
+        "_CPPv4N7Storage6bracedE",
+        "_CPPv4N7Storage10expressionE",
+    ] {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "missing {expected}: {ids:?}\n{}",
+            docutilsrs::pseudo_xml(&tree)
+        );
+    }
+
     env.resolve_xref_nodes(&mut tree, "index");
     let unresolved = unresolved_xrefs(&tree);
     assert!(

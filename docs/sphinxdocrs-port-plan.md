@@ -936,6 +936,10 @@ widths without registering the bound or array extent as the member name.
 `cpp_bit_field_widths_with_compact_syntax_register_member_names` and
 `extracts_bit_field_names_with_compact_and_initialized_widths` add compact,
 braced, and expression-width variants from the same upstream matrix.
+`cpp_member_ids_keep_initialized_bit_field_names` and the scoped anchor
+assertions verify that those declarations receive canonical v2 IDs; concept
+template-introduction detection now validates the prefix and parameter names
+so initializer braces do not trigger a fallback ID.
 
 The `cpp_template_parameter_qualification_fixture_keeps_unknown_targets_unresolved`
 test ports the known-good versus unknown qualified template-parameter
@@ -995,9 +999,11 @@ The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
 **Verification (2026-12-08):** all 6 signature-helper unit tests, all 49
-`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,247
+`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,248
 library tests plus all default integration/binary targets) pass.
-`rustfmt --check` passes for `signature.rs` and `tests/domains_c_cpp.rs`.
+`rustfmt --check` passes for `signature.rs` and `tests/domains_c_cpp.rs`;
+`environment.rs` has unrelated pre-existing formatting differences outside
+the changed C++ ID logic.
 `cargo fmt --package sphinxdocrs -- --check` still reports unrelated existing
 formatting differences elsewhere in the crate, including unrelated sections
 of `environment.rs`.

@@ -6664,6 +6664,9 @@ fn cpp_template_introduction_prefix(declaration: &str) -> Option<(String, &str)>
         None
     })?;
     let concept = declaration[..open].trim();
+    if !is_cpp_concept_id(concept) {
+        return None;
+    }
     let concept_id = cpp_encode_name(concept)?;
     let close = cpp_matching_brace(declaration, open)?;
     let parameters = split_cpp_parameters(&declaration[open + 1..close]);
@@ -6681,6 +6684,10 @@ fn cpp_template_introduction_prefix(declaration: &str) -> Option<(String, &str)>
         if name.is_empty()
             || !name
                 .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_alphabetic() || character == '_')
+            || !name
+                .chars()
                 .all(|character| character.is_ascii_alphanumeric() || character == '_')
         {
             return None;
@@ -6693,6 +6700,26 @@ fn cpp_template_introduction_prefix(declaration: &str) -> Option<(String, &str)>
     }
     let prefix = format!("I{template_parameters}EX{concept_id}I{template_arguments}EE");
     Some((prefix, declaration[close + 1..].trim_start()))
+}
+
+fn is_cpp_concept_id(concept: &str) -> bool {
+    let mut angle_depth = 0usize;
+    for (index, character) in concept.char_indices() {
+        match character {
+            '<' => angle_depth += 1,
+            '>' if angle_depth > 0 => angle_depth -= 1,
+            '>' => return false,
+            ':' if angle_depth == 0
+                && !concept[..index].ends_with(':')
+                && !concept[index + character.len_utf8()..].starts_with(':') =>
+            {
+                return false;
+            }
+            character if character.is_whitespace() && angle_depth == 0 => return false,
+            _ => {}
+        }
+    }
+    angle_depth == 0
 }
 
 fn cpp_matching_paren(source: &str, open: usize) -> Option<usize> {
@@ -7624,6 +7651,24 @@ mod tests {
         let config = SphinxConfig::new_defaults();
         let project = EnvProject::new("/tmp/src", &[(".rst", "restructuredtext")]);
         BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees")
+    }
+
+    #[test]
+    fn cpp_member_ids_keep_initialized_bit_field_names() {
+        for (declaration, expected) in [
+            ("int compact:3", "_CPPv4N7Storage7compactE"),
+            ("int braced:8{42}", "_CPPv4N7Storage6bracedE"),
+            (
+                "int expression:1 || new int{0}",
+                "_CPPv4N7Storage10expressionE",
+            ),
+        ] {
+            assert_eq!(
+                cpp_domain_id(declaration, false, Some("Storage")).as_deref(),
+                Some(expected),
+                "{declaration}"
+            );
+        }
     }
 
     #[cfg(not(feature = "csl-citeproc"))]

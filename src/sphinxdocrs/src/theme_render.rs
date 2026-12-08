@@ -796,6 +796,44 @@ pub(crate) fn local_toc_from_doctree(
         None
     }
 
+    fn cpp_member_toc_title(
+        tree: &docutilsrs::doctree::Doctree,
+        node_id: docutilsrs::doctree::NodeId,
+        sig_text: &str,
+    ) -> Option<String> {
+        let (_, declaration) = sig_text.split_once(' ')?;
+        let name = crate::domains::parameter_name(declaration)
+            .or_else(|| crate::domains::last_top_level_word(declaration))?;
+        let mut scopes = Vec::new();
+        let mut parent = tree.node(node_id).parent;
+        while let Some(parent_id) = parent {
+            if let docutilsrs::doctree::NodeKind::ObjectDescription {
+                classes, sig_text, ..
+            } = &tree.node(parent_id).kind
+                && classes.split_whitespace().any(|class| class == "cpp")
+                && let Some((directive, declaration)) = sig_text.split_once(' ')
+                && matches!(
+                    directive,
+                    "cpp:class"
+                        | "cpp:struct"
+                        | "cpp:union"
+                        | "cpp:enum"
+                        | "cpp:enum-class"
+                        | "cpp:enum-struct"
+                        | "cpp:concept"
+                        | "cpp:namespace"
+                )
+                && let Some(scope) = crate::domains::last_top_level_word(declaration)
+            {
+                scopes.push(scope.rsplit("::").next().unwrap_or(scope).to_string());
+            }
+            parent = tree.node(parent_id).parent;
+        }
+        scopes.reverse();
+        scopes.push(name.rsplit("::").next().unwrap_or(name).to_string());
+        Some(scopes.join("::"))
+    }
+
     fn sections(
         tree: &docutilsrs::doctree::Doctree,
         parent: docutilsrs::doctree::NodeId,
@@ -952,6 +990,17 @@ pub(crate) fn local_toc_from_doctree(
                         parent_class
                             .map(|class_name| format!("{class_name}.{member}"))
                             .unwrap_or(member)
+                    } else if classes.split_whitespace().any(|class| class == "cpp")
+                        && let Some((directive, _)) = sig_text.split_once(' ')
+                        && matches!(directive, "cpp:member" | "cpp:var")
+                    {
+                        cpp_member_toc_title(tree, id, sig_text).unwrap_or_else(|| {
+                            sig_text
+                                .split_once(' ')
+                                .map(|(_, signature)| signature.trim())
+                                .unwrap_or(sig_text)
+                                .to_string()
+                        })
                     } else if classes == "rst directive" {
                         if ids == "directive-rst-directive" {
                             ".. rst:directive::".to_string()
@@ -2693,6 +2742,18 @@ mod tests {
         assert!(html.contains("href=\"#second\""), "got: {html}");
         assert!(html.find("First").unwrap() < html.find("Second").unwrap());
         assert!(html.find("Nested").unwrap() > html.find("First").unwrap());
+    }
+
+    #[test]
+    fn local_toc_qualifies_cpp_members_with_parent_names() {
+        let doctree = docutilsrs::parse_rst_with_options(
+            ".. cpp:concept:: template<typename It> std::Iterator\n\n   .. cpp:var:: It r\n",
+            "index",
+            docutilsrs::TitlePromotion::Preserve,
+        );
+        let entries = local_toc_from_doctree(Some(&doctree), "index");
+
+        assert_eq!(entries[0].children[0].title, "Iterator::r");
     }
 
     #[test]

@@ -5,9 +5,9 @@ This document merges the former `docs/sphinx-port-inventory.md`
 (*sphinx port inventory, Phase 4*) and `docs/sphinxdocrs-cli-port-plan.md`
 (*sphinxdocrs CLI port & test plan*); both are superseded by this file.
 
-## Current Verification (2026-11-14)
+## Last all-target verification (2026-11-14)
 
-The current all-target branch-coverage gate is
+The all-target branch-coverage gate used for this snapshot is
 `PYTHONPATH="$PWD/src/sphinx:$PWD/src/docutils" cargo +nightly llvm-cov -p sphinxdocrs --lib --bins --tests --branch --summary-only -- --quiet`.
 All library tests and every binary/integration test target pass. The measured
 result is 78.21% branch coverage (965/4,429 branches missed), 94.10% line
@@ -15,8 +15,15 @@ coverage, and 92.05% function coverage. The repository's 100% branch
 target remains open; neither coverage exclusions nor semantic parity
 thresholds were relaxed.
 
-The highest current branch gaps are `environment.rs` (114/820 missed),
-`source_docs.rs` (72/208), `autodoc.rs` (66/252),
+These figures are the last recorded all-target measurement, not a fresh
+2026-12-08 run. The latest reviewed commit, `3c21a9c`, adds Python-domain
+autosummary entry resolution in `environment.rs` and a focused regression in
+`tests/domains_py.rs`; its recorded focused test is
+`cargo test -p sphinxdocrs --test domains_py autosummary_entries_link_registered_python_objects`.
+Refresh this section's test and coverage results after the next all-target run.
+
+The highest branch gaps in this 2026-11-14 report are
+`environment.rs` (114/820 missed), `source_docs.rs` (72/208), `autodoc.rs` (66/252),
 `apidoc/generate.rs` (60/136), `theme_render.rs` (57/282), and
 `builders/html.rs` (53/178). `apidoc/templates.rs`, `genindex.rs`, and
 `quickstart/templates.rs` now each have 100% branch coverage.
@@ -29,14 +36,16 @@ and emits Sphinx-compatible circular-reference warnings. Multiple-parent
 diagnostics report sorted parent names and select the lexicographically
 greatest parent for page relation/breadcrumb context.
 
-The H4-H7 implementation rows below reflect the current native code, not the
-original phase-4 placeholders. The focused theme renderer suite passes 40/40,
-the native builder parity matrix passes, and fresh Alabaster and Jinja/Pocoo
-builds match Python viewport metadata. The gated external-document matrix
-currently passes 11 of 15 real-project tree, HTML-content, and viewport cases;
-three HTML-content differences and native-only `_modules` pages remain.
+The H4-H7 implementation rows below reflect the native code, not the original
+phase-4 placeholders. The latest recorded focused theme renderer suite passes
+40/40, the native builder parity matrix passes, and fresh Alabaster and
+Jinja/Pocoo builds match Python viewport metadata. The latest recorded
+external-document matrix passes 11 of 15 real-project tree, HTML-content, and
+viewport cases; three HTML-content differences and native-only `_modules`
+pages remain. These results have not been rerun after the Dec 8 autosummary
+change.
 
-### LSP API & test function comparison (2026-10-24)
+### Historical LSP API & test function comparison (2026-10-24)
 
 Running `cargo run -p sphinxdocrs --features rust-source-analysis,lean-source-analysis,lsp-source-analysis --bin sphinx-source-status -- --compare-tests --report-out docs/SPHINX_LSP_API_TEST_COMPARISON.md`
 queries both Python (`src/sphinx`) and Rust (`src/sphinxdocrs`) source and test
@@ -44,6 +53,10 @@ trees over the LSP `textDocument/documentSymbol` protocol using the embedded
 stdio server (`sphinx-source-status --lsp-stdio python|rust`, see
 [SPHINX_LSP_API_TEST_COMPARISON.md](SPHINX_LSP_API_TEST_COMPARISON.md) for the
 full report):
+
+The counts below are a 2026-10-24 snapshot, not a current completion metric.
+Regenerate the comparison before using counts to reprioritize work; in
+particular, the Dec 8 autosummary regression is newer than this report.
 
 | tree | files | total symbols | API callables (`fn`/`def`) | API types (`class`/`struct`/`enum`/`trait`) | test functions |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -60,7 +73,9 @@ bridge tests) compared to upstream `sphinx`'s **1,562 test functions**, and
 exposes **1,554 API callables / 526 API types** vs. upstream's **4,890 callables
 / 768 types** (where the largest intentionally unported Python surfaces are
 `c`/`cpp` domains, `pycode`, docutils writer internals handled in `docutilsrs`,
-and `keep-python` third-party/optional extensions).
+and `keep-python` third-party/optional extensions). This is an Oct 24 snapshot:
+C/C++ are now an active native port under H3f, and `pycode` is superseded by
+the native autodoc/static-analysis path.
 
 The LSP report is an inventory, not a parity score: symbol kinds and test
 function counts do not establish equivalent behavior, and subsystem totals can
@@ -144,13 +159,15 @@ parsed `width` and `height` attributes. The aggregate LLVM percentages above
 remain the last measured values; these focused tests have not been folded into
 a new coverage report yet.
 
-### Strict upstream documentation HTML gate (updated 2026-12-05)
+### Strict upstream documentation HTML gate (last measured 2026-12-05)
 
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
-visible text, link destinations, and heading/anchor IDs. The latest fresh
+visible text, link destinations, and heading/anchor IDs. The latest recorded
 comparison reports 131 shared pages, 99.66% visible-text overlap, 98.58% link
-overlap, and 98.57% heading/anchor overlap. Duplicate named external targets
+overlap, and 98.57% heading/anchor overlap. This is not a fresh result after
+the Dec 8 autosummary resolution change; rebuild and rerun the comparator
+before updating the metrics. Duplicate named external targets
 now consume generated IDs in source order, improving link overlap from 98.25%.
 Program-scoped `:option:` references now resolve aliases to their primary,
 case-preserving command-option anchors; `#cmdoption-sphinx-apidoc-F` is no
@@ -169,6 +186,12 @@ command-option IDs, cached intersphinx lookup, environment-variable IDs, C/C++
 domain resolution, and generated-anchor handling landed. This remains an
 active parity gap, not an accepted deviation; comparator thresholds and
 known-page exclusions must not be relaxed.
+
+**C/C++ parity work is now assigned to H3f:** the selected native support is
+not enough to close the C/C++ page differences, so the full declaration
+grammars are a native implementation target rather than a keep-Python
+boundary. Keep H11 open until H3f tests and the strict comparator pass; do
+not substitute Python fallback, page exclusions, or lower overlap thresholds.
 
 For fast iterations, build Rust output under an isolated directory such as
 `src/sphinx/doc/_build_rs_probe/html` and invoke `tools/sphinx_html_diff.py`
@@ -189,8 +212,8 @@ comparisons before broad rebuilds:
   declaration, and complete signatures select the corresponding overload.
   The `:cpp:expr:`/`:cpp:texpr:` roles now preserve text between identifiers
   while linking each resolvable C++ object. Add further C/C++ ID cases only
-  when the source-level contract is established by upstream fixtures. Then
-  The `builtins.str` links on `usage/domains/python.html` now resolve from
+  when the source-level contract is established by upstream fixtures. The
+  `builtins.str` links on `usage/domains/python.html` now resolve from
   canonical type aliases and typed parameter docfields. The `:rfc:` role now
   uses `rfc_base_url` and preserves fragments, closing the RFC 3986 destination
   gap; compare complete URIs for any remaining external-link differences.
@@ -207,10 +230,11 @@ comparisons before broad rebuilds:
   directive/target and preserve aliases where Sphinx emits both a module and
   title anchor. Do not key behavior to page names.
 3. **Visible text.** Use the comparator's per-page token counts and aligned
-  token spans, beginning with C++ (2,810 Python vs. 3,013 Rust tokens), then
-  C (1,389 vs. 1,450), autodoc (6,277 vs. 6,068), and the largest remaining
-  pages. Classify each span as missing, extra, or rendered with a different
-  label; fix the owning domain/parser/template behavior and retain a focused
+  token spans. The 2026-12-04 report's largest recorded gaps were C++ (2,810
+  Python vs. 3,013 Rust tokens), C (1,389 vs. 1,450), and autodoc (6,277 vs.
+  6,068); refresh the report before choosing the next page. Classify each
+  span as missing, extra, or rendered with a different label; fix the owning
+  domain/parser/template behavior and retain a focused
   regression for each contract.
 4. **Close the gate.** After each focused slice, run its unit tests, rebuild
   Rust docs in the isolated directory, and rerun the strict comparator. Once
@@ -220,7 +244,6 @@ comparisons before broad rebuilds:
   metrics, no missing/extra source pages, and no unresolved parser
   diagnostics; no threshold or exclusion changes are permitted.
 
-deferred H3f C++ domain parser rather than token-level cleanup. Remaining
 **Progress (2026-12-04):** dotted Python module anchors, signature-derived
 local TOC labels, standard-option TOC exclusion, Sphinx-ordered anonymous
 target IDs, case-preserving command-option/envvar anchors, cached intersphinx
@@ -252,12 +275,12 @@ continuations now resolve, restoring the NumPy links on `napoleon.html`.
 Quoted forward-reference types in autodoc signatures now resolve through
 cached inventories, closing the `builtins.int` gap. Canonical Python type
 aliases and typed parameter docfields now resolve `builtins.str` links on
-`usage/domains/python.html`. Remaining gaps include other generated
-section/object anchors and C/C++ declarations that require the deferred H3f
-parser. The
-`usage/domains/cpp.html` gap includes generic declaration labels and extra
-option-field content, so it requires the deferred H3f C++ domain parser rather
-than token-level cleanup.
+`usage/domains/python.html`. The last recorded gap list included generated
+section/object anchors and C/C++ declarations. In particular,
+`usage/domains/cpp.html` differed on generic declaration labels and
+option-field content. Assign those differences to the native parser slices
+in H3f, using upstream C/C++ fixtures and fresh page-level comparator spans
+to determine the smallest correct grammar increments.
 
 #### H11.2f: markup and event API page parity (2026-10-21)
 
@@ -296,26 +319,43 @@ thresholds or exclusions were changed.
 
 ### Gap Clusters
 
-The current `grep -i 'deviation|gap|partial'` inventory groups into six
-workstreams. The counts include repeated references in status tables,
-milestone notes, and accepted-deviation explanations, so they indicate where
-the plan concentrates risk rather than counting unique defects.
+The requested `rg -i 'partial|deferred|accepted deviation'` search returns
+repeated status-table, historical, and rationale references. Treat the
+following as the **unique current workstreams**, not as a count of search
+matches. Each row names the tests that still need to be ported or extended;
+already-landed test coverage is listed as a baseline, not counted as remaining
+work.
 
-| cluster | grep matches | current interpretation | primary work items |
-| --- | ---: | --- | --- |
-| HTML, builders, and themes | 31 | largest active parity surface: real-theme page/TOC serialization, search and inventory details, plus the open `epub`/`texinfo` builders; asset checksum/attribute tags now have focused coverage | H7d, H11.2, H11.4-H11.6 |
-| parsing, Docutils, and MyST | 12 | native parser coverage is usable; structural directive/node fidelity and the H13.5 MyST fixture matrix remain open | H5a/H5b, H12, H13.5 |
-| domains and roles | 8 | `std`/`rst`/`py`/`js` work, while richer role execution, pending-xref nodes, `numfig`, and C/C++ remain deferred or bridged | H5a-H5c, H3f |
-| extensions and interop | 8 | extension loading and the PyO3 boundary work, but Python-only extensions and theme discovery remain explicit bridge/keep-Python boundaries | H4, H6a, H7e, H9 |
-| CLI and tools | 3 | native argument layers are complete; builder dispatch still has an intentional Python fallback for unsupported builders | C2, H7e |
-| cross-cutting pipeline, persistence, and metadata | 57 | mostly repeated status prose; substantive items are sequential-only `-j`, JSON environment persistence, source metadata, and writer-specific normalization | H8d, H11.1/H11.3, H11.6 |
+| workstream | current state | tests to port or extend | plan items |
+| --- | --- | --- | --- |
+| HTML semantic parity | Active: last recorded 2026-12-05 result is below the strict gate; rerun after the Dec 8 autosummary change. C/C++ page gaps are now native H3f work, not a keep-Python exception | Comparator-driven regressions from `src/sphinx/doc` pages; C/C++ declarations from `test_domains/test_domain_cpp.py` and `test_domain_c.py`; retain `tests/otherdocs.rs` and the strict `tools/sphinx_html_diff.py` gate | H3f, H11.2 |
+| Directive, role, and reference behavior | Partial: typed nodes, structural pending xrefs, in-place resolution, and cached inventory fallback exist; state-machine behavior, role families, and `missing-reference` event parity remain | `test_directive_code.py`, `test_directive_other.py`, `test_directive_productionlist.py`, `test_roles.py`, `test_domains/test_domain_{std,py,c,cpp}.py`, and `test_ext_intersphinx.py`; add native directive and event regressions | H5a-H5c |
+| Builders | Texinfo body/menu/xref parity is open; EPUB retains narrowly scoped packaging deviations; platform-help metadata writers are a new native candidate | `test_build_texinfo.py`, still-unsupported `test_build_epub.py` cases, `test_build_changes.py`, and new pinned differential/golden fixtures for QtHelp, Devhelp, HTMLHelp, and Apple Help | H7d, H7f, H11.2 |
+| Parallel read/write | Deferred; `-j` remains sequential and no deterministic parallel contract is implemented | `test_build_html.py::test_html_parallel`, `test_application.py::test_add_is_parallel_allowed`, read/write parallel-safety fixtures, plus native `-j 1` versus `-j N` output/warning-order tests | H8d |
+| Sphinx highlighting | Partial: lexer breadth is not the blocker; diagnostic and retry behavior is | `test_highlighting.py`, `test_build_html_highlight.py`, and `test_directive_code.py`; add lexer-error logging, relaxed retry, `raiseonerror`, and source-location cases | H10 |
+| MyST | H13.1-H13.4 work; fixture-by-fixture warning, include, footnote, and definition-list parity remains open | MyST `test_sphinx_builds.py` include/substitution/footnote cases and `test_fixtures_sphinx.py` directive/role/definition-list cases; include/parser renderer fixture suites | H13.5 |
+| Python autosummary | New partial slice: registered-object table links/signatures/summaries have one focused Rust regression; the Oct 24 LSP count predates it | `test_ext_autosummary.py` summary, generated content, imported members, `__all__`, skip-member, and template cases plus `test_ext_autosummary_imports.py`; extend `tests/domains_py.rs`/`tests/autogen.rs` | C4, H3b |
+| BibTeX parity | Native features and role registration have advanced, but upstream 2.7.0 differential coverage and H15g.2-H15g.6 remain open | Pin upstream 2.7.0 fixtures for citation processing, bibliography selection, filters, config/IDs, Python adapter, HTML/LaTeX/text, and clean/incremental builds | H15g.2-H15g.6 |
+| Versioning and i18n integration | Versioning helpers and locale/catalog utilities exist, but UID transforms are not wired into reads; the application inventory still claims full i18n integration is incomplete | `test_versioning.py` plus BuildEnvironment first-read/reread/persistence cases; `test_intl/test_intl.py`, `test_locale.py`, `test_catalogs.py`, and `test_builders/test_build_gettext.py` through native Sphinx builds | H8e; scope i18n as a named follow-up |
+| Theme and extension bridges | Local theme config parsing is separable from installed Python distribution discovery; `PyAppFacade` registration methods remain no-ops | `test_theming/` inheritance/options fixtures; extension setup fixtures in `roots/test-root/conf.py`, `roots/test-ext-math-compat/conf.py`, and `roots/test-add_enumerable_node/`; assert a configured extension's directive/role reaches native parsing and output | H6d, H5a/H5b |
 
-The immediate executable coverage added during this clustering is in
-`tests/builders.rs` (HTML artifacts, nested toctrees, HTML5 structure, and
-asset checksum/attribute tags), `tests/toctree.rs` (max-depth and multiple
-parents), and `tests/events_app.rs` (registered asset attributes). The asset
-tag checks are regular black-box tests now; they cover local checksums,
-registered HTML attributes, and JavaScript loading methods.
+The existing native baseline includes `tests/builders.rs` for HTML artifacts,
+`tests/toctree.rs` for depth and multiple parents, `tests/events_app.rs` for
+registered asset attributes, and `tests/extension_node.rs` for typed
+extension-node attributes. Preserve those focused assertions while adding
+the upstream cases above.
+
+### Keep-Python disposition and native candidates (2026-12-08)
+
+| current surface | decision | implementation/test consequence |
+| --- | --- | --- |
+| Full C/C++ declaration grammars | **Promote to native** under H3f; no keep-Python exemption for native builds | Implement the grammar and domain behavior in Rust, then close C/C++-owned H11 page gaps with the upstream `test_domain_c.py`/`test_domain_cpp.py` map |
+| QtHelp, Devhelp, HTMLHelp, Apple Help | **Promote to native** under H7f | Emit portable metadata from native HTML output; do not require platform compiler tools to pass the builder gate |
+| `pycode` | **Superseded**, not keep-Python | Map supported behavior to `autodoc.rs`/`ruff_python_ast`; retain upstream `test_pycode` cases as regression evidence, not as a separate port |
+| `doctest`, `coverage` | **Keep-Python** | Exact behavior depends on executing real Python doctests or inspecting live Python objects; maintain explicit bridge tests from `test_ext_doctest.py` and `test_ext_coverage.py` |
+| Other third-party `ext/*` | **Keep-Python by default, per extension** | Do not port the wildcard wholesale. Promote an individual extension only when its behavior can be represented by native parser/domain/builder APIs and its own upstream fixtures are mapped |
+| Local theme metadata parsing | **Promote the local-file portion to native** under H6d; keep Python fallback for installed-distribution discovery | Port local theme config and inheritance fixtures; test the installed-theme discovery path separately |
+| Python extension component registration | **Native integration gap, not a keep-Python decision** | `PyAppFacade` currently no-ops `add_directive`, `add_role`, `add_domain`, `add_builder`, `add_node`, and `add_post_transform`; port setup-time registration fixtures before claiming native extension interoperability |
 
 Contents:
 
@@ -360,6 +400,7 @@ Contents:
 | **deferred** | still pure Python; revisit after its blocker lands |
 | **planned** | scoped work not started; linked H-item describes the implementation and gates |
 | **keep-python** | intentionally not ported |
+| **superseded** | upstream surface is covered by a different native subsystem; no separate module port is planned |
 
 **Per-item tagging**: every ported function is tagged *exact parity*,
 *accepted deviation*, or *pending*. Accepted deviations must be recorded
@@ -419,25 +460,26 @@ in the notes column of the relevant row.
 | `addnodes.py` | `addnodes` | P1 | **mirrored** | all 50+ node structs; `toctree` (Translatable), `desc*` family, 9 `desc_sig_*` leaves + `SIG_ELEMENTS`, `pending_xref`(`_condition`), `index`, `only`, `hlist`, `glossary`, `productionlist`, `number_reference`, `download_reference`, `manpage`, … |
 | `extension.py` | `extension` | P2 | **mirrored** | `Extension` wrapper + `verify_needs_extensions`. `load_extension` landed on `SphinxApp` (**H4b**, done) |
 | `registry.py` | `registry` | P2 | **done** | source-suffix/parser, transforms/post-transforms, CSS/JS/static assets, LaTeX packages, HTML themes, `add_builder`/`add_domain`/`add_translator`/`add_html_math_renderer` |
-| `versioning.py` | `versioning` | P2 | **done** | `VERSIONING_RATIO`, `levenshtein_distance`, `get_ratio`, `add_uids`, `merge_doctrees`, `VersionableNode`, `apply_uid_transform`, `UID_TRANSFORM_PRIORITY = 880`. **Gap:** not invoked from a read phase yet — `docutilsrs::doctree::Node` has no `uid`/`VersionableNode` impl (→ **H8**) |
+| `versioning.py` | `versioning` | P2 | **partial** | `VERSIONING_RATIO`, `levenshtein_distance`, `get_ratio`, `add_uids`, `merge_doctrees`, `VersionableNode`, and `apply_uid_transform` are unit-tested. **Gap:** not invoked from a read phase; `docutilsrs::doctree::Node` has no `uid`/`VersionableNode` impl. Track integration separately as **H8e**; algorithm tests are not a substitute for BuildEnvironment reread tests |
 | `config.py` | `config` | P2 | **mirrored** | `SphinxConfig`, 50+ built-in option registry, `ConfigVal`, `RebuildKind`, `ConfigOpt`, `convert_overrides`, alias sync (`master_doc`↔`root_doc`, `copyright`↔`project_copyright`), typed accessors, `py_read_conf_py` |
 | `util/*` | `util_*` | P2 | **mirrored** | `util_matching`, `util_console` (22 ANSI codes), `util_rst` (incl. `default_role`, **H1d**), `util_osutil`, `util_uri`, `util_lines`, `util_docstrings`. **Accepted deviation:** native `rst_escape` is the hardened sanitizer from `util_strypes` (all ASCII punctuation, controls, and indentation), rather than Sphinx's narrower symbol-only escape. |
 | `locale.py` | `locale` | P2 | **done** | `PoCatalog` (incl. `#, fuzzy` handling and header capture), `Translator`, `TranslatorRegistry`, `init`, `init_chain`, `init_console`, `get_translation`, `tr`, `tr_console`, `tr!`/`tr_c!`, `admonition_labels`. **Extension:** `CATALOG_LOOKUP_ORDER = ["sphinxdocrs", "sphinx"]` — `tr`/`tr_console` walk the chain, first hit wins |
 | `util/i18n.py` | `intl` | P2 | **done** | `CatalogInfo` (incl. `write_mo`), `CatalogRepository`, `docname_to_domain`, `DATE_FORMAT_MAPPINGS`, `split_date_format`, `ustrftime_to_babel`, `babel_format_date`, `format_date`, `encode_mo` / `decode_mo`. **Accepted deviations:** CLDR data limited to `en`/`de`/`ja` (others fall back to `en`, as upstream does for unknown locales); MO output is singular-only with an empty hash table; `.po` files are decoded as UTF-8 |
-| `roles.py` | `roles` | P3 | **partial** | pure-algorithm subset: `GENERIC_DOCROLES`, `SPECIFIC_DOCROLES`, `is_builtin_role`, `format_rfc_target`, `parse_emphasized_literal`, `XRefRoleConfig`, `DefaultRoleConfig`. **Gap:** role `run()` execution (→ **H5b**) |
-| `directives/` | `docutilsrs::plugins` + parser dispatch | P3 | **partial** | native registry now runs before built-ins; callable `app.add_directive` handlers return replacement RST. Full docutils Directive class/options/node execution remains (→ **H5a**) |
-| `domains/` | `domains` | P3 | **mirrored** ✅ | `std`/`rst`/`py`/`js` domain data plus Rust/Lean source objects, language-aware xrefs, aliases, ambiguity handling, and search metadata are implemented (**H3**, **H14**); Lean remains syntax-level |
-| `environment/` | `environment` | P3 | **mirrored** ✅ | `BuildEnvironment`: `find_files` (**H2a**), doctree store `parse_doc`/`store_doctree`/`get_doctree`/`has_stored_doctree` (**H2b**), `read_all` read phase (**H2c**), `get_and_resolve_doctree` (**H2e**), `check_consistency` (**H2f**). **Gap:** `resolve_references`, `domains` (→ **H3**) |
-| `builders/` | `builders` | P3 | **partial** | `Builder` trait + `HtmlBuilder`, `LatexBuilder`, `ManpageBuilder`, `LinkcheckBuilder`, `JsonBuilder`, `TextBuilder`, `XmlBuilder`, `PseudoxmlBuilder` (**H7a**, done), `DirhtmlBuilder`, `SinglehtmlBuilder` (**H7b**, done), `GettextBuilder` (**H7c**, done), `ChangesBuilder`, EPUB3 project packaging, and project-output `TexinfoBuilder` (**H7d**, partial), all dispatched by `SphinxApp`. **Gap:** Texinfo body markup/node/menu parity and real HTML body/navigation/content parity. `doctest`/`coverage`/`qthelp`/`devhelp`/`htmlhelp`/`applehelp` are **keep-python** (**H7e**, decided) |
-| `application.py` | `application` | P3 | **partial** | `SphinxApp`: path validation, config, registry, env, extension loading, native events, `read()` (**H2**: `find_files` + `read_all`), and `build()` (`&mut self`, two-phase). **Gaps:** parallel build, incremental rebuild, and full i18n (→ **H4**, **H8**) |
-| `theming.py` | `theme`, `theme_static`, `theme_render` | P3 | **mirrored** ✅ | self-contained `sphinxdocrs_basic` theme + real third-party theme inheritance (`alabaster`/`basic`) rendered through `jinja2rs`; full per-page context (`pathto`/`hasdoc`/`toctree()`/`toc`/relbar/sidebars/`html_context`/`html-page-context`) (**H6**, done). **Accepted deviation:** `theme.conf`/`theme.toml` inheritance-chain parsing still goes through an embedded PyO3 bootstrap rather than pure Rust (**H6a**) |
+| `roles.py` | `roles` | P3 | **partial** | pure-algorithm helpers plus structural xref parsing/resolution for supported domains (**H5b/H5c**). `PyAppFacade.add_role` is still a no-op, so Python extensions cannot register roles through `setup(app)`. Remaining role classes and extension registration are mapped under H5 |
+| `directives/` | `docutilsrs::plugins` + parser dispatch | P3 | **partial** | native plugin registries and built-in directive handlers exist, but `PyAppFacade.add_directive` is still a no-op. The app-facing Python extension registration path, complete Docutils state-machine semantics, returned-node fidelity, and per-directive parity remain open (**H4c/H5a**) |
+| `domains/` | `domains` | P3 | **mirrored** ✅ | `std`/`rst`/`py`/`js` domain data plus Rust/Lean source objects, language-aware xrefs, aliases, ambiguity handling, and search metadata are implemented (**H3**, **H14**). C/C++ have selected native object/alias/xref support; full C/C++ declaration grammars are an active native port under **H3f**, gated by **H11**. Lean remains syntax-level |
+| `environment/` | `environment` | P3 | **mirrored** ✅ | `BuildEnvironment`: `find_files` (**H2a**), doctree store and read phase (**H2b/H2c**), incremental reads and persistence (**H8a/H8b**), in-place `PendingXref` resolution and cached intersphinx fallback for supported roles (**H5b/H5c**), domains and consistency checks (**H3/H2f**). **Gaps:** full `missing-reference` event behavior, remaining directive/role coverage, and `numfig`/multi-section numbering (**H5**) |
+| `builders/` | `builders` | P3 | **partial** | `Builder` trait plus native HTML-family, text/XML, gettext, changes, EPUB, and Texinfo builders are dispatched by `SphinxApp`. **Gaps:** Texinfo body/menu parity and strict HTML parity (**H7d/H11**); native QtHelp/Devhelp/HTMLHelp/AppleHelp metadata writers are planned (**H7f**). `doctest`/`coverage` remain **keep-python** (**H7e**) because they execute Python tests or introspect live Python objects |
+| `application.py` | `application` | P3 | **partial** | `SphinxApp`: path validation, config, registry, env, extension loading, native events, two-phase `read()`/`build()`, incremental rereads and persistence (**H8a/H8b**). **Gaps:** parallel read/write (**H8d**) and full Sphinx i18n lifecycle. The i18n test sources are mapped in Gap Clusters, but its scope and H-item owner still need an explicit decision |
+| `theming.py` | `theme`, `theme_static`, `theme_render` | P3 | **mirrored** ✅ | self-contained `sphinxdocrs_basic` theme + real third-party theme inheritance (`alabaster`/`basic`) rendered through `jinja2rs`; full per-page context (**H6**, done). Theme metadata parsing currently uses a PyO3 bootstrap; native parsing of local `theme.conf`/`theme.toml` files is planned under **H6d**, while installed-distribution discovery may retain the Python bridge |
 | `search/` | `search` | P3 | **done** | `SearchIndex`, `split_words`, `feed`, `to_json`, Snowball stemming for all 15 `sphinx.search` languages (**H1f**, via `stemmer.rs`). **Accepted deviation:** `rust_stemmers`' Dutch algorithm is the legacy `dutch_porter` Snowball revision, not the one `snowballstemmer.stemmer('dutch')` resolves to — patched via built-in `ParityOverrides` for Sphinx's own Dutch stopword vocabulary; broader vocabularies may need project-supplied overrides. `objects`/`objtypes`/`objnames`/`indexentries` now populated from domain data (**H3d**) — see the accepted deviations noted on that row in §3 |
 | `ext/autodoc/` | `autodoc` | P3 | **mirrored** ✅ | Python `document_module`/`document_module_auto`/`render_function`/`render_class` with a PyO3 runtime-import bridge and `ruff_python_parser` static fallback, option handling, type hints, decorators, `__all__`, and `autodoc_mock_imports` (**H9**, done). Source-neutral Rust/Lean autodoc renderers and CLI are implemented under **H14**. **Accepted Python deviations:** `:inherited-members:` parsed but not expanded; overload sets render only the last definition; `autodoc_typehints="description"` treated as `"signature"`. **Accepted source deviations:** Lean syntax-only extraction; mismatched rustdoc JSON schemas fail explicitly |
-| `ext/intersphinx/` | `intersphinx` | P3 | **partial** | `fetch_inventories`, `InvCache`, `Inventory` / `InventoryItem` / `InventoryError` (v1 + v2 `loads`, `load_file`), `dumps`. **Gap:** xref fallback — the parsed inventories are not consulted during reference resolution (→ **H5c**) |
+| `ext/intersphinx/` | `intersphinx` | P3 | **partial** | `fetch_inventories`, `InvCache`, `Inventory` / `InventoryItem` / `InventoryError` (v1 + v2 `loads`, `load_file`), `dumps`, and cached inventory xref fallback for covered roles (**H5c**). **Gap:** complete upstream missing-reference hook, cache, domain, and warning parity; see the H5c test map |
 | `highlighting.py` | — | P3 | **partial** | `docutilsrs` code/code-block/sourcecode paths use native `pygmentsrs` with Python fallback; `automodule` output now enters that path; Sphinx aliases (`py`/`py3`/`python3`/`default`/`pycon3`), Python-console detection, and `guess` fallback are covered. Lexer-error logging, relaxed retry, and location-rich diagnostics remain (→ **H10**) |
+| `ext/autosummary/` | `autogen` + environment resolution | C4/P3 | **partial** | Native `sphinx-autogen-rs` stub generation is implemented; registered Python-domain autosummary entries now render linked names, signatures, and summaries (**Dec 8**, `environment.rs`, `tests/domains_py.rs`). Broader upstream summary, import, member-selection, and template behavior remains to be mapped and tested |
 | `sphinxcontrib.bibtex` (new port) | `extensions::bibtex` + `sphinxdocrs.bibtex` | P3 | **partial** | Native BibTeX parsing, CSL formatting, 29 native cite/footcite roles, local Oxigraph/OxiRS enrichment, standalone exports, and opt-in DocIndex JSON/HDT contribution; packaged Python adapter provides basic parser-backed roles/directives. **Gaps:** shared Python/CSL semantics and remaining upstream role/directive/filter/builder parity (**H15g**) |
-| `pycode/` | — | P3 | **keep-python** | superseded by `autodoc.rs` + `ruff_python_ast` |
-| `ext/*` (other) | — | P3 | **keep-python** | loaded through the `Extension` registry |
+| `pycode/` | `autodoc` static analysis | P3 | **superseded** | The separate `sphinx.pycode` module is not a port target; its supported static-Python analysis behavior is supplied by `autodoc.rs`/`ruff_python_ast`. Keep the `test_pycode` cases mapped to the native autodoc contract |
+| `ext/*` (other) | per-extension | P3 | **keep-python** | Retain Python fallback for arbitrary third-party extensions, but do not treat this wildcard as a permanent decision for every built-in. Evaluate each built-in extension against the native parser/domain/builder surfaces and record a dedicated port or keep-Python rationale |
 | *(new, no upstream analogue)* | `scan` | — | **done** | `scan_requirements`, `collect_packages`, stdlib detection — probes `conf.py` extension imports |
 | *(new)* | `assets` | — | **done** | `SriAlgo`, SRI hashing, `fetch_and_cache`, `fetch_with_integrity` |
 
@@ -606,9 +648,10 @@ already does.
 
 ## 6. Upstream test triage
 
-Tagged from `src/sphinx/tests/`, with LSP-derived API and test function counts
-from `sphinx-source-status --compare-tests`
-(see [SPHINX_LSP_API_TEST_COMPARISON.md](SPHINX_LSP_API_TEST_COMPARISON.md)).
+Tagged from `src/sphinx/tests/`. The API and test-function counts below are
+the historical 2026-10-24 LSP comparison, not live coverage data; regenerate
+them with `sphinx-source-status --compare-tests` before using the counts for
+prioritization (see [SPHINX_LSP_API_TEST_COMPARISON.md](SPHINX_LSP_API_TEST_COMPARISON.md)).
 
 | test file / group | subsystem | tier | sphinx API (`fn`/`cls`) | sphinxdocrs API (`fn`/`type`) | sphinx test fns | sphinxdocrs test fns | status |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- |
@@ -618,28 +661,36 @@ from `sphinx-source-status --compare-tests`
 | `test_addnodes.py` | addnodes | P1 | 17 / 51 | 10 / 46 | 1 | 45 | **mirrored** — `tests/addnodes.rs` + inline tests |
 | *(no upstream file)*, `test_extensions/` | extension & registry | P2 | 43 / 2 | 97 / 31 | 82 | 141 | **done** — `tests/registry.rs`, `tests/scan_requirements.rs`, `tests/test_sphinxdocrs_extension.py`, `tests/test_sphinxdocrs_hybrid.py`, `app_facade.rs` inline tests |
 | `test_config/` | config | P2 | 48 / 4 | 87 / 13 | 53 | 65 | **mirrored** — `tests/config.rs` + `config.rs` inline tests |
-| `test_versioning.py` | versioning | P2 | 6 / 1 | 9 / 1 | 10 | 52 | **done** — `tests/versioning.rs` + inline tests |
+| `test_versioning.py` | versioning | P2 | 6 / 1 | 9 / 1 | 10 | 52 | **partial** — algorithms are covered by `tests/versioning.rs`; port an environment-level first-read/reread/persistence fixture for H8e |
 | `test_util/` | util | P2 | 502 / 89 | 135 / 23 | 191 | 266 | **mirrored** — `tests/util_rst_osutil.rs`, `tests/util_extra.rs`, `tests/assets.rs`, `tests/test_sphinxdocrs_util_{console,matching}.py` + inline tests |
-| `test_intl/` | intl / locale | P3 | 26 / 1 | 57 / 14 | 68 | 83 | **mirrored** — `tests/locale.rs`, `tests/intl.rs` + inline unit tests |
+| `test_intl/` | intl / locale | P3 | 26 / 1 | 57 / 14 | 68 | 83 | **mirrored** — `tests/locale.rs`, `tests/intl.rs` + inline unit tests; Sphinx read/build translation lifecycle and catalog writer parity still need an explicit integration gate |
 | `test_quickstart.py` | quickstart | C1 | 20 / 2 | 34 / 14 | 10 | 52 | **mirrored** — `tests/quickstart.rs`, `tests/quickstart_cli.rs` + inline tests |
 | `test_extensions/test_ext_apidoc.py` | apidoc | C3 | 24 / 2 | 42 / 14 | 28 | 37 | **mirrored** — `tests/apidoc.rs` + `apidoc/generate.rs` inline tests |
-| `test_ext_autosummary/` | autogen | C4 | 50 / 10 | 21 / 7 | 30 | 56 | **done** — `tests/autogen.rs` + `autogen/generate.rs` inline tests |
+| `test_ext_autosummary/` | autogen + autosummary rendering | C4/P3 | 50 / 10 | 21 / 7 | 30 | 56* | **partial** — native stub generation is covered by `tests/autogen.rs`; entry resolution/rendering has one focused regression in `tests/domains_py.rs::autosummary_entries_link_registered_python_objects`. Port the remaining upstream summary, import, member-selection, and template cases |
 | `test_command_line.py`, `test__cli/` | build & cli | C2/P3 | 51 / 2 | 66 / 33 | 12 | 116 | **partial** — `tests/build.rs`, `tests/cli_bins.rs`, `tests/cli_tests/test_sphinx_cli.py`; arg/make-mode native |
 | `test_application.py` | application | P3 | 85 / 2 | 17 / 10 | 8 | 44 | **partial** — `tests/application.rs` + `application.rs` inline tests |
-| `test_builders/`, `test_writers/` | builders & writers | P3 | 1,323 / 82 | 219 / 67 | 309 | 401 | **partial** — `tests/builders*.rs` (12 files), `tests/linkcheck_wiremock.rs`, `tests/myst_bridge.rs`, `tests/otherdocs.rs`, `tests/parity.rs`, `tests/snapshot.rs` + inline builder tests; `tests/builders.rs` covers Sphinx HTML5 inline literals and citation lists |
+| `test_builders/`, `test_writers/` | builders & writers | P3 | 1,323 / 82 | 219 / 67 | 309 | 401 | **partial** — `tests/builders*.rs`, `tests/linkcheck_wiremock.rs`, `tests/myst_bridge.rs`, `tests/otherdocs.rs`, `tests/parity.rs`, `tests/snapshot.rs` + inline builder tests; add `tests/builders_help.rs` for planned H7f metadata writers |
 | `test_environment/` | environment & toctree | P3 | 132 / 12 | 113 / 11 | 28 | 198 | **mirrored** ✅ — `tests/environment.rs`, `tests/toctree.rs`, `tests/genindex.rs`, `tests/incremental.rs` + inline tests |
 | `test_roles.py`, `test_directives/`, `test_markup/` | roles & directives | P3 | 81 / 44 | 7 / 5 | 98 | 46 | **partial** — `tests/roles.rs` + `roles.rs` inline tests (directive/role parser dispatch also covered in `docutilsrs`) |
-| `test_domains/` | domains & source_docs (LSP/H14) | P3 | 1,431 / 255 | 331 / 116 | 209 | 192 | **partial** — `std`/`rst`/`py`/`js` (`tests/domains_{std,rst,py,js}.rs`) + Rust/Lean `source_docs`/LSP (`source_docs.rs`, `lsp_backend.rs`, `embedded_lsp.rs`); `c`/`cpp` **keep-python** (**H3f**) |
+| `test_domains/` | domains & source_docs (LSP/H14) | P3 | 1,431 / 255 | 331 / 116 | 209 | 192* | **partial** — `std`/`rst`/`py`/`js` plus structural pending-xref resolution and cached intersphinx cases are covered by native suites; Rust/Lean source docs have H14 fixtures. Extend `tests/domains_c_cpp.rs` with the full C/C++ grammar from `test_domain_c.py` and `test_domain_cpp.py` under H3f, then close their strict H11 page gaps |
 | `test_theming/` | theming | P3 | 26 / 3 | 70 / 32 | 16 | 52 | **mirrored** — inline `theme.rs`/`theme_render.rs`/`theme_static.rs` unit tests + `tests/builders.rs` and `tests/otherdocs.rs` |
 | `test_search.py` | search & stemming | P3 | 80 / 26 | 43 / 9 | 15 | 33 | **done** — `tests/stemmer_parity.rs` (**H1f**), `tests/search_objects.rs` (**H3d**) + `search.rs`/`stemmer.rs` inline tests |
-| `test_ext_autodoc/`, `test_pycode/` | autodoc & pycode | P3 | 420 / 59 | 99 / 37 | 262 | 47 | **partial** — `tests/autodoc_cli.rs` + `autodoc.rs`/`autodoc_runtime.rs` inline tests (**H9**, **H14**); `pycode` **keep-python** |
-| `test_ext_intersphinx/`, `test_util_inventory.py` | intersphinx | P3 | 44 / 6 | 18 / 6 | 34 | 35 | **partial** — `tests/intersphinx.rs` + `intersphinx.rs` inline tests |
+| `test_ext_autodoc/`, `test_pycode/` | autodoc & pycode | P3 | 420 / 59 | 99 / 37 | 262 | 47 | **partial** — `tests/autodoc_cli.rs` + `autodoc.rs`/`autodoc_runtime.rs` inline tests (**H9**, **H14**); `test_pycode` behavior maps to the native autodoc/static-analysis contract, not a separate keep-Python module |
+| `test_ext_intersphinx/`, `test_util_inventory.py` | intersphinx | P3 | 44 / 6 | 18 / 6 | 34 | 35 | **partial** — inventory parsing/cache and selected cached-xref fallback are covered by `tests/intersphinx.rs` and `environment.rs`; port missing-reference event, domain, and cache-warning parity cases |
 | `test_highlighting.py`, `test_transforms/`, other `test_ext_*` | highlighting, transforms & other ext | P3 | 364 / 82 | 10 / 0 | 91 | 1 | **partial / keep-python** — highlighting via `docutilsrs`/`pygmentsrs`; other `test_ext_*` run against vendored sphinx |
 | `js/` | search JS | — | — | — | — | — | external |
+
+`*` The Rust test-function counts are stale because of changes after the
+2026-10-24 report, including the Dec 8 autosummary regression. Recompute the
+comparison rather than editing only the affected count.
 
 ---
 
 ## 7. Rust-side test suites
+
+The test-function counts below are from the historical 2026-10-24 LSP
+snapshot; they are not current totals. Regenerate the API/test comparison
+before using counts as a progress metric.
 
 | suite | test fns (LSP) | scope |
 | --- | ---: | --- |
@@ -658,6 +709,7 @@ from `sphinx-source-status --compare-tests`
 | `tests/domains_rst.rs` | 8 | **H3c**: `rst:directive`/`rst:role` object registration and `:rst:dir:`/`:rst:role:` xref resolution across documents, unresolved-target warning |
 | `tests/domains_py.rs` | 11 | **H3b**: `py:module`/`function`/`class`/`method` registration with nesting, `:py:func:`/`:py:meth:` xref resolution incl. `~`-shortening, unresolved-target warning, stale-entry clearing on re-read |
 | `tests/domains_js.rs` | 8 | **H3e**: `js:module`/`function`/`class`/`method` registration with nesting, `:js:func:` xref resolution, unresolved-target warning |
+| `tests/domains_c_cpp.rs` | — | **H3f** selected native C/C++ object/xref cases; extend with upstream declaration grammar, diagnostics, intersphinx, and rendered-signature fixtures |
 | `tests/toctree.rs` | 8 | **H5d**: nested toctree resolution via `read_all`, docname-not-in-any-toctree cross-check against `check_consistency`, `:numbered:` chapter-number assignment order |
 | `tests/genindex.rs` | 11 | **H5e**: `.. index::`-driven genindex grouping/sorting, `py-modindex` module grouping, stale-entry clearing on re-read |
 | `tests/search_objects.rs`, `tests/stemmer_parity.rs` | 12 | **H1f**/**H3d**: Snowball stemmer parity, `domain_objects()` aggregation across domains, `SearchIndex`'s `objects`/`objtypes`/`objnames`/`indexentries` populated end-to-end |
@@ -774,9 +826,9 @@ No new subsystem needed; each item closes a named gap on its own.
 | --- | --- | --- |
 | **H2a** ✅ | `BuildEnvironment::find_files(config)` | folds `Project::discover` into `BuildEnvironment::find_files`; populates `project.docnames` + `project.docname_to_path`; honours `exclude_patterns` / `include_patterns` (new `SphinxConfig::include_patterns()` accessor, default `["**"]`) plus `PROJECT_EXCLUDE_PATHS` |
 | **H2b** ✅ | Doctree store | `BuildEnvironment::parse_doc(docname) -> Doctree` via `docutilsrs::parse_rst_with_source`; `store_doctree` / `get_doctree` / `has_stored_doctree` persist to `doctreedir/<docname>.doctree` using a new `Doctree::to_bytes`/`from_bytes` serde-json codec (`docutilsrs::doctree`) |
-| **H2c** ✅ | Read phase | `BuildEnvironment::read_all()`: for every discovered doc — parse, extract + record the promoted title, scan `.. toctree::` / `.. include::` directives and call `note_toctree` / `note_dependency`, `store_doctree`, `record_doc_read`. **Accepted deviation:** toctree/include scanning uses a text-level heuristic (`scan_toctree_entries` / `scan_include_entries`) since `docutilsrs`'s parser has no structural toctree node yet — real AST-based scanning deferred to **H3a** (domains). **Accepted deviation:** `apply_uid_transform` is not yet invoked here (`docutilsrs::doctree::Node` has no `uid` field / `VersionableNode` impl) — deferred to **H8** (incremental rebuild) to avoid a wide blast radius across `doctree.rs`/`parser.rs`/`html5.rs` |
+| **H2c** ✅ | Read phase | `BuildEnvironment::read_all()`: for every discovered doc — parse, extract + record the promoted title, scan `.. toctree::` / `.. include::` directives and call `note_toctree` / `note_dependency`, `store_doctree`, `record_doc_read`. **Accepted deviation:** toctree/include scanning uses a text-level heuristic (`scan_toctree_entries` / `scan_include_entries`) since `docutilsrs`'s parser has no structural toctree node yet — real AST-based scanning deferred to **H3a** (domains). **Open H8e:** `apply_uid_transform` is not invoked here; `docutilsrs::doctree::Node` has no `uid` field / `VersionableNode` impl |
 | **H2d** ✅ | Write phase | `Builder` trait gained `write_doc(docname, doctree, outdir)` (default: not-implemented error); `HtmlBuilder` overrides it via `build_doc_themed_from_tree` and `build_all` now prefers `env.get_and_resolve_doctree(docname)` when available, falling back to parsing from source otherwise (byte-identical output either way, confirmed by `build_all_two_phase_matches_single_phase_output` and `build_all_prefers_stored_doctree_over_reparsing_source`). `SphinxApp::build` is now `&mut self` and calls a new `SphinxApp::read()` (→ `env.find_files()` + `env.read_all()`) at the top |
-| **H2e** ✅ | `get_and_resolve_doctree` | currently delegates to `get_doctree` (no stored doctree is mutated). **Accepted deviation:** post-read transforms (references resolution, UID versioning) deferred to **H3**/**H5**/**H8** |
+| **H2e** ✅ | `get_and_resolve_doctree` | currently delegates to `get_doctree`; builders perform supported reference resolution before rendering through H5's `resolve_xref_nodes`. The API does not yet own all post-read transforms. UID versioning remains open under **H8e** |
 | **H2f** ✅ | `check_consistency` | returns `"{docname}: document isn't included in any toctree"` for every discovered doc outside `root_doc` and the union of `toctree_includes`, mirroring upstream message text |
 
 **Gate:** ✅ met — `tests/environment.rs` grew a new H2 read-phase test
@@ -789,8 +841,9 @@ proving `build_all` renders the stored doctree rather than re-parsing.
 The full existing `sphinxdocrs`/`docutilsrs` suites (`cargo test`) and
 `cargo clippy --all-targets -- -D warnings` are clean.
 
-**Closes:** `environment/` → **mirrored** except `resolve_references` and
-`domains`. **Unblocks:** H3, H4, H6, H7, H8.
+**Closes:** the H2 read/store/write pipeline. Domain registration and
+supported xref resolution landed later under H3/H5; UID-based doctree
+versioning remains open under H8e. **Unblocks:** H3, H4, H6, H7, H8.
 
 ### Tier H3 — domains
 
@@ -801,13 +854,58 @@ types, directives, roles, and index.
 | id | domain | notes |
 | --- | --- | --- |
 | **H3a** | ✅ `std` | labels/anonlabels (`:ref:`/`:numref:`/`:keyword:`), `:doc:`, glossary terms (`:term:`) — the three virtual `genindex`/`modindex`/`search` labels are seeded but their pages aren't generated yet. **Deferred**: `:option:`/`progoptions` (needs `.. program::` context), `:token:`/`productionlist`, citations, `numfig`-aware `:numref:` titles (→ **H5d**) |
-| **H3b** | ✅ `py` | `py:module`/`currentmodule`/`currentclass`/`function`/`class`/`method`/`classmethod`/`staticmethod`/`attribute`/`property`/`data`/`exception` object registration with indentation-tracked module/class nesting; `:py:func:`/`class`/`meth`/`classmethod`/`staticmethod`/`attr`/`data`/`exc`/`mod`/`obj` xref resolution incl. `~`-shortening and a leading-`.` relative-suffix lookup. Signatures are parsed with `ruff_python_parser` (`domains/py_sig.rs`), not hand-rolled paren splitting. **Deferred**: overload sets, type-hint cross-linking, multi-module index merge semantics |
+| **H3b** | ✅ `py` | `py:module`/`currentmodule`/`currentclass`/`function`/`class`/`method`/`classmethod`/`staticmethod`/`attribute`/`property`/`data`/`exception` object registration with indentation-tracked module/class nesting; `:py:func:`/`class`/`meth`/`classmethod`/`staticmethod`/`attr`/`data`/`exc`/`mod`/`obj` xref resolution incl. `~`-shortening and a leading-`.` relative-suffix lookup. Signatures are parsed with `ruff_python_parser` (`domains/py_sig.rs`), not hand-rolled paren splitting. Selected canonical type aliases and typed parameter docfields resolve through inventories (**H11.2e**); broader type-hint cross-linking, overload sets, and multi-module index merge semantics remain deferred |
 | **H3c** | ✅ `rst` | `rst:directive` / `rst:directive:option` / `rst:role` object descriptions + xref resolution; nested directive-option aliases register under qualified owner names and resolve through `:rst:dir:` |
 | **H3d** | ✅ search objects | `BuildEnvironment::domain_objects()` aggregates every domain's `get_objects()`; `search.rs`'s `objects`/`objtypes`/`objnames` now mirror `IndexBuilder.get_objects`'s schema (prefix-grouped `[docindex, typeindex, priority, shortanchor, name]` tuples), and `indexentries` is populated from a new `.. index::` scanner (`domains/scan.rs::scan_index_entries`, `env.indexentries`). **Accepted deviation**: every object is treated as default priority (`0`) since `ObjectEntry` doesn't carry per-object priority, and `objnames`' human-readable type name is just the raw `objtype` string rather than a localized display name |
 | **H3e** | ✅ `js` | `js:module`/`function`/`class`/`method`/`attribute`/`data`, reusing the same nesting scanner as `py` but with a manual (non-`ruff`) paren-balance signature splitter (`domains/js_domain.rs`) since JS isn't Python; `:js:func:`/`class`/`meth`/`attr`/`data`/`mod` xref resolution. No `currentclass`-equivalent directive, matching upstream's smaller `js` domain surface |
-| **H3f** | ❌ `c` / `cpp` — **keep-python decision** | Upstream `sphinx.domains.{c,cpp}` are real declaration-grammar parsers (thousands of combined lines: template arguments, operator overloads, `noexcept`/`constexpr` qualifiers, overload sets, ...) with no "one directive line → one signature" shortcut the text-scan pattern the other domains use relies on. Porting cost is disproportionate without a concrete downstream project needing C/C++ domain support. **Decision**: stay on the Python bridge indefinitely; reopen as its own dedicated H-tier item if a real doc tree requires it |
+| **H3f** | ⚠ **partial; native port active** | `c_domain.rs`, `cpp_domain.rs`, and environment alias/xref paths cover selected objects and references. Complete the C and C++ declaration grammars natively; no Python-domain fallback counts as native H3f completion. The port is required by H11's strict Sphinx-doc parity gate |
 | **H3g** | deferred → **H14** `rust` | Rust declarations, `::` paths, reexports, impl members, rustdoc links, and rendered documentation require semantic source data; do not extend the generic text scanner as the primary analyzer |
 | **H3h** | deferred → **H14** `lean` | Lean namespaces, theorem/type declarations, notation, and declaration comments require a tree-sitter parse; use Arborium rather than line-oriented matching |
+
+#### H3f native C/C++ domain port
+
+Replace the previous keep-Python decision with a staged native parser and
+domain implementation. `c_domain.rs` and `cpp_domain.rs` remain the native
+owners; use upstream Sphinx only as the test oracle. Do not satisfy the native
+builder gate by silently delegating C/C++ documents to Python or by treating
+unknown declarations as successful text scans.
+
+1. **Freeze the contracts and fixture map.** Port grammar and object
+   expectations from `src/sphinx/tests/test_domains/test_domain_c.py` and
+   `test_domain_cpp.py` into `tests/domains_c_cpp.rs`. Keep AST/signature
+   parsing fixtures separate from BuildEnvironment and rendered-output tests.
+2. **Finish C declarations.** Cover fundamentals, expressions, types,
+   macros, members, functions, nested names, structs/unions/enums,
+   anonymous declarations, initializers, attributes, and C-specific roles.
+   Preserve canonical names, target IDs, overload/duplicate diagnostics,
+   source order, and signature text.
+3. **Finish C++ declarations.** Add structured parsing for qualified and
+   nested names, type/class/concept/member/function declarations, overloads,
+   operators, templates and template arguments, placeholder types,
+   requires-clauses, initializers, and attributes. Keep parsing/tokenization
+   independent from xref resolution; do not extend the existing line scanner
+   to approximate nested C++ grammar.
+4. **Wire domain behavior.** Register and clear declarations on reread;
+   implement object lookup, ambiguity and duplicate handling, roles and
+   cross-references, intersphinx fallback, indexes/search metadata, and
+   deterministic HTML/text signature rendering.
+5. **Close parity incrementally.** Add feature-gated Python/Rust fixture
+   comparisons for doctree/object records and rendered signatures, then
+   close the `usage/domains/c.html` and `usage/domains/cpp.html` gaps through
+   H11. Do not relax semantic thresholds or page coverage.
+
+**Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
+`test_domain_c_build_*`/`test_domain_c_parse_*` cases in
+`test_domain_c.py`, including xrefs, intersphinx, duplicate declarations,
+roles, and signature line wrapping. For C++, port the corresponding
+`test_domain_cpp_ast_*` groups (especially operators, nested names, templates,
+template arguments, concepts, and xref parsing), `test_domain_cpp_build_*`
+and parse tests, intersphinx, overload lookup, and the HTML/text signature
+line-length cases. Extend `tests/domains_c_cpp.rs` with parser/domain cases
+and add a feature-gated C/C++ output-parity target if the current fixture
+target cannot express the upstream matrix. H3f is complete only when both
+upstream suites' in-scope cases are mapped to native tests and the strict
+whole-doc comparator has no C/C++-owned gaps.
 
 Design note: define
 `trait Domain { fn name(); fn resolve_xref(..); fn get_objects(..); fn merge_domaindata(..); }`
@@ -830,10 +928,9 @@ fixed, small domain set). `domaindata` (the generic string map) is left
 unused by all four domains, which prefer typed storage; it remains
 available for domains that want it.
 
-**Accepted deviation:** `docutilsrs`'s parser has no structural
-directive registry (`glossary`, `rst:directive`, `py:function`, ...) and
-doesn't emit a `pending_xref` node for cross-reference roles, so domain
-data is recovered with a text-level scan of the RST source
+**Accepted deviation:** `docutilsrs`'s parser still has no complete structural
+directive registry (`glossary`, `rst:directive`, `py:function`, ...), so much
+domain-object data is recovered with a text-level scan of the RST source
 (`src/domains/scan.rs`: `scan_labels`, `scan_glossary_terms`,
 `scan_rst_domain_objects`, `scan_xref_roles`, `scan_index_entries`, and
 the generalized `scan_domain_objects` indentation-nesting scanner shared
@@ -841,9 +938,11 @@ by `py`/`js`), mirroring the precedent `environment::scan_toctree_entries`
 set for **H2c**. `BuildEnvironment` runs these scanners for every
 document during `read_all` (via `note_domain_data`, which also calls
 `Domain::clear_doc` first so re-reading a changed document doesn't
-accumulate stale entries). Real AST-based directive/role nodes are
-deferred until `docutilsrs` grows a structural registry — tracked as the
-outstanding half of **H5a**/**H5b**.
+accumulate stale entries). The parser now emits structural `PendingXref`
+nodes for supported cross-reference roles, and the environment resolves
+those nodes in place; do not describe all role handling as text-scan-only.
+Remaining structural directive and role semantics are tracked under
+**H5a**/**H5b**.
 
 **Gate:** `tests/domains_std.rs`, `tests/domains_rst.rs`,
 `tests/domains_py.rs`, `tests/domains_js.rs`, and `tests/search_objects.rs`
@@ -860,9 +959,9 @@ labels/terms/objects/index-entries.
 
 | id | task | detail |
 | --- | --- | --- |
-| **H4a** ✅ | Own an `EventManager` on `SphinxApp` and emit the core events in upstream order | New `app_events::AppEventManager` (pure Rust, `Rc<RefCell<_>>`-shared as `SharedEvents` — not the PyO3-facing `events::EventManager`, which stays Python-callable-only for the hybrid bridge). `SphinxApp::build` emits `config-inited` → `builder-inited`, then `read()` emits `env-get-outdated` → `env-before-read-docs` → (per doc) `source-read`/`doctree-read` via `BuildEnvironment::read_docs` → `env-updated` → `env-check-consistency`, then `build()` emits `build-finished` after the builder runs. **Accepted deviation:** `doctree-resolved`/`html-page-context` are known event names but not yet emitted (no per-document write-phase hook exists until **H5**/**H6**); listener dispatch has no `allowed_exceptions`/`ExtensionError` wrapping. `env-get-outdated` now reports real added/changed/removed sets (**H8a**, fixed in a follow-up session) instead of always-empty lists |
+| **H4a** ✅ | Own an `EventManager` on `SphinxApp` and emit the core events in upstream order | New `app_events::AppEventManager` (pure Rust, `Rc<RefCell<_>>`-shared as `SharedEvents` — not the PyO3-facing `events::EventManager`, which stays Python-callable-only for the hybrid bridge). `SphinxApp::build` emits `config-inited` → `builder-inited`, then `read()` emits `env-get-outdated` → `env-before-read-docs` → (per doc) `source-read`/`doctree-read` via `BuildEnvironment::read_docs` → `env-updated` → `env-check-consistency`, then `build()` emits `build-finished` after the builder runs. **Accepted deviation:** `html-page-context` is emitted per HTML page under **H6c**; `doctree-resolved` still lacks a universal post-read hook. Listener dispatch has no `allowed_exceptions`/`ExtensionError` wrapping. `env-get-outdated` now reports real added/changed/removed sets (**H8a**, fixed in a follow-up session) instead of always-empty lists |
 | **H4b** ✅ | `load_extension`: import a Python extension module through PyO3, call `setup(app)`, capture the returned metadata into `Extension`, honour `needs_extensions` | `SphinxApp::new` now auto-loads every entry in `conf.py`'s `extensions = [...]` list (via `SphinxConfig::extensions()`) before emitting `config-inited`/`builder-inited` — mirroring `Sphinx.__init__`'s real timing, so an extension's `setup(app)` can register a `config-inited` listener and see it fire. For each, `SphinxApp::load_extension(name)` first consults the [ADR 0005](adr/0005-plugin-discovery.md) plugin-discovery resolver (`docutilsrs_plugins.discover()`, entry-point group `docutilsrs.equivalents`, keyed by `name`): if a compatible Rust equivalent is registered (`upstream_compatible()` passes), its `factory()` result is called instead — the Python extension module is never imported and its `setup()` never runs. If an equivalent is registered but its version guard rejects it, a warning is pushed to `SphinxApp::warnings` and this falls back to the plain Python path (same fallback, silently, when no equivalent is registered at all or the resolver isn't importable). Either path calls the resolved callable with a fresh `PyAppFacade` and stores the returned metadata as a `Py<Extension>` in `SphinxApp::extensions`; `SphinxApp::extension_sources` records which path was taken (`"rust"`/`"python"`). After all configured extensions load, `SphinxApp::verify_needs_extensions` checks `SphinxConfig::needs_extensions()` (a new `conf.py` `needs_extensions = {...}` parser in `raw_config_from_conf_py`) against the loaded `Extension.version`s via `packaging.version.Version`, pushing a non-fatal warning for a required-but-unloaded extension and returning `AppError::Extension` (mirroring `VersionRequirementError`) for a version mismatch. **Accepted deviation:** dependency-ordered recursive loading (an extension's own `needs_extensions`/nested `setup_extension` calls) is not wired in — callers must list extensions in dependency order in `conf.py`; the Rust equivalent's `factory()` result stands in for the upstream `module` object passed to `Extension(name, module, **kwargs)` since there is no real Python module backing a Rust equivalent; the `docutilsrs_plugins` resolver module still isn't part of the installed `docutilsrs` wheel (see the packaging note in §5) so the Rust-equivalent path only activates when a caller manually puts `src/docutilsrs/python` on `sys.path`, same as the Python-side tests do |
-| **H4c** ✅ | Expose an `app`-shaped PyO3 facade so existing Python extensions can call `app.add_directive` / `add_role` / `add_config_value` / `connect` against the Rust registry | New `app_facade::PyAppFacade` (`unsendable` pyclass sharing `SharedEvents` with `SphinxApp`): `connect`/`disconnect`/`add_event` are fully wired to the native event bus (a connected Python callback is re-invoked with a fresh facade as its `app` argument on every native `emit`). **`app.config` and `add_config_value` are real** (follow-up session, post-initial-H4c): `app_facade::PyConfigFacade` is a `__getattr__`/`__setattr__`-backed store (`app_facade::SharedConfig`, `Rc<RefCell<HashMap<String, Py<PyAny>>>>`) seeded once per `SphinxApp` from the already-resolved `SphinxConfig` (`app_facade::seed_shared_config`), so `app.config.project`/`app.config.extensions` (a real, appendable list) work, `add_config_value(name, default, ...)` registers a default only if absent, and `app.config.x = y` persists across every later extension/listener invocation for the same build. **`add_css_file`/`add_js_file` are real too**: entries land in `app_facade::SharedAssets` (shared the same way), which `SphinxApp::build` copies into `BuildEnvironment::added_css_files`/`added_js_files` just before builder dispatch, and `theme_render::build_global_context` merges them into the `css_files`/`script_files` template lists (deduped against whatever `_static/` scanning already found). `add_directive`/`add_role`/`add_domain`/`add_html_theme`/`add_builder`/`add_node`/`add_post_transform`/`add_autodocumenter`/`require_sphinx` remain no-op stubs so a trivial `setup()` doesn't raise `AttributeError`. **Accepted deviation:** the remaining stubs don't reach `SphinxComponentRegistry` yet — real directive/role/domain/theme registration from Python extensions is deferred to **H5a**/**H5b** (theme registration specifically blocks a *custom* extension-provided theme like `pallets_sphinx_themes`'s `"jinja"` from ever being *found* by `theme_static::resolve_theme_templates`, so its registered assets fall back to the embedded placeholder theme, which doesn't consult `added_css_files`/`added_js_files` at all); reading an `app.config` name that was never seeded/registered returns `None` rather than raising `AttributeError` like real Sphinx (a deliberately permissive fallback — see `PyConfigFacade`'s doc comment); registered CSS/JS files are tracked as references only, never copied into `_static/` themselves |
+| **H4c** ✅ (facade subset) | Expose an `app`-shaped PyO3 facade for Python extension setup | `app_facade::PyAppFacade` wires event callbacks, `app.config`, `add_config_value`, CSS/JS assets, and `add_html_theme` to native state. **Still no-op:** `add_directive`, `add_role`, `add_domain`, `add_builder`, `add_node`, `add_post_transform`, `add_autodocumenter`, and `require_sphinx`; therefore existing Python extensions calling these methods do not register components in the native build. Native registries exist, but this app-facing bridge remains a concrete gap under H5a/H5b. Reading an unregistered `app.config` name returns `None`; registered CSS/JS files are references only, not copied into `_static/` |
 
 **Gate:** ✅ met — `tests/events_app.rs`: `core_event_emission_order`
 asserts the upstream-relative event ordering across a full `build()`;
@@ -899,76 +998,93 @@ the merge/dedup logic in isolation. Full
 
 | id | task |
 | --- | --- |
-| **H5a** | **Partial**: `docutilsrs::plugins` provides registry-first native dispatch, callable `app.add_directive` replacement-RST execution, and Python `Directive` class construction with arguments/options/content plus `run()` results. `option_spec` converters are applied when present, and returned built-in paragraph/literal/raw/list nodes and registered extension nodes are lowered into the native doctree; `app.add_node` visitors render returned extension nodes. Existing built-in parser coverage remains for `toctree`, `code-block`, `literalinclude`, `include`, `only`, `seealso`, `versionadded` / `changed` / `deprecated`, `index`, `tabularcolumns`, and `highlight`. **Still deferred**: complete docutils state-machine semantics, arbitrary node attribute/child parity, and parity fixtures for each Sphinx directive |
-| **H5b** | ✅ (partial) Role execution: text-level recovery of `:ref:`/`:doc:`/`:term:`/`:numref:`/`:keyword:` and `:rst:dir:`/`:rst:role:` roles — including the `` `Title <target>` `` phrase form — via `domains::scan::scan_xref_roles`, called from `BuildEnvironment::read_all`/`note_domain_data` and stored per-docname in `env.pending_xrefs`. `app.add_role` callable registrations now execute during inline parsing, preserve all returned inline nodes from standard `(nodes, messages)` results, and retain returned message text as warning system messages. **Deferred**: a real `pending_xref` doctree node (needs `docutilsrs::doctree::NodeKind` to grow a variant — a cross-cutting change touching every writer, deliberately not attempted here); arbitrary role-node attribute parity; other domains' roles (`:py:func:`, `:c:...`, custom roles); `PEP`/`RFC`/`CVE`/`CWE`/`GUILabel`/`MenuSelection`/`EmphasizedLiteral`/`Abbreviation` node execution |
-| **H5c** | ✅ (partial) `env.resolve_references(fromdocname)`: resolves every recovered `PendingXref` against `std_domain`/`rst_domain`, returning `XrefResolution::Resolved { target }` or `Unresolved { warning }` (warning text mirrors `StandardDomain.dangling_warnings`: `"undefined label: '...'"`, `"unknown document: '...'"`, `"term not in glossary: '...'"`). `env.resolve_all_references()` runs it over every document with recorded xrefs. **Deferred**: since there's no `pending_xref` node (see H5b), this returns a resolution list rather than rewriting the doctree in place; intersphinx inventory fallback (H1a's `Inventory` isn't consulted yet); the real `missing-reference` event hook |
+| **H5a** | **Partial**: `docutilsrs::plugins` has registry-first dispatch and Python directive conversion paths, but `PyAppFacade.add_directive` remains a no-op, so extension `setup(app)` cannot register them in a Sphinx build. Built-in handlers cover `toctree`, `code-block`, `literalinclude`, `include`, `only`, `seealso`, version-change directives, `index`, `tabularcolumns`, and `highlight`; typed extension attrs use `NodeAttributeValue`, with unsupported Python objects kept as informational `Opaque` values. **Still deferred:** app-facing registration, complete Docutils state-machine semantics, returned-node fidelity, and parity fixtures for remaining Sphinx directives |
+| **H5b** | ✅ (partial) `docutilsrs::doctree::NodeKind::PendingXref` and writer serialization exist. The parser emits structural pending-xref nodes for recognized roles, and the environment resolves supported nodes in place before builder output. `PyAppFacade.add_role` remains a no-op, so Python extension role registration is not wired into builds; source-scanned `env.pending_xrefs` remains compatibility metadata. **Still deferred:** complete role-class coverage (`PEP`/`RFC`/`CVE`/`CWE`/`GUILabel`/`MenuSelection`/`EmphasizedLiteral`/`Abbreviation`), custom role registration, some Python/C/C++ roles, and edge-case node semantics. Do not describe the node variant or basic resolution lifecycle as unimplemented |
+| **H5c** | ✅ (partial) `env.resolve_references(fromdocname)` retains a resolution-report API, while `resolve_xref_nodes` rewrites supported `PendingXref` nodes in place. Cached intersphinx inventory fallback is implemented and has a focused environment regression. **Still deferred:** complete domain/cache parity and the real `missing-reference` event hook, including callback ordering, replacement-node behavior, and warning semantics |
 | **H5d** | ✅ (partial) Toctree resolution: `src/toctree.rs`'s `resolve`/`get_toc_for`/`get_toctree_for`-equivalent `global_toctree_for_doc`/`secnumbers`, built entirely over data H2c already recovers (`env.toctree_includes`, `env.titles`/`env.longtitles`, `env.numbered_toctrees`). Repeated-document cycle edges are pruned with Sphinx-compatible circular-reference warnings; multiple-parent diagnostics sort names and select the lexicographically greatest parent for page relation/breadcrumb context. **Accepted deviation:** `TocEntry` is a plain Rust struct standing in for the `bullet_list`/`compact_paragraph` doctree nodes upstream builds (no such node kind exists here either); `secnumbers` assigns one chapter number per whole document, not per-section — `numfig`/multi-section numbering stays deferred; `:glob:` toctree expansion and `:hidden:`/`:includehidden:` filtering aren't implemented |
 | **H5e** | ✅ (partial) Index generation: `src/genindex.rs`'s `build_genindex` (alphabetical buckets from `env.indexentries`, `pair`/`triple` subentry nesting, `see`/`seealso` cross-links) and `build_modindex` (the Python module index, from `env.py_domain.get_objects()`). **Accepted deviation:** anchors are page-level (no in-page id tracking, same as elsewhere in this port); collapsing of near-duplicate keys and `py`/`c`/`cpp`-specific index-entry quirks aren't replicated |
 
-**Gate:** `tests/toctree.rs` and `tests/genindex.rs` (an execution group
-in `tests/roles.rs` for the remaining role classes, and
-`tests/directives.rs`, are still open — see H5a); mirroring
-`test_environment/test_environment_toctree.py` for the toctree half.
+**Gate and upstream test map:** retain `tests/toctree.rs`, `tests/genindex.rs`,
+`tests/domains_{std,rst,py,js}.rs`, `tests/intersphinx.rs`, and
+`environment.rs` xref regressions. Port focused cases from
+`src/sphinx/tests/test_directives/test_directive_code.py` (code-block and
+literalinclude options), `test_directive_other.py` (toctree glob and nested
+include), `test_directive_productionlist.py`, `test_roles.py`, and
+`test_domains/test_domain_{std,py,c,cpp}.py`; use
+`test_ext_intersphinx/test_ext_intersphinx.py::test_missing_reference*` for
+the missing-reference hook. Add the still-missing native `tests/directives.rs`
+group for directive diagnostics and structured output. For H5d, mirror
+`test_environment/test_environment_toctree.py`, including glob/hidden
+filtering and multi-section `numfig` cases from
+`test_builders/test_build_html_numfig.py`.
+For app-facing registration, port the extension setup cases in
+`src/sphinx/tests/roots/test-root/conf.py`,
+`roots/test-ext-math-compat/conf.py`, and
+`roots/test-add_enumerable_node/enumerable_node.py` into
+`tests/events_app.rs`/`tests/directives.rs`; assert the registered role or
+directive reaches native parsing and rendered output rather than merely
+avoiding `AttributeError`.
 
-**H5b/H5c landed as:** `tests/domains_std.rs`/`tests/domains_rst.rs`/
-`tests/domains_py.rs`/`tests/domains_js.rs` (see H3 above) rather than a
-separate `tests/roles.rs` execution group, since the xref-recovery/
-resolution pair is domain-facing, not a standalone role-node feature yet.
+**H5b/H5c landed as:** structural `PendingXref` parsing and in-place
+resolution are exercised by `tests/domains_{std,rst,py,js}.rs` and inline
+environment tests; cached intersphinx resolution is covered by
+`environment.rs::resolve_xref_nodes_uses_cached_intersphinx_objects`.
+These tests do not cover the still-stubbed `PyAppFacade.add_role` registration
+path; add extension `setup(app)` integration tests before claiming that
+Python-defined roles work in native builds.
 
-**Closes:** `roles.py` → **mirrored** for the `std`/`rst`/`py`/`js` xref
-subset (execution of the remaining role classes — `PEP`/`RFC`/`CVE`/
-`CWE`/`GUILabel`/`MenuSelection`/`EmphasizedLiteral`/`Abbreviation` — is
-still **deferred**), `directives/` → **partial** (registry-first native and
-callable replacement-RST paths landed; see H5a above),
-`environment/` → **done** for label/doc/term/toctree resolution and
-genindex/modindex generation, still missing `numfig`/multi-section
-numbering and real doctree-node rewriting.
+**Closes:** `roles.py` → **mirrored** for the supported structural-xref
+subset; `app.add_role` registration and the remaining role classes listed
+under H5b stay deferred. `directives/` remains **partial** pending full state-machine and
+fixture parity. `environment/` has in-place resolution for supported roles,
+cached intersphinx fallback, and genindex/modindex generation; `numfig`,
+multi-section numbering, hidden/glob toctree behavior, and the
+missing-reference event hook remain open.
 
-### 9.1a H3/H5 completion sub-plan ✅
+### 9.1a H3/H5 completion history (H3f reopened)
 
-All six planned rows (**H3b**, **H3d**, **H3e**, **H3f**, **H5d**,
-**H5e**) landed in one pass, in the order originally scoped: H3d
+The original six rows (**H3b**, **H3d**, **H3e**, **H3f**, **H5d**,
+**H5e**) were completed under the original scope, in the order originally scoped: H3d
 (search objects + `.. index::` scan) → H3b (`py` domain) → H5d
 (toctree resolution) → H5e (genindex/modindex) → H3e (`js` domain) →
-H3f (keep-python decision). See §3's H3/H5 tables above for the
+H3f (then a keep-Python decision, superseded by the 2026-12-08 native-port
+directive). H3f is therefore active again; see its new native parser plan
+above. See §3's H3/H5 tables for the
 per-item "Landed as"/"Accepted deviation" notes and §7 for the new test
 files (`tests/domains_py.rs`, `tests/domains_js.rs`, `tests/toctree.rs`,
 `tests/genindex.rs`, `tests/search_objects.rs`).
 
-Two structural facts (checked directly in `docutilsrs` before writing
-the original sub-plan) shaped every item: `docutilsrs::doctree::NodeKind`
-is a fixed, closed enum, and the built-in portion of
-`docutilsrs::parser::parse_directive` remains a hardcoded match. The parser
-now has a registry-first extension point
+The fixed `NodeKind` enum and hardcoded built-in portion of
+`docutilsrs::parser::parse_directive` shaped the original sub-plan. The
+current code has since added `PendingXref` and `Extension` node support,
+typed serializable extension attributes, and registry-first extension points
 (`docutilsrs::plugins::{register_native_directive, register_python_directive}`)
-for native handlers and replacement-RST Python callables. This is why the
-remaining items here continue the H3a/H3c/H5b/H5c text-scan deviation
-rather than reopening the "widen `NodeKind`" option, and *why* **H5a**
-(real directive-node execution: `toctree`, `literalinclude`, `include`,
-`only`, `seealso`, `versionadded`/`changed`/`deprecated`,
-`tabularcolumns`, `highlight` rendering) remains explicitly **partial**
-— that class of work needs real doctree output, not just data recovery.
-Two narrowly-scoped data-recovery deviations landed as side effects of
-this round anyway (`.. index::` scanning for H3d/H5e, `py`/`js`
-signature-directive scanning for H3b/H3e), following the same
-precedent as `scan_toctree_entries`/`scan_labels`. A follow-up ADR
-proposing a generic `NodeKind::Extension { name, data: Vec<(String,
-String)> }`-shaped catch-all variant (with a sensible default-render
-fallback in every writer) is recommended as the real unblock for H5a —
-still out of scope here, since it would touch `docutilsrs`'s core enum
-and every writer.
+for native handlers and replacement-RST Python callables. Text scanning is
+still used for some domain data, but the supported xref path is no longer
+scan-only. H5a remains partial because full Docutils state-machine semantics
+and complete directive behavior need real doctree output and source-located
+diagnostics. The `Extension` node already preserves children and typed
+attributes; `Opaque` values are informational fallbacks, so test supported
+round trips and record unsupported Python objects instead of proposing a
+second generic string-only node variant.
 
 **Verification:** `cargo test -p sphinxdocrs` (611 lib + integration
 tests, zero failures), `cargo clippy -p sphinxdocrs --all-targets -- -D
 warnings` clean, `cargo fmt` applied.
 
-### Tier H6 — theming ✅ (H6a accepted deviation)
+### Tier H6 — theming (rendering complete; H6a bridge, H6d native parser planned)
 
-| id | task |
-| --- | --- |
-| **H6a** | ⚠️ (accepted deviation) Theme resolution: `theme_static.rs`'s `resolve_theme_templates` reads `theme.toml` / `theme.conf`, resolves `inherit` chains (incl. `inherit = 'none'`/absent), and merges `[options]`, discovering themes from `html_theme_path` and installed distributions. **Deviation from the original scope:** this still goes through an embedded Python bootstrap (`_parse_conf`/`_resolve_chain`, called via PyO3) rather than a pure-Rust TOML/INI parser, because it must `import`-locate installed theme *distributions* (entry points), not just read local files — kept as a PyO3 bridge rather than reimplementing Python's theme-package discovery natively. Rendering itself (H6b/H6c) is fully native | `theme_static.rs` |
+| id | task | test target |
+| --- | --- | --- |
+| **H6a** | ⚠️ Theme resolution currently uses an embedded Python bootstrap for config parsing and installed-distribution discovery; retain the bridge as a compatibility fallback | `theme_static.rs` |
 | **H6b** | ✅ Ported the `sphinxdocrs_basic` theme (`LAYOUT_HTML`/`PAGE_HTML`/`THEME_CSS` in `theme.rs`) and wired real theme trees (e.g. `alabaster`, which inherits `basic`) through `jinja2rs`/`minijinja` via `theme_render::ThemeRenderer` | `theme.rs`, `theme_render.rs`, vendored `minijinja` fork |
 | **H6c** | ✅ Full per-page context in `theme_render.rs`: `pathto`/`hasdoc`/`toctree()` globals (`PathtoGlobal`/`HasdocGlobal`/`ToctreeGlobal`), a per-document `toc` (rooted at the current doc via `toctree::get_toc_for`, distinct from the global `toctree()`), `parents`/`next`/`prev`/`rellinks` (`collect_relations`), `html_context`/`html_theme_options` merging, per-page `html_sidebars` glob resolution (`resolve_sidebars`, exact-beats-wildcard precedence matching `_get_sidebars`), and the `html-page-context` event (H4a) emitted per page via `BuildEnvironment::events_handle` | `theme_render.rs` |
+| **H6d** | 🟡 Native local theme metadata parsing: parse `theme.conf`/`theme.toml`, inheritance, `inherit = 'none'`, and `[options]` in Rust; retain the PyO3 fallback only for installed distribution/entry-point discovery until that boundary is separately portable | `theme_static.rs`, `tests/otherdocs.rs` |
+
+**Current bridge boundary:** theme resolution still uses Python under H6a.
+H6d moves local file parsing to Rust without claiming that Python package and
+entry-point discovery is natively reproduced. Compare both local and
+installed-theme paths separately.
 
 **Accepted deviations** (see also `theme_render.rs`'s own module doc and
 the `build-environment.md` repo-memory notes for the debugging history):
@@ -995,8 +1111,16 @@ HTML matches expectations for `relbar()`/`titlesuffix`. No dedicated
 insta snapshot of a rendered `basic`-theme page exists yet — an
 opportunistic follow-up, not a blocker.
 
-**Closes:** `theming.py` → **mirrored** (H6a's Python-bridge deviation
-recorded above); unblocks the html-family builders (H7b).
+**H6d upstream test map:** extend `theme_static.rs`'s existing config,
+inheritance-chain, and absent-theme cases with local `theme.conf`/`theme.toml`
+fixtures, options merging, `inherit = 'none'`, missing parents, and path
+precedence. Differentially compare supported cases with the upstream
+`src/sphinx/tests/test_theming/` suite; retain a separate integration case for
+installed-distribution discovery so the Python fallback is tested rather than
+mistaken for native parsing.
+
+**Closes:** `theming.py` → **mirrored** (with the H6a discovery bridge and
+H6d native parser work tracked above); unblocks the html-family builders (H7b).
 
 ### Tier H7 — remaining builders and writers
 
@@ -1008,7 +1132,8 @@ Ordered by dependency on `docutilsrs` writers that already exist.
 | **H7b** | ✅ `dirhtml` — `DirhtmlBuilder` delegates every `Builder` method to an inner `HtmlBuilder` constructed via `HtmlBuilder::new_dir_style()` (`PathStyle::{Flat,Dir,Single}` drives URI/output behavior); xref and toctree expansion receive the active builder so directory links use the correct targets. ✅ `singlehtml` — `SinglehtmlBuilder` assembles a merged doctree by inlining child nodes at their toctree positions, emits `document-{docname}` targets, and renders once through the real theme with the embedded theme as fallback. HTML-family fixture inventory rows match for html, dirhtml, and singlehtml. **Accepted deviations:** WebMCP artifacts are native-only; wider real-theme content and same-provenance asset parity remain tracked under H11.2 |
 | **H7c** | ✅ `gettext` — `GettextBuilder` walks each document's doctree, extracting translatable text from `Title`/`Subtitle`/`Paragraph` nodes (`builders/gettext.rs`), groups occurrences by message text (deduplicated, insertion-ordered per-docname location list), and writes one combined `sphinx.pot` GNU-gettext template. **Accepted deviations:** only `Title`/`Subtitle`/`Paragraph` are extracted (not list items, definition terms, field lists, table cells, or image `alt` text — a real line-number field on `docutilsrs::doctree::Node` would be needed to emit faithful `#: docname:linenum` locations for all of these); location comments omit the line number (`#: docname` only) for the same reason; `gettext_compact`-style per-directory catalog splitting is not honoured (always one combined `.pot`); `gettext_uuid`/`gettext_location`/`gettext_auto_build` config are not read |
 | **H7d** | ✅ `epub` and `texinfo` — native project builders are registered and dispatched. EPUB packages generated XHTML, resolved navigation, cover images/pages, configured pre/post pages, CSS links, and referenced images; it uses Python `zipfile` for Sphinx-compatible ZIP ordering, DEFLATE (with stored `mimetype`), timestamps, and file attributes. The parity matrix compares extracted entries and canonicalizes only DOS timestamp fields and the generated OPF modified date; both basic and structured fixtures match. Texinfo selects configured `texinfo_documents` (or Sphinx's default root project target), writes one project `.texi`, and copies the standard `Makefile` support file. **Accepted deviations:** Texinfo's project filename/support-file membership matches the fixture, with `builders/texinfo.rs` at 100% branch coverage, but document body markup, section nodes/menus, full copying metadata, and `.info` generation remain incomplete. `changes` — ✅ `ChangesBuilder` (`builders/changes.rs`) scans every document's RST source for `.. versionadded::`/`.. versionchanged::`/`.. deprecated::` directives (`scan_version_changes`, following the H3a/H3c/H5b text-scan precedent), groups entries by version, and renders one flat `index.html` report, newest version first. **Accepted deviations:** versions sort as plain strings (reverse-lexicographic), not PEP 440/semver-aware; output is a flat per-version `<ul>`, not the module-grouped, cross-linked-to-source-docs report upstream's Jinja2 template renders |
-| **H7e** | ❌ `doctest`, `coverage`, `qthelp` / `devhelp` / `htmlhelp` / `applehelp` — **keep-python decision** |
+| **H7e** | ❌ `doctest`, `coverage` — **keep-python decision**; they depend on real Python execution/introspection |
+| **H7f** | 🟡 `qthelp`, `devhelp`, `htmlhelp`, `applehelp` — **planned native metadata builders** over the existing native HTML output |
 
 The EPUB builder honors `epub_writing_mode`: the horizontal default emits
 `page-progression-direction="ltr"`, while vertical mode emits
@@ -1026,43 +1151,50 @@ explicit `epub_basename` remains unchanged. A feature-gated Python/Rust
 regression confirms both builders produce `ParityMatrix.epub` for the shared
 `Parity Matrix` fixture. Other package-tree differences remain in H7d/H11.2.
 
-**H7e rationale:** these six builders fall into two groups, neither of
-which fits the "parse RST → render a format" shape every other builder
-in this tier has:
+**H7e keep-Python boundary:** `doctest` executes Python code and must preserve
+CPython `doctest` comparison behavior; `coverage` introspects live Python
+objects and their runtime metadata. Keep both on the Python execution path
+and test the bridge/fallback rather than duplicating Python semantics in
+Rust. Port upstream behavior from
+`src/sphinx/tests/test_extensions/test_ext_doctest.py` and
+`test_ext_coverage.py` only when changing that boundary.
 
-- `doctest`/`coverage` don't produce document output at all — they
-  **execute** Python code found in `.. doctest::`/`.. testcode::` blocks
-  (via the real Python interpreter, comparing captured stdout) or
-  introspect live Python objects (`coverage`'s undocumented-member
-  report) to decide pass/fail. That is inherently a PyO3-execution
-  concern, not a text-transform one; porting it natively would mean
-  re-implementing a chunk of CPython's `doctest` module's comparison
-  semantics for no parity benefit, since the whole point is running
-  *real* Python.
-- `qthelp`/`devhelp`/`htmlhelp`/`applehelp` are thin packaging wrappers
-  around `StandaloneHTMLBuilder`'s own HTML output: each emits one extra
-  index/project file in a platform-specific XML/XML-ish format
-  (`.qhp`+`.qhcp`, `.devhelp2`, `.hhp`/`.hhk`/`.hhc`, an Apple Help
-  `.plist` bundle) and upstream expects an external platform tool
-  (`qcollectiongenerator`, `hhc.exe`, Apple's Help Indexer) to compile
-  the final artifact — none of which run natively in this environment
-  anyway. The HTML they package is already produced by the native
-  `HtmlBuilder`; only the small metadata-file generation step is
-  Python-only today.
+**H7f native candidate:** generate the help-project metadata from the native
+HTML builder's page layout, titles, target IDs, links, and asset list. Keep
+platform compiler/indexer tools (`qcollectiongenerator`, `hhc.exe`, Apple
+Help Indexer) outside the Sphinx build contract; the native builder must emit
+the same metadata files, but need not invoke those tools. Implement
+deterministic writers for QtHelp `.qhp`/`.qhcp`, Devhelp `.devhelp2`,
+HTMLHelp `.hhp`/`.hhc`/`.hhk`, and Apple Help `.plist`, then register each
+builder in `NATIVE_BUILDERS` and `SphinxApp::build()` only after its fixture
+gate passes.
 
-**Decision:** stay on the Python bridge indefinitely for all six,
-matching the **H3f** (`c`/`cpp` domains) precedent — reopen as
-individually-scoped H-tier items if a real downstream project needs
-one of the platform help formats or a native `doctest`/`coverage`
-execution path (the latter would need to go through PyO3 regardless,
-so "native" mostly means "owns the RST-block extraction", a much
-smaller win than it sounds).
+The vendored `src/sphinx/tests` tree has no corresponding platform-help
+builder tests, so H7f must add both format-level fixtures and upstream
+differential evidence. Pin the matching upstream builder/plugin releases and
+compare parsed XML/plist values and generated file sets for root and nested
+documents, escaped titles/IDs, toctree ordering, path separators, links, and
+assets. Add `tests/builders_help.rs` for serialization and dispatch; external
+platform compiler invocation is optional verification, not a required test.
 
-Each builder added in **H7c**/**H7d** must also be appended to
+Each builder added in **H7c**/**H7d**/**H7f** must also be appended to
 `NATIVE_BUILDERS` and to the `SphinxApp::build()` dispatch, and gain a
 `tests/builders_<name>.rs`.
 
-### Tier H8 — incremental rebuild & logging polish ✅ (H8a/H8b/H8c done, H8d deferred)
+**H7d upstream test map:** for Texinfo body markup, port the focused
+`test_texinfo`, `test_texinfo_rubric`, `test_texinfo_citation`,
+`test_texinfo_escape_id`, `test_texinfo_footnote`, `test_texinfo_xrefs`,
+`test_texinfo_samp_with_variable`, and `test_copy_images` cases from
+`src/sphinx/tests/test_builders/test_build_texinfo.py`. For EPUB, compare
+the current package against `test_build_epub.py` cases for nested/escaped
+TOCs, cover pages, assets/CSS, download links, duplicate toctree entries,
+manifest paths, and spine consistency; only cases exercising still-
+unsupported features remain port work. For `changes`, port the non-empty and
+empty report behavior from `test_build_changes.py::test_build` and
+`test_no_changes`. Keep fixture output and the accepted-deviation record
+separate so a refreshed snapshot cannot silently redefine expected behavior.
+
+### Tier H8 — incremental rebuild & logging polish (H8a/H8b/H8c done; H8d/H8e deferred)
 
 | id | task |
 | --- | --- |
@@ -1070,6 +1202,7 @@ Each builder added in **H7c**/**H7d** must also be appended to
 | **H8b** | ✅ Env persistence: serialize `BuildEnvironment` (including `domaindata`) to the `doctreedir`. A versioned serde format instead of Python pickle is an **accepted deviation** |
 | **H8c** | ✅ Native status / warning streams: coloured progress via `util_console`, `-q` / `-Q`, `-w warnfile`, `-W` / `--keep-going` semantics, `TeeStripANSI` |
 | **H8d** | ❌ Parallel read/write (`-j`) — **deferred**, see below |
+| **H8e** | ❌ Doctree versioning integration — **deferred**; UID algorithms are tested but are not wired into first reads or incremental merges |
 
 **H8a landed as:** `BuildEnvironment::get_outdated(config_changed) ->
 (added, changed, removed)` (`environment.rs`) — a document with no
@@ -1183,6 +1316,26 @@ rather than attempted alongside H8a–c. `-j` is parsed
 (`BuildArgs::jobs`) but not consulted anywhere; every build remains
 sequential regardless of its value — matching `-j 1`'s behavior
 whatever N is requested.
+
+**H8d upstream test map:** port Sphinx's
+`src/sphinx/tests/test_builders/test_build_html.py::test_html_parallel` and
+`src/sphinx/tests/test_application.py::test_add_is_parallel_allowed`, plus
+the `read_parallel.py`/`read_serial.py` and `write_parallel.py`/
+`write_serial.py` extension fixtures. Native tests must compare `-j 1` and
+`-j N` output trees, warning order, domain merges, and incremental rebuilds;
+do not claim parallel safety based only on equal successful exit codes.
+
+**H8e — doctree versioning integration (deferred).** `versioning.rs` has
+algorithm-level coverage, but `apply_uid_transform` is not called by the
+environment read path and `docutilsrs::doctree::Node` has no stable UID field.
+First settle the serialized UID/schema compatibility contract, then wire first
+reads and incremental merges without changing visible output. Port the
+upstream cases from `src/sphinx/tests/test_versioning.py` through both
+`tests/versioning.rs` and a new environment integration test: first-read UID
+assignment, unchanged reread stability, changed/inserted/deleted subtree
+merges, persistence round trips, and behavior around the configured
+`VERSIONING_RATIO`. Keep this distinct from H8a's outdated-document
+selection and H8d's parallel scheduling.
 
 **Gate:** ✅ met for H8a/H8b/H8c — `tests/incremental.rs` (six cases:
 unchanged rebuild re-reads nothing, touching one file re-reads only
@@ -1334,12 +1487,11 @@ path and byte-parity-tested highlighted output.
 
 ### Remaining H5/H10 completion plan
 
-The four remaining limitations should be implemented as one compatibility
-sequence rather than four unrelated patches. `NodeKind::PendingXref` and
-writer support already exist, so the xref task is primarily parser emission
-and in-place environment resolution. The larger model change is arbitrary
-Python node attributes, which currently collapse every value to a string in
-`NodeKind::Extension`.
+The shared doctree now has typed extension attributes, structural
+`PendingXref` nodes, writer serialization, and in-place resolution for
+supported roles. Do not schedule those model changes again. The open work is
+the remaining directive state-machine contract, broader role/event parity,
+and Sphinx highlighting diagnostics and fixture coverage.
 
 #### Phase 1 — shared directive execution context
 
@@ -1365,46 +1517,40 @@ Gate: directives covering `nested_parse`, a flag option, a typed option, an
 invalid option, required/optional arguments, and a no-content violation must
 match the upstream doctree or diagnostic output.
 
-#### Phase 2 — lossless Python node model
+#### Phase 2 — typed extension-node model (implemented; edge coverage remains)
 
-Replace `HashMap<String, String>` extension attributes with a typed,
-serializable value model, for example `NodeAttribute` with string, boolean,
-integer, float, list, tuple, and nested mapping variants. Preserve the node's
-tag/class name, all attributes, text nodes, child order, and raw Python values
-that cannot be represented natively through a stable opaque fallback.
+`docutilsrs::doctree::NodeAttributeValue` now represents strings, booleans,
+signed/unsigned integers, floats, lists, maps, `None`, and informational
+`Opaque` fallbacks. Extension nodes preserve class names, child order, and
+typed attributes through doctree serialization; writers and the Python
+boundary consume the typed model. `tests/extension_node.rs` includes typed
+visitor attributes and nested children.
 
-Implement one recursive lowering path used by both directive and role returns:
+Remaining tests belong to integration coverage, not another model rewrite:
+add one Python Directive/role fixture that returns a nested node with typed
+attributes, verify the same doctree before/after persistence, and assert that
+opaque values are not executed or emitted as arbitrary markup. Keep the
+existing string-only cache compatibility and explicit `Opaque` limitations
+documented.
 
-- built-in block and inline nodes map to existing `NodeKind` variants;
-- registered extension nodes map to `NodeKind::Extension` with typed attrs;
-- unknown elements retain their original class/tag and children;
-- `Text` nodes remain text children rather than being flattened through
-  `astext()`;
-- list-valued and nested attributes round-trip through doctree persistence.
+#### Phase 3 — structural pending-xref lifecycle (implemented for supported roles)
 
-Update every writer, `python.rs`, `NodeKindData`, and doctree serialization in
-one model change. Add round-trip tests for representative `docutils.nodes`
-elements and an extension node containing non-string attributes.
+The parser and writers now support `NodeKind::PendingXref`, and
+`BuildEnvironment::resolve_xref_nodes` replaces supported pending nodes in
+place before output. Source-scanned `pending_xrefs` remains compatibility
+metadata; cached intersphinx fallback is also implemented. Existing
+`domains_{std,rst,py,js}.rs` and environment tests cover the supported
+resolution paths, including idempotence and cached inventories.
 
-#### Phase 3 — real pending-xref lifecycle
-
-Emit `NodeKind::PendingXref` directly from recognized domain roles during
-inline parsing, retaining the visible title as children and storing domain,
-role, target, source document, explicit-title, shortening, and warning flags.
-Stop using the source-text-only `pending_xrefs` list as the rendering source;
-retain it only as compatibility metadata until callers migrate.
-
-Change `BuildEnvironment::resolve_xref_nodes` to visit pending-xref nodes and
-replace each resolved node in place with a `Reference` containing the same
-visible children. Preserve unresolved nodes and emit the configured dangling
-warning/missing-reference event. Run this transform after all documents are
-read and before builders render; make it idempotent so rereads do not wrap
-references repeatedly.
-
-Gate: cross-document `ref`, `doc`, `term`, `numref`, `keyword`, `rst:dir`,
-`rst:role`, `py`, and `js` fixtures must assert both serialized doctree shape
-and final HTML/XML output, including explicit titles, `~` shortening, `!`
-disabling, unresolved targets, and nested directive content.
+Port the remaining upstream cases for explicit/implicit titles, `~`
+shortening, `!` link disabling, unresolved references, domain-specific roles,
+and `missing-reference` callbacks. Use
+`src/sphinx/tests/test_roles.py`,
+`src/sphinx/tests/test_domains/test_domain_{std,py,c,cpp}.py`, and
+`src/sphinx/tests/test_ext_intersphinx/test_ext_intersphinx.py` as the source
+map. Assert serialized doctree shape and final HTML/XML, not only the
+resolution-report list. The event hook and unsupported roles remain open;
+do not describe the node model or supported in-place lifecycle as pending.
 
 #### Phase 4 — highlighting parity matrix
 
@@ -1418,6 +1564,10 @@ HTML markup between Python Sphinx/docutils and Rust:
 - cover explicit `code-block`, unlabeled blocks after `highlight`,
   `sourcecode`, `automodule` docstrings, empty input, trailing newlines,
   unknown languages, and lexer errors;
+- map behavior tests to `src/sphinx/tests/test_highlighting.py`,
+  `test_builders/test_build_html_highlight.py`, and
+  `test_directives/test_directive_code.py`; add focused cases for lexer-error
+  logging, relaxed retry, `raiseonerror`, and source-location diagnostics;
 - normalize only generator/source-path noise, never token classes or span
   boundaries;
 - run the matrix behind `test-parity`, with a fast native smoke subset in the
@@ -1430,105 +1580,41 @@ cases.
 
 #### Delivery order and risk controls
 
-Land Phase 1 and Phase 2 together only after the current directive/role smoke
-test is split into focused fixtures. Land Phase 3 next because it consumes
-the richer node model but has a bounded writer impact. Land Phase 4 last so
-highlighting failures are measured against the stabilized parser and doctree.
-Keep the Python fallback available throughout, use feature-gated parity tests
-for environments without upstream Sphinx, and do not broaden the public
-`NodeKind` enum without updating serialization and every writer in the same
-change.
+Land Phase 1's directive-context and option-validation work first. Extend
+Phase 2's typed-node and Phase 3's xref tests only for uncovered return paths
+or compatibility cases; neither phase requires another `NodeKind` migration.
+Land Phase 4's Sphinx-specific highlighting diagnostics and parity matrix
+against the existing parser/doctree. Keep the Python fallback available,
+use feature-gated parity tests where upstream Sphinx is required, and update
+serialization and every writer together if a genuinely new `NodeKind` is
+needed.
 
-### Detailed plans for the remaining model and highlighting work
+### Detailed plans for remaining directive and highlighting work
 
-The two remaining slices have different risk profiles and should stay
-separately reviewable. The arbitrary-node work changes a persisted public
-data model; the highlighting work should initially change only test
-infrastructure and comparison coverage. Do not use the highlighting suite to
-justify lossy node conversion, and do not make the node-model migration wait
-for every lexer to reach native parity.
+Directive execution and highlighting have different risk profiles and should
+stay separately reviewable. The typed node model is already persisted; do not
+reopen that migration as part of the highlighting work. Do not use the
+highlighting suite to justify lossy node conversion or delay Sphinx-specific
+error parity until every lexer reaches native parity.
 
-#### A. Complete arbitrary-node attribute and child fidelity
+#### A. Typed extension-node model — implemented; integration edges remain
 
-**Current boundary.** `python_node_to_block` in
-`src/docutilsrs/src/plugins.rs` calls `str()` on every Python attribute,
-flattens text through `astext()`, and lowers unknown elements to
-`NodeKind::Extension`. `NodeKind::Extension.attrs` is therefore a
-`HashMap<String, String>`. The affected persistence and rendering surfaces
-are `doctree.rs`, `python.rs`, `parser.rs`, and the HTML, XML, pseudo-XML,
-LaTeX, text, manpage, ODT, and generic writer implementations.
+The current boundary is `NodeKind::Extension` with a deterministic
+`BTreeMap<String, NodeAttributeValue>`. The value model covers strings,
+booleans, signed/unsigned integers, floats, lists, maps, `None`, and
+informational `Opaque` fallbacks. Python node lowering, doctree serialization,
+Python exposure, and writer visitor arguments use the typed representation.
+`docutilsrs/tests/extension_node.rs` includes nested children and typed
+visitor attributes.
 
-**A1. Freeze the value contract before editing writers.** Add a public
-`NodeAttributeValue` (or equivalent) with a serde-stable representation:
-
-- `String`, `Bool`, signed/unsigned integer, and finite float;
-- `List(Vec<NodeAttributeValue>)` for Python lists and tuples;
-- `Map(BTreeMap<String, NodeAttributeValue>)` for string-keyed mappings;
-- `None` for Python `None`;
-- `Opaque { type_name, repr }` for values that cannot be represented safely.
-
-Use `BTreeMap` for deterministic serialization and output. Reject non-finite
-floats and non-string mapping keys into `Opaque` rather than silently changing
-their meaning. Keep the opaque representation informational: writers must not
-execute or reinterpret it.
-
-Decide and document the compatibility policy at the boundary:
-
-1. New serialized doctrees carry a schema/version marker or use a bumped
-  doctree-store version.
-2. Old string-valued extension attributes load as `String` values.
-3. Python `Node.attributes` exposes native `str`, `bool`, `int`, `float`,
-  `list`, `dict`, and `None`; opaque values expose a small read-only wrapper
-  with type name and repr.
-4. `set_kind`/visitor APIs continue to accept existing string attributes
-  through an explicit conversion helper, avoiding a source-compatible silent
-  reinterpretation.
-
-**A2. Implement one recursive Python lowering path.** Replace the current
-directive-only lowering logic with a recursive conversion result that retains
-the node's class/tag, typed attributes, and ordered children. The conversion
-must distinguish `Text` from `Element` nodes and must never call `astext()` to
-construct child content. Built-in elements may still lower to specialized
-`NodeKind` variants, but unknown elements must retain their tag/class and all
-children. Roles must call the same converter so directive and role returns
-have identical fidelity.
-
-Preserve the attributes that are most commonly semantically significant:
-`ids`, `names`, `classes`, `dupnames`, `backrefs`, `refuri`, `refid`, `name`,
-`source`, `line`, `rawsource`, `format`, and extension-defined fields. Keep
-attribute order out of semantic equality, but make serialized map order
-deterministic.
-
-**A3. Update persistence, Python exposure, and writers as one migration.**
-Update `NodeKindData`, `NodeKind` conversion, `Doctree::to_bytes`/
-`from_bytes`, `PyNode.attributes`, extension visitor arguments, and every
-writer match arm in the same change. Writer policy should be explicit:
-
-- known attributes continue to drive specialized markup;
-- registered extension visitors receive the complete typed mapping;
-- XML/pseudo-XML emit typed scalar values in deterministic escaped form and
-  serialize lists/maps using the documented representation;
-- HTML-like writers do not blindly emit arbitrary attributes, preventing
-  Python extension data from becoming unsafe markup;
-- unknown extension nodes retain children-only fallback when no visitor is
-  registered.
-
-**A4. Tests and completion gate.** Add focused tests before broad fixtures:
-
-- recursive directive return containing `paragraph -> emphasis -> Text`;
-- custom node with bool, integer, float, `None`, list, nested map, and opaque
-  attributes;
-- role returning multiple nested nodes through the same converter;
-- doctree byte round-trip and deterministic serialization;
-- `PyNode.attributes` round-trip for supported Python types;
-- each writer's registered visitor receives typed attrs, while unregistered
-  writers preserve child content without injecting arbitrary attributes;
-- old string-only serialized extension nodes remain readable.
-
-The phase is complete only when no arbitrary-node path calls `astext()` for
-child construction, no extension attribute is stringified implicitly, and a
-recursive Python fixture has equivalent structure before and after doctree
-persistence.
+Do not repeat the model migration. Port or add only the missing boundary
+cases: a Python directive and a role returning nested nodes with typed
+attributes; supported-type `PyNode.attributes` round trips; deterministic
+doctree persistence; old string-valued cache compatibility; and explicit
+checks that `Opaque` values are not executed or emitted as arbitrary markup.
+Keep opaque Python objects documented as informational rather than lossless
+values. Completion evidence is the focused `docutilsrs` extension-node suite
+plus the Sphinx directive/role integration fixture.
 
 #### B. Broader highlighting parity fixtures
 
@@ -1609,7 +1695,7 @@ defined, but their completion gates should remain independent: typed-node
 fidelity is a doctree compatibility milestone, while highlighting parity is a
 lexer and writer compatibility milestone.
 
-### Tier H11 — parity matrix ✅
+### Tier H11 — parity matrix (harness complete; parity incomplete)
 
 `src/sphinxdocrs/tests/parity.rs` now builds two self-contained fixture
 document sets with every builder in `NATIVE_BUILDERS` (24 combinations),
@@ -1752,8 +1838,10 @@ native-only additions and remain visible in the parity matrix.
 **H11.2e: close the external HTML residuals**
 
 Keep the strict fixture matrix and 100% semantic-comparison thresholds intact.
-The four observed `otherdocs.rs` residuals are resolved by their owning output
-contracts:
+The four previously identified `otherdocs.rs` residuals below were resolved
+by their owning output contracts; this does not close the full external
+matrix. The latest recorded matrix is 11/15, with remaining HTML-content and
+generated-tree differences noted in the verification summary:
 
 1. Resolved: `build_otherdocs_parity::case_2` (`src/sphinx/doc`) reported a
   stale Rust progress snapshot: native viewcode now emits `_modules` pages, but
@@ -2624,6 +2712,19 @@ current doctree model cannot retain the fixture's list/code attributes. Keep
 Python-only extension identity cases on the Python bridge, and record every
 native-path deviation in `docs/compat.md`.
 
+**H13.5 upstream test map:** port/extend
+`src/MyST-Parser/tests/test_sphinx/test_sphinx_builds.py` cases
+`test_includes`, `test_substitutions`, `test_substitutions_missing`, and
+`test_footnotes`; add `test_fixtures_sphinx.py` coverage for directive
+options, Sphinx directives/roles, definition lists, and attributes; and retain
+`test_renderers/test_include_directive.py::test_errors` for include failures.
+For each fixture, assert parser/doctree output, persisted-doctree behavior,
+source path/line and severity for diagnostics, and final native HTML where
+applicable. The Rust targets are `tests/myst_bridge.rs`,
+`tests/doctree_parity.rs`, and `tests/options.rs`; add focused footnote and
+definition-list regressions rather than treating fixture-file existence as
+parity evidence.
+
 H13 is complete when:
 
 * `.md` configured as `myst` follows the same read -> persisted doctree ->
@@ -2656,6 +2757,12 @@ than accepted as parity. Lean extraction is syntax-level and does not provide
 elaboration or typeclass information. Automatic analyzer discovery from an
 arbitrary document read is still deferred; generated source entry points and
 explicit environment analysis requests are the supported integration path.
+
+The H14a-H14h sections below are the implementation contract and historical
+design rationale, not a claim that those slices are unstarted. H14a-H14h have
+landed; remaining validation is the fixture/parity and compatibility evidence
+in H14i-H14j, plus the explicit rustdoc-schema, Lean syntax, and generated-
+entry-point boundaries above.
 
 1. **Domain and xref consumer:** registers declarations in the build
    environment and resolves roles such as `rust:func` or `lean:thm`.
@@ -2821,30 +2928,16 @@ shortening. The domain must not pretend that a theorem's type is a Rust-like
 function signature; retain Lean's binder and proposition text verbatim after
 the adapter's newline normalization.
 
-#### H14e -- parser-native directives and rendering boundary
+#### H14e -- parser-native directives and rendering boundary (implemented)
 
-The current `docutilsrs` parser has hardcoded directive dispatch and does not
-turn unknown Rust or Lean directives into structured object descriptions.
-Generated RST containing `.. rust:function::` or `.. lean:theorem::` is
-therefore not a valid integration by itself.
-
-Prefer a parser-native structured path:
-
-1. extend the directive registry with source-description handlers registered
-   by `sphinxdocrs`;
-2. lower each handler to the existing description/signature/content model or
-   add the smallest typed node needed for language-specific signatures;
-3. preserve domain, object kind, canonical name, signature, source location,
-   and child documentation as typed attributes; and
-4. make every writer render the node or use a documented generic fallback.
-
-If parser-native support cannot land in the first slice, use a controlled
-generated-RST adapter only for directives already understood by the parser,
-and fail clearly when a requested source directive would otherwise be
-discarded. Do not silently emit plain paragraphs that look like successful
-autodoc output. Add parser tests for nested descriptions, explicit titles,
-content blocks, malformed signatures, and unknown kinds before enabling the
-Rust/Lean directives by default.
+The parser-native Rust/Lean source-description path is implemented; generated
+`rust:*` and `lean:*` descriptions are represented as structured objects and
+rendered through native writers rather than silently becoming plain RST
+paragraphs. Preserve this contract in H14i: tests must cover nested
+descriptions, explicit titles, content blocks, malformed signatures, unknown
+declaration kinds, and source-location diagnostics. When an unsupported kind
+is requested, require a diagnostic rather than a success-shaped empty
+description.
 
 #### H14f -- environment, xrefs, search, and persistence
 
@@ -3045,96 +3138,71 @@ must remain green throughout.
 
 ### 9.5 Remaining work not completed this session
 
-A 2026-07-28 session closed **H6** (theming — it was already
-implemented but undocumented as such) and **H7a**/**H7b**/**H7c**/
-**H7e** in full, plus the `changes` builder half of **H7d**, each with
-its own commit, inline unit tests, and a dedicated
-`tests/builders_<name>.rs` integration suite (see §7). A follow-up
-session (also 2026-07-28) closed **H8a**/**H8b**/**H8c** in full (see
-the Tier H8 table above for what landed and its accepted deviations);
-**H8d** (parallel read/write) was explicitly scoped out as its own
-follow-up given the risk to the event-bus/`BuildEnvironment` mutation
-model. A third session (2026-07-28) closed **H9a**/**H9b**/**H9c**/
-**H9d** in full (see the Tier H9 writeup above for what landed and its
-accepted deviations). **H11** is now complete. The remaining `epub` optional
-packaging features, `texinfo`, and **H10** remain large enough to warrant
-their own sessions. This
-section is a concrete starting point for
-picking them back up, based on what these sessions learned about the
-codebase's actual shape (as opposed to `docutilsrs::doctree::NodeKind`
-in the abstract). H14 is now implemented for the native Rust/Lean
-source-analysis paths. Its remaining boundaries are recorded in the H14
-status note above: live rustdoc JSON must match the pinned `rustdoc-types`
-schema, Lean extraction is syntax-level, and generated source entry points
-are the supported automatic integration path rather than implicit analysis
-of arbitrary document reads:
+**Status refresh (2026-12-08):**
 
-- **`epub` (H7d remainder).** The output is a zip archive
-  (`crate::zip_writer` in `docutilsrs` already exists and is exercised
-  by `odt_writer.rs` — reuse it, don't reimplement zip writing) containing
-  OPF package metadata, an NCX/nav table of contents, and one XHTML file
-  per document (the existing `docutilsrs::html5` writer's output is
-  close enough to valid XHTML for a first cut; real upstream feeds
-  through a stricter `sphinx.builders._epub_base` XHTML serializer).
-  The minimum viable slice is implemented: `mimetype` is uncompressed and
-  first, with `META-INF/container.xml`, `content.opf` metadata/manifest/spine,
-  `nav.xhtml`, `toc.ncx`, and per-doc XHTML. Cover images, embedded fonts,
-  configured pre/post files, and compression remain accepted deviations.
-- **`texinfo`.** No existing `docutilsrs` writer to build on (unlike
-  `epub`/`gettext`/`changes`, which all reused something). This is a
-  real writer from scratch: `@node`/`@chapter`/`@section` header
-  hierarchy from section nesting depth (reuse the same depth-tracking
-  approach as `docutilsrs::text_writer`), `@menu` blocks for
-  toctree-equivalent structure (H5d's `toctree::global_toctree_for_doc`
-  already has the data), Texinfo's own escaping rules for `@`/`{`/`}`.
-  Budget this as comparable in size to H7a's `text_writer.rs`, plus the
-  menu/node cross-referencing work.
-- **H8d (parallel read/write) — the only H8 item still open.** See
-  the Tier H8 section above for the full rationale; in short, the
-  read-phase mutates shared `BuildEnvironment` maps per-document with
-  no synchronization primitive, and `app_events::AppEventManager` is
-  deliberately `Rc<RefCell<_>>` rather than `Arc<Mutex<_>>` (it may
-  wrap non-`Send` Python callables). Needs either a shard-by-docname +
-  merge-afterward design (upstream's own approach) or a `Send`-safe
-  event bus variant for the parallel case specifically.
-- **H9 (autodoc completeness) — done.** See the Tier H9 writeup above
-  for what landed (runtime-import bridge via PyO3, option handling,
-  signature fidelity, `autogen::generate` wiring) and its accepted
-  deviations.
-- **H10 (highlighting).** The native `docutilsrs` code-block path and the
-  Sphinx `automodule` integration now use `pygmentsrs` (native first,
-  Python fallback). The remaining work is the Sphinx-specific highlighting
-  parity suite and top-language gate described in §9, not lexer breadth;
-  re-check `docs/pygments-port-inventory.md` when selecting that matrix.
-- **H11 (parity matrix) — in progress.** The feature-gated matrix harness
-  covers the two fixture sets against all twelve native builders and now
-  normalizes volatile Sphinx/gettext metadata before recording its committed
-  gap snapshot. This makes the evidence repeatable; it does not mean builder
-  output parity is complete. H11.2 remains partial, and H11.3-H11.6 retain the
-  builder-specific gaps recorded above. The matrix requires Python plus
-  upstream Sphinx in the test environment.
-- **H13 (MyST Markdown bridge) — in progress.** The parser-to-
-  `docutilsrs::Doctree` API, `'.md': 'myst'` dispatch, and native mixed-source
-  `.md` to doctree to HTML acceptance gate are implemented. Remaining work is
-  the representative upstream fixture matrix and parity/deviation log in
-  Tier H13.5.
+- **H7d:** EPUB and Texinfo builders are implemented and dispatched. Texinfo
+  body/menu/xref parity remains open; EPUB's remaining package features are
+  recorded as accepted deviations in H7d. Use the upstream test map in that
+  tier rather than the obsolete "writer from scratch" plan below.
+- **H7e/H7f:** keep `doctest` and `coverage` on Python for real runtime
+  semantics; implement the four help-project metadata writers natively under
+  H7f using existing native HTML output.
+- **H3f:** the old full C/C++ keep-Python decision is superseded. Complete
+  both declaration grammars natively; H11's C/C++ page differences are
+  assigned to H3f, not to a Python fallback.
+- **H6d:** native parsing of local theme metadata is a planned follow-up;
+  Python remains the fallback for installed distribution/entry-point
+  discovery.
+- **H8:** H8a-H8c are implemented. H8d parallel read/write and H8e doctree
+  versioning integration remain deferred; their distinct test gates are in
+  the Tier H8 section.
+- **H9:** Python autodoc is complete within its documented deviations; Rust
+  and Lean source autodoc is tracked separately under H14.
+- **H10:** native-first highlighting and lexer breadth are implemented.
+  Sphinx lexer-error logging, relaxed retry, `raiseonerror`, and
+  location-rich diagnostics remain.
+- **H11:** the last recorded strict documentation comparison (2026-12-05)
+  remains below threshold at 99.66% text, 98.58% links, and 98.57%
+  anchors. The external-document matrix last passed 11 of 15 cases. Rerun
+  both after the Dec 8 autosummary change; H11 is not complete.
+- **H13:** H13.1-H13.4 are implemented; H13.5 fixture and diagnostic parity
+  remains open, with upstream test mapping recorded in that tier.
+- **H14:** native Rust/Lean source-analysis paths are implemented. Boundaries
+  remain: rustdoc JSON must match the pinned `rustdoc-types` schema, Lean
+  extraction is syntax-level, and generated source entry points are the
+  supported automatic integration path rather than arbitrary document reads.
+- **H15:** the extension is a native subset with a packaged Python adapter.
+  Pinned upstream 2.7.0 differential coverage and H15g.1-H15g.6 behavior
+  mapping remain; optional H15g.7 integrations must not alter citation
+  results.
 
 Suggested order if resuming:
 
-1. **H11.2** HTML/dirhtml/singlehtml residuals, starting with direct DOM and
-  asset-tag contracts; this is the largest active cluster and the source of
-  the six real-document parity failures.
-2. **H7d**'s remaining Texinfo body and node/menu parity.
-3. **H13.5** native Markdown fixture parity and include/substitution
+1. **Refresh H11 evidence**, then close the HTML/dirhtml/singlehtml semantic
+  gaps without relaxing thresholds.
+2. **H3f** native C grammar, then C++ grammar, domain/xref behavior, and
+  C/C++-owned whole-doc parity differences.
+3. **H7d/H7f** Texinfo body/menu/xref parity, unsupported EPUB cases, and
+  native platform-help metadata writers.
+4. **H13.5** native Markdown fixture parity and include/substitution
   diagnostics.
-4. **H10** Sphinx-specific highlighting behavior and byte/span parity.
-5. **H5a-H5c** richer directive execution and the real pending-xref
-  lifecycle, coordinated with H12's lossless node model.
-6. **H8d** parallel read/write only after the sequential pipeline's output and
-  event contracts remain stable.
+5. **H5a-H5c** directive state-machine, app-facing extension registration,
+  remaining role, and
+  `missing-reference` event behavior; structural pending-xref nodes and
+  supported in-place resolution already exist.
+6. **H10** Sphinx-specific highlighting behavior and byte/span parity.
+7. **H6d** local theme config parsing, retaining the Python distribution
+  discovery fallback.
+8. **H8e** stable doctree UID/versioning integration, then **H8d** parallel
+  read/write only after sequential output, persistence, and event contracts
+  remain stable.
+9. **H15g.1-H15g.6** pinned citation-role, processing, directive/filter,
+  configuration, adapter, and builder parity slices.
 
-The CLI fallback, Python-only builders/extensions, and theme-discovery bridge
-remain explicit boundaries rather than blockers for these native workstreams.
+Python execution (`doctest`/`coverage`), arbitrary third-party extensions,
+and installed-theme distribution discovery remain explicit Python boundaries.
+They do not justify keeping C/C++ domains or portable help-project metadata
+on the Python implementation.
 
 ### 9.2 Current suggested execution order
 
@@ -3142,19 +3210,21 @@ The order below preserves subsystem dependencies. Within each item, choose the
 smallest behavior slice where the LSP inventory identifies an in-scope API or
 upstream-test gap and the current LLVM report identifies reachable missed
 branches. The subsystem-level comparison is only a locator: for example,
-`domains & source_docs` combines several domains, including the intentional
-`c`/`cpp` Python boundary, so its aggregate callable delta must be split by
+`domains & source_docs` combines several domains, including the active H3f
+native C/C++ parser work, so its aggregate callable delta must be split by
 native ownership before creating port work.
 
 | step | items | rationale |
 | --- | --- | --- |
-| 1 | **H11.2** | finish the remaining real-theme HTML/dirhtml/singlehtml DOM, navigation, search, and artifact contracts |
-| 2 | **H7d** | complete Texinfo body and node/menu parity for the native project writer |
-| 3 | **H13.5** | expand MyST fixture parity and include/substitution diagnostics |
-| 4 | **H10** | close Sphinx-specific highlighting behavior and byte/span parity |
-| 5 | **H5a–H5c** | implement richer directive execution and the pending-xref lifecycle with H12 |
-| 6 | **H8d** | add parallel read/write only after sequential output and event contracts remain stable |
-| 7 | **H15a–H15f** | start core/dependency and adapter probes independently; activate native Sphinx integration after H5a/H5b directive and role execution is available |
+| 1 | **H11.2** | refresh the stale post-Dec 8 result and finish real-theme HTML/dirhtml/singlehtml semantic parity |
+| 2 | **H3f** | implement C and C++ declaration grammars natively and close their strict whole-doc parity gaps |
+| 3 | **H7d/H7f** | complete Texinfo and EPUB residuals, then implement the native platform-help metadata writers |
+| 4 | **H13.5** | expand MyST fixture parity and include/substitution diagnostics |
+| 5 | **H5a–H5c** | complete directive state-machine, app-facing extension registration, remaining role, and `missing-reference` event behavior |
+| 6 | **H10** | close Sphinx-specific highlighting behavior and byte/span parity |
+| 7 | **H6d** | parse local theme metadata natively while retaining the installed-distribution fallback |
+| 8 | **H8e/H8d** | wire UID versioning first, then deterministic parallel read/write after sequential contracts stabilize |
+| 9 | **H15g.1–H15g.6** | pin upstream 2.7.0 fixtures and close citation, directive/filter, configuration, adapter, and builder parity |
 
 ### 9.3 Definition of done for the H phase
 
@@ -3532,11 +3602,12 @@ citeproc-rs limitation is documented as an explicit deviation.
 
 #### H15g — sphinxcontrib-bibtex 2.7.0 functional-parity work plan
 
-The current native implementation covers the six common citation roles
-(`cite`, `cite:p`, `cite:t`, `footcite`, `footcite:p`, and `footcite:t`) and
-the two bibliography directives, with CSL formatting and cross-document
-resolution. The remaining role grammar, directive options, Python adapter,
-and Python/Rust fixture parity are still open. Use the published
+The native adapter registers 29 cite/footcite role names and provides
+parser-backed bibliography directives, CSL formatting, and cross-document
+resolution. Registration is not proof of output parity: H15g.1 still needs
+variant-by-variant grammar and output checks, while citation-cluster
+processing, directive options/filters, full Python adapter semantics, and
+Python/Rust fixture parity remain open. Use the published
 `sphinxcontrib-bibtex` 2.7.0 usage/API as the initial reference surface and
 pin the upstream version in parity fixtures so future upstream changes do not
 silently redefine this target. Record each feature as **exact parity**,
@@ -3549,7 +3620,7 @@ rendering, persistence, and invalidation do not honor it end to end.
 
 | slice | behavior to implement and verify | required evidence |
 | --- | --- | --- |
-| **H15g.1 citation grammar and roles** | Match the upstream citation-role family: aliases and modes (`cite`, `cite:p`, `cite:t`, `cite:ps`, `cite:ts`, `cite:ct`, `cite:cts`, `cite:alp`, `cite:alps`); label/year/author variants including plural, parenthetical, and capitalized forms; `cite:empty`; and the corresponding documented `footcite` variants. Parse comma-separated keys, pre-text and post-text on regular citations, locator labels, whitespace, and escaped-space behavior. Footnote citations retain upstream's no-pre/post-text limitation. | Table-driven role parser tests; single- and multi-key output snapshots; malformed/unknown key diagnostics; HTML/LaTeX references and anchors. |
+| **H15g.1 citation grammar and roles** | 29 role names are registered, but verify each documented alias/mode (`cite`, `cite:p`, `cite:t`, `cite:ps`, `cite:ts`, `cite:ct`, `cite:cts`, `cite:alp`, `cite:alps`); label/year/author variants including plural, parenthetical, and capitalized forms; `cite:empty`; and the corresponding `footcite` variants. Check comma-separated keys, pre/post-text on regular citations, locator labels, whitespace, and escaped-space behavior. Footnote citations retain upstream's no-pre/post-text limitation. | Table-driven parser tests; single- and multi-key output snapshots; malformed/unknown key diagnostics; HTML/LaTeX references and anchors. Pin expected outputs to upstream 2.7.0 and map each registered role to its behavior test. |
 | **H15g.2 citation processing** | Process clusters in source order using citeproc, including disambiguation, author/editor fallback, full-author requests, locale/style selection, and stable occurrence identity. Implement `bibtex_reference_style`, `bibtex_foot_reference_style`, tooltip configuration, and tooltip style where the selected engine can express them. Verify repeated citations, citations across documents, no-cite registration, and footnote numbering/order/repeated `footbibliography` behavior. | Focused fixtures against citeproc-rs plus upstream-generated expected HTML/LaTeX/text for the same `.bib`/CSL inputs; deterministic clean and incremental builds. |
 | **H15g.3 bibliography selection and placement** | Support zero/one/many bibliography directives; source-relative BibTeX file arguments; manually listed keys; `:all:`, `:cited:`, `:notcited:`, and per-directive style; `:list: paragraph|bullet|enumerated`, `:enumtype:`, and `:start:`; `:keyprefix:` and `:labelprefix:`; and document-local/multi-document citation ownership. `footbibliography` includes only preceding, not-yet-emitted foot citations in that document. Define duplicate local/global citation behavior and diagnostics instead of silently choosing one bibliography. | Directive option validation; matrix tests for two documents, two bib files and multiple bibliography locations; repeated keys and listing precedence; output parity for paragraph/list forms. |
 | **H15g.4 filter semantics** | Implement a deliberately bounded, non-evaluating filter parser matching the documented safe subset: boolean `and`/`or`/`not`; equality/order comparisons; case-insensitive regex `%`; strings and set literals/operators; and the documented `type`, `key`, `cited`, `docname`, `docnames`, author/editor and entry-field identifiers. Listed keys remain included regardless of filtering. Return source-located syntax/evaluation diagnostics. Never call Python `eval` or accept arbitrary expression execution. | Parser/evaluator unit tests including malformed and adversarial expressions; differential fixture matrix against upstream 2.7.0; proof that filters cannot execute code. |

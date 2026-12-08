@@ -2251,6 +2251,28 @@ fn c_function_parameter_references_link_to_the_function_anchor() {
 }
 
 #[test]
+fn c_field_role_fixture_preserves_function_parameter_fields() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-c/field-role.rst");
+    let (_src, _doctrees, mut env) = make_env_with_file("field-role.rst", source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("field-role").unwrap();
+    env.resolve_xref_nodes(&mut tree, "field-role");
+
+    let fields = (0..tree.nodes_len())
+        .filter(|&id| matches!(tree.node(id).kind, NodeKind::FieldName))
+        .count();
+    assert_eq!(fields, 2, "{}", docutilsrs::pseudo_xml(&tree));
+    assert!(
+        env.c_domain
+            .objects
+            .contains_key(&("function".into(), "f".into()))
+    );
+    assert!(unresolved_xrefs(&tree).is_empty());
+}
+
+#[test]
 fn c_and_cpp_function_pointer_parameters_register_all_parameter_targets() {
     let source = "\
 .. c:function:: void c_api(void (*callback)(int, double), int status, struct Device *device)

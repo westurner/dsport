@@ -1043,6 +1043,10 @@ fixed-arity, variadic, and GNU trailing-ellipsis macro-name cases from
 qualifiers, arrays, pointer-to-array declarators, initializers, storage-class
 specifiers, thread-local forms, and bit-fields from
 `test_domain_c_ast_member_definitions`.
+`c_field_role_fixture_preserves_function_parameter_fields` ports the
+tab-indented `field-role.rst` fixture from `test_domain_c_build_field_role`;
+the docutils parser now expands source tabs to eight-column stops before
+indentation-based block parsing.
 `c_function_pointer_and_nested_return_declarators_keep_function_ids` ports
 callback parameters and nested function-pointer return declarators from
 `test_domain_c_ast_function_definitions`, preserving the function identifier
@@ -1081,7 +1085,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 66
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 67
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

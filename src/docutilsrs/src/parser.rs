@@ -12,6 +12,7 @@
     dead_code
 )]
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::doctree::{Doctree, NodeAttributeValue, NodeId, NodeKind};
@@ -95,11 +96,12 @@ fn parse_rst_impl(
     let _role_lock = crate::roles::lock_global();
     let mut tree = Doctree::new_document(source_path);
     let document = tree.root();
+    let expanded_source = expand_tabs(source);
 
     // Pre-scan for substitution definitions so inline substitution
     // references can be expanded during inline parsing.
     let mut subs: HashMap<String, String> = HashMap::new();
-    let lines: Vec<&str> = source.lines().collect();
+    let lines: Vec<&str> = expanded_source.lines().collect();
     collect_substitutions(&lines, &mut subs);
 
     let blocks = parse_blocks(&lines, 0, 1);
@@ -134,6 +136,35 @@ fn parse_rst_impl(
     // `docutils.parsers.rst.Parser.parse` does.
     crate::roles::restore_default_role();
     tree
+}
+
+fn expand_tabs(source: &str) -> Cow<'_, str> {
+    if !source.contains('\t') {
+        return Cow::Borrowed(source);
+    }
+
+    let mut expanded = String::with_capacity(source.len());
+    let mut column = 0usize;
+    for character in source.chars() {
+        match character {
+            '\t' => {
+                let spaces = 8 - column % 8;
+                for _ in 0..spaces {
+                    expanded.push(' ');
+                }
+                column += spaces;
+            }
+            '\n' => {
+                expanded.push(character);
+                column = 0;
+            }
+            _ => {
+                expanded.push(character);
+                column += 1;
+            }
+        }
+    }
+    Cow::Owned(expanded)
 }
 
 fn normalize_target_placement(tree: &mut Doctree) {

@@ -940,6 +940,9 @@ braced, and expression-width variants from the same upstream matrix.
 assertions verify that those declarations receive canonical v2 IDs; concept
 template-introduction detection now validates the prefix and parameter names
 so initializer braces do not trigger a fallback ID.
+`cpp_member_declarations_with_semicolons_keep_canonical_names` ports the
+semicolon pass from `test_domain_cpp_ast_member_definitions`; trailing
+terminators are removed before member lookup and canonical ID generation.
 
 The `cpp_template_parameter_qualification_fixture_keeps_unknown_targets_unresolved`
 test ports the known-good versus unknown qualified template-parameter
@@ -998,7 +1001,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 49
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 50
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,248
 library tests plus all default integration/binary targets) pass.
 `rustfmt --check` passes for `signature.rs` and `tests/domains_c_cpp.rs`;

@@ -164,7 +164,7 @@ pub(crate) fn split_parameters(parameters: &str) -> Vec<&str> {
 }
 
 pub(crate) fn last_top_level_word(source: &str) -> Option<&str> {
-    let source = top_level_declaration_prefix(source).trim_end();
+    let source = top_level_declaration_prefix(strip_trailing_semicolon(source)).trim_end();
     let mut last = None;
     let mut token_start = None;
     let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
@@ -299,7 +299,9 @@ fn trailing_identifier(source: &str) -> Option<&str> {
 }
 
 pub(crate) fn parameter_name(parameter: &str) -> Option<&str> {
-    let parameter = top_level_declaration_prefix(strip_default_value(parameter)).trim();
+    let parameter =
+        top_level_declaration_prefix(strip_default_value(strip_trailing_semicolon(parameter)))
+            .trim();
     if parameter.is_empty() || parameter == "void" || parameter == "..." {
         return None;
     }
@@ -424,6 +426,14 @@ fn strip_default_value(parameter: &str) -> &str {
         }
     }
     parameter
+}
+
+fn strip_trailing_semicolon(declaration: &str) -> &str {
+    let declaration = declaration.trim_end();
+    declaration
+        .strip_suffix(';')
+        .unwrap_or(declaration)
+        .trim_end()
 }
 
 #[cfg(test)]

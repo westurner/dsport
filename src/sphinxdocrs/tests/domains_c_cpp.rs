@@ -966,6 +966,40 @@ References: :cpp:member:`Storage::compact`,
 }
 
 #[test]
+fn cpp_member_declarations_with_semicolons_keep_canonical_names() {
+    let source = "\
+.. cpp:member:: int value;
+
+References: :cpp:member:`value`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("member".into(), "value".into())),
+        "member map: {:?}",
+        env.cpp_domain.objects.keys().collect::<Vec<_>>()
+    );
+
+    let mut tree = env.get_doctree("index").unwrap();
+    assert!(
+        object_ids(&tree).contains(&"_CPPv45value".to_string()),
+        "member IDs: {:?}",
+        object_ids(&tree)
+    );
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form() {
     let source = "\
 .. cpp:function:: void paren_5::operator()(int)

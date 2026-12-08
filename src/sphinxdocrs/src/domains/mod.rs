@@ -117,6 +117,36 @@ pub struct XrefTarget {
     pub title: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DeclarationOrigin {
+    pub objtype: String,
+    pub fullname: String,
+    pub signature: String,
+    pub docname: String,
+    pub line: Option<u32>,
+}
+
+pub(crate) fn duplicate_declaration_warning(
+    domain: &str,
+    signature: &str,
+    docname: &str,
+    line: Option<u32>,
+    first: &DeclarationOrigin,
+) -> String {
+    let language = match domain {
+        "cpp" => "C++",
+        "c" => "C",
+        other => other,
+    };
+    let (directive, declaration) = signature.split_once(' ').unwrap_or((signature, ""));
+    format!(
+        "{docname}:{}: WARNING: Duplicate {language} declaration, also defined at {}:{}. Declaration is '.. {directive}:: {declaration}'.",
+        line.unwrap_or(1),
+        first.docname,
+        first.line.unwrap_or(1)
+    )
+}
+
 /// A cross-reference recovered from an inline role during the read phase.
 ///
 /// See the module-level accepted-deviation note for why this is a

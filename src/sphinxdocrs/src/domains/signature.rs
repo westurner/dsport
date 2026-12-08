@@ -224,6 +224,26 @@ pub(crate) fn template_parameter_name(parameter: &str) -> Option<&str> {
     trailing_identifier(parameter)
 }
 
+pub(crate) fn declaration_source_line(
+    source: &str,
+    signature: &str,
+    occurrence: usize,
+) -> Option<u32> {
+    let (directive, declaration) = signature.split_once(' ')?;
+    let declaration = declaration.split_whitespace().collect::<Vec<_>>().join(" ");
+    let directive = format!(".. {directive}::");
+    source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let line = line.trim_start();
+            let body = line.strip_prefix(&directive)?.trim();
+            (body.split_whitespace().collect::<Vec<_>>().join(" ") == declaration)
+                .then_some(index as u32 + 1)
+        })
+        .nth(occurrence)
+}
+
 fn top_level_declaration_prefix(source: &str) -> &str {
     let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
     let mut quote = None;
@@ -417,7 +437,9 @@ fn strip_default_value(parameter: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{function_parameter_range, parameter_name, split_parameters};
+    use super::{
+        declaration_source_line, function_parameter_range, parameter_name, split_parameters,
+    };
 
     #[test]
     fn splits_nested_parameter_types_and_quoted_commas() {
@@ -459,5 +481,18 @@ mod tests {
         let declaration = "void operator<(int left, int right)";
         let (open, close) = function_parameter_range(declaration).unwrap();
         assert_eq!(&declaration[open + 1..close], "int left, int right");
+    }
+
+    #[test]
+    fn finds_original_source_line_for_object_directives() {
+        let source = ".. c:struct:: CThing\n\n.. cpp:class:: CppThing\n";
+        assert_eq!(
+            declaration_source_line(source, "c:struct CThing", 0),
+            Some(1)
+        );
+        assert_eq!(
+            declaration_source_line(source, "cpp:class CppThing", 0),
+            Some(3)
+        );
     }
 }

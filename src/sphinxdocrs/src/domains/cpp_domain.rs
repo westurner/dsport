@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::signature::{
-    function_parameter_range, last_top_level_word, matching_delimiter, parameter_name,
-    split_parameters, template_parameter_name,
+    declaration_source_line, function_parameter_range, last_top_level_word, matching_delimiter,
+    parameter_name, split_parameters, template_parameter_name,
 };
-use super::{Domain, ObjectEntry, XrefTarget};
+use super::{DeclarationOrigin, Domain, ObjectEntry, XrefTarget, duplicate_declaration_warning};
 use crate::environment::BuildEnvironment;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +36,8 @@ pub struct CPPDomain {
     pub objects: HashMap<(String, String), (String, String, String)>,
     #[serde(default)]
     function_overloads: Vec<CppFunctionOverload>,
+    #[serde(default)]
+    declaration_origins: Vec<DeclarationOrigin>,
 }
 
 fn cpp_function_name_prefix(prefix: &str) -> Option<String> {
@@ -92,8 +94,15 @@ impl CPPDomain {
     }
 
     /// Register declarations and parameter targets from parsed C++ signatures.
-    pub fn note_tree(&mut self, docname: &str, tree: &docutilsrs::doctree::Doctree) {
+    pub fn note_tree(
+        &mut self,
+        docname: &str,
+        source: &str,
+        tree: &docutilsrs::doctree::Doctree,
+    ) -> Vec<String> {
         let namespace_contexts = cpp_namespace_contexts(tree);
+        let mut warnings = Vec::new();
+        let mut signature_occurrences = HashMap::<String, usize>::new();
         for id in 0..tree.nodes_len() {
             let docutilsrs::doctree::NodeKind::ObjectDescription { ids, sig_text, .. } =
                 &tree.node(id).kind
@@ -109,6 +118,10 @@ impl CPPDomain {
             if ids.is_empty() {
                 continue;
             }
+            let occurrence = signature_occurrences.entry(sig_text.clone()).or_default();
+            let line =
+                declaration_source_line(source, sig_text, *occurrence).or(tree.node(id).line);
+            *occurrence += 1;
             let name = if objtype == "function" {
                 cpp_function_declaration_name(declaration)
             } else {
@@ -137,6 +150,29 @@ impl CPPDomain {
                     names.push(without_anonymous_scopes);
                 }
             }
+            let identity_signature = if objtype == "function" {
+                sig_text.clone()
+            } else {
+                String::new()
+            };
+            if let Some(first) = self.declaration_origins.iter().find(|origin| {
+                origin.fullname == qualified_name
+                    && (origin.objtype != "function"
+                        || objtype != "function"
+                        || origin.signature == identity_signature)
+            }) {
+                warnings.push(duplicate_declaration_warning(
+                    "cpp", sig_text, docname, line, first,
+                ));
+                continue;
+            }
+            self.declaration_origins.push(DeclarationOrigin {
+                objtype: objtype.to_string(),
+                fullname: qualified_name.clone(),
+                signature: identity_signature,
+                docname: docname.to_string(),
+                line,
+            });
             for parameter in cpp_template_parameter_names(sig_text) {
                 self.note_object(
                     "templateParam",
@@ -185,6 +221,7 @@ impl CPPDomain {
                 }
             }
         }
+        warnings
     }
 
     fn lookup(&self, objtypes: &[&str], target: &str) -> Option<(String, String)> {
@@ -713,6 +750,8 @@ impl Domain for CPPDomain {
     }
 
     fn clear_doc(&mut self, docname: &str) {
+        self.declaration_origins
+            .retain(|origin| origin.docname != docname);
         self.objects.retain(|_, (owner, _, _)| owner != docname);
         self.function_overloads
             .retain(|overload| overload.docname != docname);

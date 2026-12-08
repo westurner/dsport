@@ -702,6 +702,8 @@ impl SphinxApp {
         self.env
             .borrow_mut()
             .read_docs(docnames, Some(&self.events))?;
+        self.warnings
+            .extend(self.env.borrow_mut().take_domain_warnings());
 
         self.events.borrow_mut().emit("env-updated", &[])?;
         self.status_messages.push(format!(

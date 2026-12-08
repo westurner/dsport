@@ -4,8 +4,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::signature::{function_parameter_range, parameter_name, split_parameters};
-use super::{Domain, ObjectEntry, XrefTarget};
+use super::signature::{
+    declaration_source_line, function_parameter_range, parameter_name, split_parameters,
+};
+use super::{DeclarationOrigin, Domain, ObjectEntry, XrefTarget, duplicate_declaration_warning};
 use crate::environment::BuildEnvironment;
 
 fn without_anonymous_scopes(name: &str) -> String {
@@ -21,6 +23,8 @@ pub struct CDomain {
     /// `(objtype, fullname) -> (docname, anchor, signature)`.
     #[serde(with = "crate::domains::tuple_key_map")]
     pub objects: HashMap<(String, String), (String, String, String)>,
+    #[serde(default)]
+    declaration_origins: Vec<DeclarationOrigin>,
 }
 
 impl CDomain {
@@ -42,7 +46,14 @@ impl CDomain {
     }
 
     /// Register declarations and parameter targets from parsed C signatures.
-    pub fn note_tree(&mut self, docname: &str, tree: &docutilsrs::doctree::Doctree) {
+    pub fn note_tree(
+        &mut self,
+        docname: &str,
+        source: &str,
+        tree: &docutilsrs::doctree::Doctree,
+    ) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let mut signature_occurrences = HashMap::<String, usize>::new();
         for id in 0..tree.nodes_len() {
             let docutilsrs::doctree::NodeKind::ObjectDescription { ids, sig_text, .. } =
                 &tree.node(id).kind
@@ -58,7 +69,28 @@ impl CDomain {
             if ids.is_empty() {
                 continue;
             }
+            let occurrence = signature_occurrences.entry(sig_text.clone()).or_default();
+            let line =
+                declaration_source_line(source, sig_text, *occurrence).or(tree.node(id).line);
+            *occurrence += 1;
             let fullname = ids.strip_prefix("c.").unwrap_or(ids).to_string();
+            if let Some(first) = self
+                .declaration_origins
+                .iter()
+                .find(|origin| origin.objtype == objtype && origin.fullname == fullname)
+            {
+                warnings.push(duplicate_declaration_warning(
+                    "c", sig_text, docname, line, first,
+                ));
+                continue;
+            }
+            self.declaration_origins.push(DeclarationOrigin {
+                objtype: objtype.to_string(),
+                fullname: fullname.clone(),
+                signature: sig_text.clone(),
+                docname: docname.to_string(),
+                line,
+            });
             self.note_object(
                 objtype,
                 fullname.clone(),
@@ -95,6 +127,7 @@ impl CDomain {
                 }
             }
         }
+        warnings
     }
 
     fn lookup_entry(&self, objtypes: &[&str], target: &str) -> Option<(String, String, String)> {
@@ -215,5 +248,7 @@ impl Domain for CDomain {
 
     fn clear_doc(&mut self, docname: &str) {
         self.objects.retain(|_, (owner, _, _)| owner != docname);
+        self.declaration_origins
+            .retain(|origin| origin.docname != docname);
     }
 }

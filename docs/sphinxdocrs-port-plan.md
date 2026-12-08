@@ -919,12 +919,19 @@ either declaration grammar.
 the first target for duplicate non-overloaded declarations, rather than
 silently replacing it with a later document's target. The two-document
 regression is `c_and_cpp_duplicate_declarations_keep_the_first_registered_target`.
-Upstream duplicate-declaration diagnostics and source-line/origin reporting
-remain open under H3f; retaining the first target alone is not full duplicate
-parity.
+Duplicate C/C++ diagnostics now include the previous declaration's document
+and source line, and `SphinxApp` reports them through its warning stream.
+`cpp_mixed_duplicate_declarations_report_upstream_style_warnings` ports the
+upstream mixed struct/function/repeated-struct case;
+`sphinx_app_reports_duplicate_c_and_cpp_declarations` covers warning
+propagation through a build. Overloaded C++ functions with distinct
+signatures remain valid and are covered by the multi-declaration fixture.
+The persistence schema defaults declaration-origin metadata for existing
+environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** the 3 signature-helper unit tests, all 36
-`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` pass.
+**Verification (2026-12-08):** the 4 signature-helper unit tests, all 38
+`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,245
+library tests plus all default integration/binary targets) pass.
 `rustfmt --check` passes for the modified Rust sources and tests.
 Package-wide `cargo clippy --all-targets -- -D warnings` remains blocked by
 existing workspace/crate lints; the non-denying library Clippy run reports no
@@ -940,8 +947,10 @@ grammar/parity gate remain open.
 roles, and signature line wrapping. For C++, port the corresponding
 `test_domain_cpp_ast_*` groups (especially operators, nested names, templates,
 template arguments, concepts, and xref parsing), including
-`test_domain_cpp_template_parameters_is_pack`; also port
-`test_domain_cpp_build_*` and parse tests, intersphinx, overload lookup, and
+`test_domain_cpp_template_parameters_is_pack`; the multi-declaration and
+operator-lookup roots; and `test_domain_cpp_parse_mix_decl_duplicate`.
+Continue with remaining `test_domain_cpp_build_*` and parse tests,
+intersphinx, overload lookup, and
 the HTML/text signature line-length cases. Extend `tests/domains_c_cpp.rs` with parser/domain cases
 and add a feature-gated C/C++ output-parity target if the current fixture
 target cannot express the upstream matrix. H3f is complete only when both

@@ -1,9 +1,11 @@
 //! Anchor parity tests ported from Sphinx's C and C++ domain tests.
 
 use docutilsrs::doctree::{Doctree, NodeKind};
+use sphinxdocrs::application::SphinxApp;
 use sphinxdocrs::config::{ConfigVal, SphinxConfig};
 use sphinxdocrs::environment::{BuildEnvironment, EnvProject};
 use sphinxdocrs::intersphinx::{InventoryEntry, dumps};
+use std::collections::HashMap;
 use tempfile::TempDir;
 
 fn make_env(source: &str) -> (TempDir, TempDir, BuildEnvironment) {
@@ -162,6 +164,47 @@ fn c_and_cpp_duplicate_declarations_keep_the_first_registered_target() {
             .map(|(docname, _, _)| docname.as_str()),
         Some("a")
     );
+    assert_eq!(
+        env.domain_warnings,
+        [
+            "b:1: WARNING: Duplicate C declaration, also defined at a:1. Declaration is '.. c:struct:: DuplicateC'.",
+            "b:3: WARNING: Duplicate C++ declaration, also defined at a:3. Declaration is '.. cpp:class:: DuplicateCpp'.",
+        ]
+    );
+}
+
+#[test]
+fn sphinx_app_reports_duplicate_c_and_cpp_declarations() {
+    let src = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let doctrees = TempDir::new().unwrap();
+    std::fs::write(
+        src.path().join("index.rst"),
+        ".. c:struct:: DuplicateC\n\n.. cpp:class:: DuplicateCpp\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.path().join("second.rst"),
+        ".. c:struct:: DuplicateC\n\n.. cpp:class:: DuplicateCpp\n",
+    )
+    .unwrap();
+    let mut app = SphinxApp::new(
+        src.path(),
+        out.path(),
+        doctrees.path(),
+        "html",
+        HashMap::new(),
+    )
+    .unwrap();
+
+    app.build().unwrap();
+
+    assert!(app.warnings.iter().any(|warning| {
+        warning.contains("second:1: WARNING: Duplicate C declaration, also defined at index:1.")
+    }));
+    assert!(app.warnings.iter().any(|warning| {
+        warning.contains("second:3: WARNING: Duplicate C++ declaration, also defined at index:3.")
+    }));
 }
 
 #[test]
@@ -355,6 +398,11 @@ fn cpp_multi_declaration_lookup_fixture_resolves_local_names() {
     let (_src, _doctrees, mut env) = make_env_with_file("multi-decl-lookup.rst", source);
     env.find_files().unwrap();
     env.read_all().unwrap();
+    assert!(
+        env.domain_warnings.is_empty(),
+        "valid overloads should not warn: {:?}",
+        env.domain_warnings
+    );
 
     let mut tree = env.get_doctree("multi-decl-lookup").unwrap();
     env.resolve_xref_nodes(&mut tree, "multi-decl-lookup");
@@ -763,6 +811,22 @@ fn cpp_operator_lookup_fixture_matches_upstream_resolution() {
     ];
     expected.sort();
     assert_eq!(unresolved, expected, "{}", docutilsrs::pseudo_xml(&tree));
+}
+
+#[test]
+fn cpp_mixed_duplicate_declarations_report_upstream_style_warnings() {
+    let source = ".. cpp:struct:: A\n.. cpp:function:: void A()\n.. cpp:struct:: A\n";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert_eq!(
+        env.domain_warnings,
+        [
+            "index:2: WARNING: Duplicate C++ declaration, also defined at index:1. Declaration is '.. cpp:function:: void A()'.",
+            "index:3: WARNING: Duplicate C++ declaration, also defined at index:1. Declaration is '.. cpp:struct:: A'.",
+        ]
+    );
 }
 
 #[test]

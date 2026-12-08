@@ -361,6 +361,9 @@ pub struct BuildEnvironment {
     pub c_domain: CDomain,
     /// The `cpp` domain: C++ declarations and function parameters.
     pub cpp_domain: CPPDomain,
+    /// Diagnostics collected while registering family-domain declarations
+    /// during the current read pass; drained by `SphinxApp` after `read_docs`.
+    pub domain_warnings: Vec<String>,
     /// The `rust` domain: declarations lowered from rustdoc JSON (**H14c**).
     pub rust_domain: RustDomain,
     /// The `lean` domain: declarations lowered from Arborium (**H14d**).
@@ -473,6 +476,7 @@ impl BuildEnvironment {
             js_domain: JsDomain::new(),
             c_domain: CDomain::new(),
             cpp_domain: CPPDomain::new(),
+            domain_warnings: Vec::new(),
             rust_domain: RustDomain::new(),
             lean_domain: LeanDomain::new(),
             source_snapshots: HashMap::new(),
@@ -1518,6 +1522,10 @@ impl BuildEnvironment {
         self.read_all_impl(docnames, events)
     }
 
+    pub fn take_domain_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.domain_warnings)
+    }
+
     fn read_all_impl(
         &mut self,
         docnames: Vec<String>,
@@ -1525,6 +1533,7 @@ impl BuildEnvironment {
     ) -> Result<Vec<String>, BuildError> {
         use crate::app_events::EventArg;
 
+        self.domain_warnings.clear();
         for docname in &docnames {
             let path = self.doc2path(docname);
             let source = read_source_file(&path, &self.config.source_encoding()).map_err(|e| {
@@ -1699,7 +1708,7 @@ impl BuildEnvironment {
         }
 
         self.note_domain_data(docname, parse_source);
-        self.note_family_domain_data(docname, &tree);
+        self.note_family_domain_data(docname, source, &tree);
 
         self.store_doctree(docname, &tree)?;
         self.record_doc_read(docname.to_string(), now_micros());
@@ -2383,9 +2392,11 @@ impl BuildEnvironment {
         }
     }
 
-    fn note_family_domain_data(&mut self, docname: &str, tree: &Doctree) {
-        self.c_domain.note_tree(docname, tree);
-        self.cpp_domain.note_tree(docname, tree);
+    fn note_family_domain_data(&mut self, docname: &str, source: &str, tree: &Doctree) {
+        self.domain_warnings
+            .extend(self.c_domain.note_tree(docname, source, tree));
+        self.domain_warnings
+            .extend(self.cpp_domain.note_tree(docname, source, tree));
     }
 
     // ── H3d: search-object population ─────────────────────────────────────────

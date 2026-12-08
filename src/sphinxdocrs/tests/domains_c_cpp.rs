@@ -1675,6 +1675,71 @@ References: :cpp:member:`Storage::compact`,
 }
 
 #[test]
+fn cpp_member_and_function_initializer_table_keeps_names_and_ids() {
+    let source = "\
+.. cpp:class:: Initializers
+
+   .. cpp:member:: T plain
+
+   .. cpp:member:: T assigned = 42
+
+   .. cpp:member:: T empty = {}
+
+   .. cpp:member:: T list = {42, 42, 42,}
+
+   .. cpp:member:: T pack = {42, 42, args...}
+
+   .. cpp:member:: T direct{}
+
+   .. cpp:member:: T direct_list{42, 42, 42}
+
+.. cpp:function:: void f(T value = {42, 42, 42})
+
+References: :cpp:member:`Initializers::plain`,
+:cpp:member:`Initializers::assigned`, :cpp:member:`Initializers::empty`,
+:cpp:member:`Initializers::list`, :cpp:member:`Initializers::pack`,
+:cpp:member:`Initializers::direct`, :cpp:member:`Initializers::direct_list`,
+and :cpp:func:`f`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for member in [
+        "plain",
+        "assigned",
+        "empty",
+        "list",
+        "pack",
+        "direct",
+        "direct_list",
+    ] {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&("member".into(), format!("Initializers::{member}"))),
+            "missing member {member}: {:?}",
+            env.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    assert!(
+        ids.contains(&"_CPPv41f1T".to_string()),
+        "missing initialized function anchor: {ids:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_member_declarations_with_semicolons_keep_canonical_names() {
     let source = "\
 .. cpp:member:: int value;

@@ -6692,7 +6692,7 @@ fn cpp_template_prefix(declaration: &str) -> (String, &str) {
         return (String::new(), declaration);
     };
     let parameters = split_cpp_parameters(&rest[..close]);
-    let template_id = if parameters == [""] {
+    let template_id = if parameters.is_empty() || parameters == [""] {
         "IE".to_string()
     } else if parameters.len() == 1 {
         "I0E".to_string()
@@ -6916,28 +6916,11 @@ fn cpp_encode_template_argument(argument: &str) -> Option<String> {
 }
 
 fn split_cpp_parameters(parameters: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut angle_depth = 0;
-    let mut paren_depth = 0;
-    for (index, character) in parameters.char_indices() {
-        match character {
-            '<' => angle_depth += 1,
-            '>' => angle_depth -= 1,
-            '(' => paren_depth += 1,
-            ')' => paren_depth -= 1,
-            ',' if angle_depth == 0 && paren_depth == 0 => {
-                parts.push(parameters[start..index].trim());
-                start = index + character.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    parts.push(parameters[start..].trim());
-    parts
+    crate::domains::split_parameters(parameters)
 }
 
 fn cpp_encode_type(parameter: &str) -> Option<String> {
+    let parameter = crate::domains::strip_initializer(parameter).trim();
     let words = parameter.split_whitespace().collect::<Vec<_>>();
     let mut type_words = words.as_slice();
     let mut declarator = String::new();
@@ -7098,7 +7081,7 @@ fn cpp_encode_function_pointer_type(ty: &str) -> Option<String> {
     encoded.push('F');
     encoded.push_str(&cpp_encode_type(return_type)?);
     let parameters = split_cpp_parameters(&function_type[1..parameters_close]);
-    if parameters == [""] {
+    if parameters.is_empty() || parameters == [""] {
         encoded.push('v');
     } else {
         for parameter in parameters {
@@ -7125,7 +7108,7 @@ fn cpp_encode_function_type(ty: &str) -> Option<String> {
 
     let mut encoded = format!("F{}", cpp_encode_type(return_type)?);
     let parameters = split_cpp_parameters(parameters);
-    if parameters == [""] {
+    if parameters.is_empty() || parameters == [""] {
         encoded.push('v');
     } else {
         for parameter in parameters {
@@ -7207,7 +7190,7 @@ fn cpp_encode_member_function_pointer_type(ty: &str) -> Option<String> {
     encoded.push('F');
     encoded.push_str(&cpp_encode_type(ty[..open].trim())?);
     let parameters = split_cpp_parameters(parameters);
-    if parameters == [""] {
+    if parameters.is_empty() || parameters == [""] {
         encoded.push('v');
     } else {
         for parameter in parameters {

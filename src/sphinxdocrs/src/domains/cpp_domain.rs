@@ -804,7 +804,11 @@ impl Domain for CPPDomain {
             "any" => all_types,
             _ => &[][..],
         };
-        let (docname, anchor) = if matches!(reftype, "func" | "function") {
+        let is_function_signature = matches!(reftype, "func" | "function")
+            || (reftype == "any"
+                && parse_cpp_function_signature(target)
+                    .is_some_and(|signature| signature.is_signature));
+        let (docname, anchor) = if is_function_signature {
             self.lookup_function(target)?
         } else {
             self.lookup(objtypes, target)?

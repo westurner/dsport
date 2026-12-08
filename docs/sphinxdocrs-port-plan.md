@@ -1011,6 +1011,10 @@ keeps `class`/`struct` after a C++ template parameter list.
 `cpp_type_alias_signatures_render_typedef_using_and_type_keywords` ports the
 `typedef`, `using`, and unspecified `type` titles from the C++ domain examples,
 including templated aliases.
+`cpp_member_and_function_initializer_table_keeps_names_and_ids` ports
+assignment, empty/list/pack braced, and direct-list initialization from
+`test_domain_cpp_ast_initializers`. Shared balanced parameter splitting keeps
+commas inside braced defaults from becoming separate function parameters.
 `cpp_anonymous_union_signature_uses_anonymous_label` keeps the anonymous C++
 union's visible `[anonymous]` label while preserving its canonical anchor.
 `theme_render::tests::local_toc_qualifies_cpp_members_with_parent_names`
@@ -1103,7 +1107,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 73
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 74
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

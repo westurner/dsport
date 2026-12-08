@@ -257,7 +257,10 @@ fn top_level_declaration_prefix(source: &str) -> &str {
         }
 
         if angle == 0 && paren == 0 && bracket == 0 && brace == 0 {
-            if character == '=' {
+            if character == '=' && is_assignment_equal(source, index) {
+                return &source[..index];
+            }
+            if character == '{' {
                 return &source[..index];
             }
             if character == ':'
@@ -282,6 +285,16 @@ fn top_level_declaration_prefix(source: &str) -> &str {
         }
     }
     source
+}
+
+pub(crate) fn strip_initializer(parameter: &str) -> &str {
+    top_level_declaration_prefix(strip_default_value(parameter))
+}
+
+fn is_assignment_equal(source: &str, index: usize) -> bool {
+    let before = source[..index].chars().next_back();
+    let after = source[index + 1..].chars().next();
+    !matches!(before, Some('=' | '!' | '<' | '>')) && after != Some('=')
 }
 
 fn trailing_identifier(source: &str) -> Option<&str> {
@@ -417,8 +430,7 @@ fn strip_default_value(parameter: &str) -> &str {
                 && paren == 0
                 && bracket == 0
                 && brace == 0
-                && parameter.as_bytes().get(index.wrapping_sub(1)) != Some(&b'=')
-                && parameter.as_bytes().get(index + 1) != Some(&b'=') =>
+                && is_assignment_equal(parameter, index) =>
             {
                 return &parameter[..index];
             }

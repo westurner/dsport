@@ -243,12 +243,7 @@ impl CPPDomain {
                 }
                 let declaration = overload.signature.strip_prefix("cpp:function ")?;
                 let candidate = parse_cpp_function_signature(declaration)?;
-                (candidate.name
-                    == requested
-                        .name
-                        .rsplit("::")
-                        .next()
-                        .unwrap_or(&requested.name)
+                (local_cpp_name(&candidate.name) == local_cpp_name(&requested.name)
                     && candidate.parameters == requested.parameters
                     && candidate.qualifiers == requested.qualifiers)
                     .then(|| (overload.docname.clone(), overload.anchor.clone()))
@@ -276,12 +271,7 @@ impl CPPDomain {
                 }
                 let declaration = overload.signature.strip_prefix("cpp:function ")?;
                 let candidate = parse_cpp_function_signature(declaration)?;
-                if candidate.name
-                    == requested
-                        .name
-                        .rsplit("::")
-                        .next()
-                        .unwrap_or(&requested.name)
+                if local_cpp_name(&candidate.name) == local_cpp_name(&requested.name)
                     && candidate.parameters == requested.parameters
                     && candidate.qualifiers == requested.qualifiers
                 {
@@ -341,6 +331,10 @@ fn cpp_name_matches(candidate: &str, target: &str) -> bool {
         || candidate
             .strip_suffix(target)
             .is_some_and(|prefix| prefix.ends_with("::"))
+}
+
+fn local_cpp_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
 }
 
 fn alias_signature(overload: &CppFunctionOverload) -> Option<CppAliasSignature> {

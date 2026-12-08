@@ -504,6 +504,46 @@ References: :cpp:func:`paren_5::operator()` and :cpp:func:`paren_6::operator()()
 }
 
 #[test]
+fn cpp_conversion_and_symbol_operators_register_and_resolve_natively() {
+    let source = "\
+.. cpp:function:: bool Widget::operator bool() const
+
+.. cpp:function:: int Widget::operator+(int value) const
+
+References: :cpp:func:`Widget::operator bool() const` and
+:cpp:func:`Widget::operator+(int) const`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let conversion_anchor = env
+        .cpp_domain
+        .objects
+        .get(&("function".to_string(), "Widget::operator bool".to_string()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("conversion operator should retain its complete name");
+    let plus_anchor = env
+        .cpp_domain
+        .objects
+        .get(&("function".to_string(), "Widget::operator+".to_string()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("symbol operator should retain its complete name");
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(links.contains(&format!("#{conversion_anchor}")));
+    assert!(links.contains(&format!("#{plus_anchor}")));
+}
+
+#[test]
 fn cpp_template_and_const_member_ids_match_upstream_docs() {
     let (_src, _doctrees, mut env) =
         make_env(include_str!("../../sphinx/doc/usage/domains/cpp.rst"));

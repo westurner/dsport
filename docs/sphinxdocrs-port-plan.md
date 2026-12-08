@@ -910,8 +910,11 @@ upstream operator-lookup fixture). The
 `test_domain_c_build_ns_lookup`. C++ class-template registration now keeps the
 full template name, registers named packs and pointer-to-member template
 parameters, handles defaulted parameters and base clauses, and skips
-invented names for unnamed packs; this is covered by
-`cpp_template_packs_register_only_declared_parameter_names`. Shared helper
+invented names for unnamed packs and unnamed pointer-to-member parameters.
+The integration case is `cpp_template_packs_register_only_declared_parameter_names`;
+`domains::signature::cpp_template_parameter_names_follow_named_declarators`
+ports the upstream `test_domain_cpp_template_parameters_is_pack` declarator
+table and verifies which declarations actually have names. Shared helper
 unit cases remain in `domains::signature`. These slices do not complete
 either declaration grammar.
 
@@ -937,8 +940,8 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** the 4 signature-helper unit tests, all 39
-`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,245
+**Verification (2026-12-08):** the 5 signature-helper unit tests, all 39
+`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,246
 library tests plus all default integration/binary targets) pass.
 `rustfmt --check` passes for the modified Rust sources and tests.
 Package-wide `cargo clippy --all-targets -- -D warnings` remains blocked by

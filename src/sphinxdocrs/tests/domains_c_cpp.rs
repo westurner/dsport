@@ -899,9 +899,11 @@ fn cpp_template_packs_register_only_declared_parameter_names() {
     let source = "\
 .. cpp:class:: template<typename... Ts, int... Ns> Pack<Ts, Ns>
 
-.. cpp:class:: template<int X::*> MemberPointer<X>
+.. cpp:class:: template<int X::*> MemberPointer
 
-.. cpp:class:: template<int (Y::*)(bool)> MemberFunctionPointer<Y>
+.. cpp:class:: template<int (Y::*)(bool)> MemberFunctionPointer
+
+.. cpp:class:: template<int (Z::*member)(bool)> MemberFunctionPointerWithName<Z>
 
 .. cpp:class:: template<typename T, int N = 2> Derived<T, N> : Base<T>
 
@@ -915,10 +917,10 @@ fn cpp_template_packs_register_only_declared_parameter_names() {
         ("class", "Pack<Ts, Ns>"),
         ("templateParam", "Pack<Ts, Ns>::Ts"),
         ("templateParam", "Pack<Ts, Ns>::Ns"),
-        ("class", "MemberPointer<X>"),
-        ("templateParam", "MemberPointer<X>::X"),
-        ("class", "MemberFunctionPointer<Y>"),
-        ("templateParam", "MemberFunctionPointer<Y>::Y"),
+        ("class", "MemberPointer"),
+        ("class", "MemberFunctionPointer"),
+        ("class", "MemberFunctionPointerWithName<Z>"),
+        ("templateParam", "MemberFunctionPointerWithName<Z>::member"),
         ("class", "Derived<T, N>"),
         ("templateParam", "Derived<T, N>::T"),
         ("templateParam", "Derived<T, N>::N"),
@@ -932,11 +934,18 @@ fn cpp_template_packs_register_only_declared_parameter_names() {
             env.cpp_domain.objects.keys().collect::<Vec<_>>()
         );
     }
-    assert!(
-        !env.cpp_domain
-            .objects
-            .contains_key(&("templateParam".into(), "Unnamed::typename".into()))
-    );
+    for unnamed_parameter in [
+        "MemberPointer::X",
+        "MemberFunctionPointer::Y",
+        "Unnamed::typename",
+    ] {
+        assert!(
+            !env.cpp_domain
+                .objects
+                .contains_key(&("templateParam".into(), unnamed_parameter.into())),
+            "unnamed template parameter {unnamed_parameter} must not be registered"
+        );
+    }
 }
 
 #[test]

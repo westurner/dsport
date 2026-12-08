@@ -216,11 +216,6 @@ pub(crate) fn template_parameter_name(parameter: &str) -> Option<&str> {
     if let Some(name) = indirect_declarator_name(parameter) {
         return Some(name);
     }
-    if let Some(pointer_to_member) = parameter.find("::*")
-        && let Some(name) = trailing_identifier(&parameter[..pointer_to_member])
-    {
-        return Some(name);
-    }
     trailing_identifier(parameter)
 }
 
@@ -439,6 +434,7 @@ fn strip_default_value(parameter: &str) -> &str {
 mod tests {
     use super::{
         declaration_source_line, function_parameter_range, parameter_name, split_parameters,
+        template_parameter_name,
     };
 
     #[test]
@@ -494,5 +490,40 @@ mod tests {
             declaration_source_line(source, "cpp:class CppThing", 0),
             Some(3)
         );
+    }
+
+    #[test]
+    fn cpp_template_parameter_names_follow_named_declarators() {
+        let cases = [
+            ("typename", None),
+            ("typename T", Some("T")),
+            ("typename...", None),
+            ("typename... T", Some("T")),
+            ("int", None),
+            ("int N", Some("N")),
+            ("int* N", Some("N")),
+            ("int& N", Some("N")),
+            ("int&... N", Some("N")),
+            ("int*... N", Some("N")),
+            ("int...", None),
+            ("int... N", Some("N")),
+            ("auto", None),
+            ("auto...", None),
+            ("int X::*", None),
+            ("int X::*...", None),
+            ("int (X::*)(bool)", None),
+            ("int (X::*x)(bool)", Some("x")),
+            ("int (X::*)(bool)...", None),
+            ("template<typename> class", None),
+            ("template<typename> class...", None),
+        ];
+
+        for (parameter, expected) in cases {
+            assert_eq!(
+                template_parameter_name(parameter),
+                expected,
+                "template parameter: {parameter}"
+            );
+        }
     }
 }

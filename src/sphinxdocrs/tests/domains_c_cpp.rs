@@ -409,7 +409,12 @@ fn c_member_attribute_table_preserves_declared_names() {
     let declarations = attributes
         .iter()
         .enumerate()
-        .map(|(index, attribute)| (format!("member_{index}"), format!("{attribute} int member_{index}")))
+        .map(|(index, attribute)| {
+            (
+                format!("member_{index}"),
+                format!("{attribute} int member_{index}"),
+            )
+        })
         .collect::<Vec<_>>();
     let source = declarations
         .iter()
@@ -424,9 +429,7 @@ fn c_member_attribute_table_preserves_declared_names() {
     for (name, _) in declarations {
         let expected = format!("c.{name}");
         assert!(
-            env.c_domain
-                .objects
-                .contains_key(&("member".into(), name)),
+            env.c_domain.objects.contains_key(&("member".into(), name)),
             "missing member for attribute declaration {expected}"
         );
         assert!(
@@ -561,6 +564,46 @@ fn c_array_parameter_qualifier_matrix_keeps_function_ids() {
                 .objects
                 .contains_key(&("function".into(), name.clone())),
             "missing function object {name}"
+        );
+    }
+}
+
+#[test]
+fn c_function_initializer_table_preserves_function_and_parameter_names() {
+    let declarations = [
+        ("f0", "T value"),
+        ("f1", "T value = 42"),
+        ("f2", "T value = {}"),
+        ("f3", "T value = {42, 42, 42}"),
+        ("f4", "T value = {42, 42, 42,}"),
+    ];
+    let source = declarations
+        .iter()
+        .map(|(name, parameter)| format!(".. c:function:: void {name}({parameter})\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (name, _) in declarations {
+        let expected = format!("c.{name}");
+        assert!(
+            ids.contains(&expected),
+            "missing function ID {expected}: {ids:?}"
+        );
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&("function".into(), name.into())),
+            "missing function {name}"
+        );
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&("functionParam".into(), format!("{name}.value"))),
+            "missing parameter target {name}.value"
         );
     }
 }

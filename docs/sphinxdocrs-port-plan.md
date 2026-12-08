@@ -907,7 +907,8 @@ upstream operator-lookup fixture). The
 `c_namespace_lookup_fixture_resolves_local_names` test ports
 `test_domain_c_build_ns_lookup`. C++ class-template registration now keeps the
 full template name, registers named packs and pointer-to-member template
-parameters, and skips invented names for unnamed packs; this is covered by
+parameters, handles defaulted parameters and base clauses, and skips
+invented names for unnamed packs; this is covered by
 `cpp_template_packs_register_only_declared_parameter_names`. Shared helper
 unit cases remain in `domains::signature`. These slices do not complete
 either declaration grammar.

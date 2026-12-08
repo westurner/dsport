@@ -681,6 +681,8 @@ fn cpp_template_packs_register_only_declared_parameter_names() {
 
 .. cpp:class:: template<int (Y::*)(bool)> MemberFunctionPointer<Y>
 
+.. cpp:class:: template<typename T, int N = 2> Derived<T, N> : Base<T>
+
 .. cpp:class:: template<typename...> Unnamed
 ";
     let (_src, _doctrees, mut env) = make_env(source);
@@ -695,6 +697,9 @@ fn cpp_template_packs_register_only_declared_parameter_names() {
         ("templateParam", "MemberPointer<X>::X"),
         ("class", "MemberFunctionPointer<Y>"),
         ("templateParam", "MemberFunctionPointer<Y>::Y"),
+        ("class", "Derived<T, N>"),
+        ("templateParam", "Derived<T, N>::T"),
+        ("templateParam", "Derived<T, N>::N"),
         ("class", "Unnamed"),
     ] {
         assert!(

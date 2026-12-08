@@ -979,6 +979,9 @@ same matrix.
 pointers, function declarators, and a pointer-to-function-pointer return
 shape, including nested pointer levels, from
 `test_domain_cpp_ast_function_definitions`.
+`docutilsrs::html5_writer::tests::cpp_object_description_renders_domain_signature_and_references`
+checks C++ directive-prefix removal, deduplicated domain classes, and shifted
+signature-reference ranges in native HTML output.
 
 The `cpp_unqualified_xrefs_resolve_in_the_active_namespace` regression verifies
 that identical short C++ names in separate namespaces resolve relative to the
@@ -1026,19 +1029,25 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 **Verification (2026-12-08):** all 6 signature-helper unit tests, all 56
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,248
 library tests plus all default integration/binary targets) pass.
+`cargo test -p docutilsrs` passes all 64 tests.
 `rustfmt --check` passes for `signature.rs` and `tests/domains_c_cpp.rs`;
-`environment.rs` has unrelated pre-existing formatting differences outside
-the changed C++ ID logic.
+`environment.rs` and `html5_writer.rs` have unrelated pre-existing
+formatting differences outside the changed C++ logic.
 `cargo fmt --package sphinxdocrs -- --check` still reports unrelated existing
 formatting differences elsewhere in the crate, including unrelated sections
 of `environment.rs`.
 Package-wide `cargo clippy --all-targets -- -D warnings` remains blocked by
 existing workspace/crate lints; `cargo clippy -p sphinxdocrs --lib --no-deps`
-completes with 24 existing warnings. The feature-gated parity target ran 106
-cases with 95 passing and 11 failing; its content gate reports an unresolved
-role in `_modules/sphinx/directives.html`, and snapshot assertions also need
-review. No snapshots were refreshed; H11 and the complete H3f grammar/parity
-gate remain open.
+completes with 24 existing warnings; `cargo clippy -p docutilsrs --lib
+--no-deps` completes with 8 existing warnings.
+The fresh `make otherdocs-sphinx-diff` run after native signature HTML changes
+has 131 shared source pages and remains below the strict gate: 99.80% visible
+text, 99.61% link destinations, and 99.60% heading/anchor overlap. The C++
+domain page improved from 98.9% to 99.4% visible-text overlap but remains
+below threshold. The separate feature-gated parity target's latest recorded
+result is 95/106, with an unresolved role in `_modules/sphinx/directives.html`
+and snapshot assertions still to review. No snapshots were refreshed; H11
+and the complete H3f grammar/parity gate remain open.
 
 **Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
 `test_domain_c_build_*`/`test_domain_c_parse_*` cases in

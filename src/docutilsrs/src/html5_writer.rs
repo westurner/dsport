@@ -70,6 +70,51 @@ fn write_signature_text(out: &mut String, sig_text: &str, references: &[Signatur
     out.push_str(&escape(&sig_text[cursor..]));
 }
 
+fn cpp_signature_text(sig_text: &str) -> (String, usize, usize) {
+    let Some(space) = sig_text.find(' ') else {
+        return (sig_text.to_string(), 0, 0);
+    };
+    let directive = &sig_text[..space];
+    let replacement = match directive {
+        "cpp:class" => Some("class "),
+        "cpp:struct" => Some("struct "),
+        "cpp:union" => Some("union "),
+        "cpp:enum" => Some("enum "),
+        "cpp:enum-class" => Some("enum class "),
+        "cpp:enum-struct" => Some("enum struct "),
+        "cpp:namespace" => Some("namespace "),
+        "cpp:function" | "cpp:member" | "cpp:var" | "cpp:type" | "cpp:enumerator"
+        | "cpp:concept" => Some(""),
+        _ => None,
+    };
+    let Some(replacement) = replacement else {
+        return (sig_text.to_string(), 0, 0);
+    };
+    (
+        format!("{replacement}{}", &sig_text[space + 1..]),
+        space + 1,
+        replacement.len(),
+    )
+}
+
+fn signature_references_after_prefix(
+    references: &[SignatureReference],
+    removed_prefix: usize,
+    added_prefix: usize,
+) -> Vec<SignatureReference> {
+    references
+        .iter()
+        .filter_map(|reference| {
+            Some(SignatureReference {
+                start: reference.start.checked_sub(removed_prefix)? + added_prefix,
+                end: reference.end.checked_sub(removed_prefix)? + added_prefix,
+                uri: reference.uri.clone(),
+                classes: reference.classes.clone(),
+            })
+        })
+        .collect()
+}
+
 enum Task {
     Enter(NodeId),
     Append(String),
@@ -850,10 +895,36 @@ fn emit_enter(
                 out.push_str("<br />");
                 schedule(node, "</dt>", tasks);
             } else {
+                let is_cpp = classes.split_whitespace().any(|class| class == "cpp");
+                let rendered_classes = if is_cpp {
+                    let mut unique = Vec::new();
+                    for class in classes.split_whitespace() {
+                        if !unique.contains(&class) {
+                            unique.push(class);
+                        }
+                    }
+                    unique.join(" ")
+                } else {
+                    classes.to_string()
+                };
+                let (visible_signature, removed_prefix, added_prefix) = if is_cpp {
+                    cpp_signature_text(sig_text)
+                } else {
+                    (sig_text.clone(), 0, 0)
+                };
+                let visible_references = if removed_prefix == 0 && added_prefix == 0 {
+                    signature_references.to_vec()
+                } else {
+                    signature_references_after_prefix(
+                        signature_references,
+                        removed_prefix,
+                        added_prefix,
+                    )
+                };
                 if classes.is_empty() {
                     out.push_str("<dl>");
                 } else {
-                    let _ = write!(out, "<dl class=\"{}\">", escape(classes));
+                    let _ = write!(out, "<dl class=\"{}\">", escape(&rendered_classes));
                 }
                 if classes.split_whitespace().any(|class| class == "py") {
                     if ids.is_empty() {
@@ -865,6 +936,16 @@ fn emit_enter(
                             escape(ids)
                         );
                     }
+                } else if is_cpp {
+                    if ids.is_empty() {
+                        out.push_str("<dt class=\"sig sig-object cpp\">");
+                    } else {
+                        let _ = write!(
+                            out,
+                            "<dt class=\"sig sig-object cpp\" id=\"{}\">",
+                            escape(ids)
+                        );
+                    }
                 } else {
                     if ids.is_empty() {
                         out.push_str("<dt>");
@@ -872,21 +953,21 @@ fn emit_enter(
                         let _ = write!(out, "<dt id=\"{}\">", escape(ids));
                     }
                 }
-                if !signature_references.is_empty() {
-                    write_signature_text(out, sig_text, signature_references);
+                if !visible_references.is_empty() {
+                    write_signature_text(out, &visible_signature, &visible_references);
                 } else if options.highlight_object_signatures
                     && classes.split_whitespace().any(|class| class == "rust")
                 {
                     #[cfg(feature = "syntax-highlighting")]
-                    if let Some(highlighted) = highlight_rust_signature(sig_text) {
+                    if let Some(highlighted) = highlight_rust_signature(&visible_signature) {
                         out.push_str(&highlighted);
                     } else {
-                        out.push_str(&escape(sig_text));
+                        out.push_str(&escape(&visible_signature));
                     }
                     #[cfg(not(feature = "syntax-highlighting"))]
-                    out.push_str(&escape(sig_text));
+                    out.push_str(&escape(&visible_signature));
                 } else {
-                    out.push_str(&escape(sig_text));
+                    out.push_str(&escape(&visible_signature));
                 }
                 if let Some(source_link) = source_link {
                     let _ = write!(
@@ -1500,6 +1581,41 @@ mod tests {
         assert!(rendered.contains(
             "<dl class=\"rust rust struct\"><dt id=\"rust-type-&lt;report&gt;\">rust:struct &lt;Report&gt;<a class=\"headerlink\" href=\"#rust-type-&lt;report&gt;\" title=\"Link to this definition\">¶</a></dt><dd></dd></dl>"
         ));
+    }
+
+    #[test]
+    fn cpp_object_description_renders_domain_signature_and_references() {
+        let mut tree = Doctree::new_document("api.rst");
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "cpp cpp class".into(),
+                ids: "_CPPv4NSt8IteratorE".into(),
+                sig_text: "cpp:class std::Iterator".into(),
+                signature_references: vec![SignatureReference {
+                    start: 10,
+                    end: 23,
+                    uri: "#_CPPv4NSt8IteratorE".into(),
+                    classes: "reference internal".into(),
+                }],
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(rendered.contains(
+            "<dl class=\"cpp class\"><dt class=\"sig sig-object cpp\" id=\"_CPPv4NSt8IteratorE\">class "
+        ));
+        assert!(rendered.contains(
+            "<a class=\"reference internal\" href=\"#_CPPv4NSt8IteratorE\">std::Iterator</a>"
+        ));
+        assert!(!rendered.contains("cpp:class"));
     }
 
     #[test]

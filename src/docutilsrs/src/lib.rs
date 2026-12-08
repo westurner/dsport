@@ -17,6 +17,7 @@ pub mod parser;
 pub mod plugins;
 pub mod python;
 pub mod roles;
+pub(crate) mod signature;
 pub mod text_writer;
 pub mod transforms;
 pub mod writer;

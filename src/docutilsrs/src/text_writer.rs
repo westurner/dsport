@@ -19,6 +19,7 @@
 //! silent (matching how docutils' own non-XML writers treat comments).
 
 use crate::doctree::{Doctree, NodeId, NodeKind};
+use crate::signature::cpp_signature_text;
 
 const INDENT_STEP: usize = 3;
 
@@ -349,12 +350,19 @@ fn render_block_recursive(tree: &Doctree, id: NodeId, depth: usize, blocks: &mut
             blocks.push(indent_lines(&inline_text(tree, id), INDENT_STEP));
         }
         NodeKind::MathBlock { latex } => blocks.push(indent_lines(latex, INDENT_STEP)),
-        NodeKind::ObjectDescription { sig_text, .. } => {
+        NodeKind::ObjectDescription {
+            classes, sig_text, ..
+        } => {
             let mut inner = Vec::new();
             for &c in &node.children {
                 render_block(tree, c, depth, &mut inner);
             }
-            blocks.push(sig_text.clone());
+            let signature = if classes.split_whitespace().any(|class| class == "cpp") {
+                cpp_signature_text(sig_text).0
+            } else {
+                sig_text.clone()
+            };
+            blocks.push(signature);
             blocks.extend(inner.into_iter().map(|b| indent_lines(&b, INDENT_STEP)));
         }
         NodeKind::Paragraph => blocks.push(inline_text(tree, id)),
@@ -604,6 +612,27 @@ mod tests {
     fn empty_document_renders_empty_string() {
         let tree = parse_rst_with_source("", "<string>");
         assert_eq!(text(&tree), "");
+    }
+
+    #[test]
+    fn cpp_object_description_text_uses_visible_signature() {
+        let mut tree = Doctree::new_document("api.txt");
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "cpp cpp function".into(),
+                ids: "_CPPv41fv".into(),
+                sig_text: "cpp:function void f()".into(),
+                signature_references: Vec::new(),
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+
+        let rendered = text(&tree);
+
+        assert!(rendered.contains("void f()"), "{rendered}");
+        assert!(!rendered.contains("cpp:function"), "{rendered}");
     }
 
     #[test]

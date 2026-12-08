@@ -980,8 +980,10 @@ pointers, function declarators, and a pointer-to-function-pointer return
 shape, including nested pointer levels, from
 `test_domain_cpp_ast_function_definitions`.
 `docutilsrs::html5_writer::tests::cpp_object_description_renders_domain_signature_and_references`
-checks C++ directive-prefix removal, deduplicated domain classes, and shifted
-signature-reference ranges in native HTML output.
+and `docutilsrs::text_writer::tests::cpp_object_description_text_uses_visible_signature`
+check shared C++ directive-prefix removal in native HTML and text output;
+the HTML case also verifies deduplicated domain classes and shifted
+signature-reference ranges.
 
 The `cpp_unqualified_xrefs_resolve_in_the_active_namespace` regression verifies
 that identical short C++ names in separate namespaces resolve relative to the
@@ -1029,10 +1031,10 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 **Verification (2026-12-08):** all 6 signature-helper unit tests, all 56
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,248
 library tests plus all default integration/binary targets) pass.
-`cargo test -p docutilsrs` passes all 64 tests.
+`cargo test -p docutilsrs` passes all 65 tests.
 `rustfmt --check` passes for `signature.rs` and `tests/domains_c_cpp.rs`;
-`environment.rs` and `html5_writer.rs` have unrelated pre-existing
-formatting differences outside the changed C++ logic.
+`environment.rs`, `html5_writer.rs`, and `text_writer.rs` have unrelated
+pre-existing formatting differences outside the changed C++ logic.
 `cargo fmt --package sphinxdocrs -- --check` still reports unrelated existing
 formatting differences elsewhere in the crate, including unrelated sections
 of `environment.rs`.

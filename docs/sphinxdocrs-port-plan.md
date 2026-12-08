@@ -900,9 +900,11 @@ indirect declarators, and preserve C++ call, conversion, and symbol operator
 names through registration and reference matching. The focused regressions are
 `c_and_cpp_function_pointer_parameters_register_all_parameter_targets`,
 `cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form`,
-`cpp_conversion_and_symbol_operators_register_and_resolve_natively`, and the
-`domains::signature` unit cases. This closes only these parameter-target and
-operator-name cases; it does not complete either declaration grammar.
+`cpp_conversion_and_symbol_operators_register_and_resolve_natively`,
+`cpp_literal_and_three_way_operators_keep_canonical_names` (a port of the
+upstream operator-family cases), and the `domains::signature` unit cases.
+This closes only these parameter-target and operator-name cases; it does not
+complete either declaration grammar.
 
 **Verification (2026-12-08):** the 3 signature-helper unit tests, all 26
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` pass.

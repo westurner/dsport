@@ -544,6 +544,45 @@ References: :cpp:func:`Widget::operator bool() const` and
 }
 
 #[test]
+fn cpp_literal_and_three_way_operators_keep_canonical_names() {
+    let source = "\
+.. cpp:function:: void Widget::operator\"\"_udl()
+
+.. cpp:function:: bool Widget::operator<=>(const Widget &other) const
+
+References: :cpp:func:`Widget::operator\"\"_udl()` and
+:cpp:func:`Widget::operator<=>()`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let expected = [
+        ("Widget::operator\"\"_udl", "user-defined literal operator"),
+        ("Widget::operator<=>", "three-way comparison operator"),
+    ];
+    let anchors = expected.map(|(name, description)| {
+        env.cpp_domain
+            .objects
+            .get(&("function".to_string(), name.to_string()))
+            .map(|(_, anchor, _)| anchor.clone())
+            .unwrap_or_else(|| panic!("{description} should keep its full name"))
+    });
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for anchor in anchors {
+        assert!(links.contains(&format!("#{anchor}")));
+    }
+}
+
+#[test]
 fn cpp_template_and_const_member_ids_match_upstream_docs() {
     let (_src, _doctrees, mut env) =
         make_env(include_str!("../../sphinx/doc/usage/domains/cpp.rst"));

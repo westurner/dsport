@@ -313,6 +313,85 @@ fn cpp_alias_lists_each_overload_with_a_link_to_its_definition() {
 }
 
 #[test]
+fn cpp_multi_declaration_lookup_fixture_resolves_local_names() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-cpp/multi-decl-lookup.rst");
+    let (_src, _doctrees, mut env) = make_env_with_file("multi-decl-lookup.rst", source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("multi-decl-lookup").unwrap();
+    env.resolve_xref_nodes(&mut tree, "multi-decl-lookup");
+
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
+fn cpp_overload_lookup_key_fixture_resolves_in_current_scope() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-cpp/lookup-key-overload.rst");
+    let (_src, _doctrees, mut env) = make_env_with_file("lookup-key-overload.rst", source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("lookup-key-overload").unwrap();
+    env.resolve_xref_nodes(&mut tree, "lookup-key-overload");
+
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
+fn cpp_alias_for_qualified_call_operator_uses_local_signature_and_anchor() {
+    let source = "\
+.. cpp:function:: void alias_example::Container::operator()(int value)
+
+.. cpp:alias:: alias_example::Container::operator()
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let anchor = env
+        .cpp_domain
+        .objects
+        .get(&(
+            "function".to_string(),
+            "alias_example::Container::operator()".to_string(),
+        ))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("qualified call operator should be registered");
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let alias = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                sig_text,
+                signature_references,
+                ..
+            } if classes == "cpp-alias-signature" => {
+                Some((sig_text, signature_references.as_slice()))
+            }
+            _ => None,
+        })
+        .expect("alias should produce a linked signature");
+    assert_eq!(alias.0, "void operator()(int value)");
+    assert!(alias.1.iter().any(|reference| {
+        &alias.0[reference.start..reference.end] == "operator()"
+            && reference.uri == format!("#{anchor}")
+    }));
+}
+
+#[test]
 fn c_nested_and_anonymous_ids_match_upstream_docs() {
     let (_src, _doctrees, mut env) = make_env(include_str!("../../sphinx/doc/usage/domains/c.rst"));
     env.find_files().unwrap();

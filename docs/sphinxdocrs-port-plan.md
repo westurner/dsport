@@ -896,12 +896,14 @@ unknown declarations as successful text scans.
 
 **Landed slice (2026-12-08):** shared signature helpers now find balanced
 function parameter lists, split nested/template/quoted commas, extract named
-indirect declarators, and preserve C++ call, conversion, and symbol operator
-names through registration and reference matching. The focused regressions are
+indirect declarators, preserve C++ call, conversion, and symbol operator
+names through registration/reference matching, and shorten qualified operator
+names correctly in alias signatures. The focused regressions are
 `c_and_cpp_function_pointer_parameters_register_all_parameter_targets`,
 `cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form`,
 `cpp_conversion_and_symbol_operators_register_and_resolve_natively`,
-`cpp_literal_and_three_way_operators_keep_canonical_names`, and
+`cpp_literal_and_three_way_operators_keep_canonical_names`,
+`cpp_alias_for_qualified_call_operator_uses_local_signature_and_anchor`, and
 `cpp_operator_lookup_fixture_matches_upstream_resolution` (ported from the
 upstream operator-lookup fixture). The
 `c_namespace_lookup_fixture_resolves_local_names` test ports
@@ -913,9 +915,9 @@ invented names for unnamed packs; this is covered by
 unit cases remain in `domains::signature`. These slices do not complete
 either declaration grammar.
 
-**Verification (2026-12-08):** the 3 signature-helper unit tests and all 32
-`tests/domains_c_cpp.rs` tests pass. The last full `cargo test -p sphinxdocrs`
-run passed before the newest C namespace test, which also passes in isolation.
+**Verification (2026-12-08):** the 3 signature-helper unit tests, all 35
+`tests/domains_c_cpp.rs` tests, and all 1,244 library tests plus every
+integration/binary test in `cargo test -p sphinxdocrs` pass.
 `rustfmt --check` passes for the modified Rust sources and tests.
 Package-wide `cargo clippy --all-targets -- -D warnings` remains blocked by
 existing workspace/crate lints; the non-denying library Clippy run reports no

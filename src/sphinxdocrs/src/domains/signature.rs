@@ -163,6 +163,130 @@ pub(crate) fn split_parameters(parameters: &str) -> Vec<&str> {
     result
 }
 
+pub(crate) fn last_top_level_word(source: &str) -> Option<&str> {
+    let source = top_level_declaration_prefix(source).trim_end();
+    let mut last = None;
+    let mut token_start = None;
+    let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
+    let mut quote = None;
+    let mut escaped = false;
+
+    for (index, character) in source.char_indices() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+
+        if character.is_whitespace() && angle == 0 && paren == 0 && bracket == 0 && brace == 0 {
+            if let Some(start) = token_start.take() {
+                last = Some(&source[start..index]);
+            }
+            continue;
+        }
+        token_start.get_or_insert(index);
+
+        match character {
+            '"' | '\'' => quote = Some(character),
+            '<' => angle += 1,
+            '>' => angle = angle.saturating_sub(1),
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            _ => {}
+        }
+    }
+
+    if let Some(start) = token_start {
+        last = Some(&source[start..]);
+    }
+    last
+}
+
+pub(crate) fn template_parameter_name(parameter: &str) -> Option<&str> {
+    let parameter = strip_default_value(parameter).trim();
+    if let Some(name) = indirect_declarator_name(parameter) {
+        return Some(name);
+    }
+    if let Some(pointer_to_member) = parameter.find("::*")
+        && let Some(name) = trailing_identifier(&parameter[..pointer_to_member])
+    {
+        return Some(name);
+    }
+    trailing_identifier(parameter)
+}
+
+fn top_level_declaration_prefix(source: &str) -> &str {
+    let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
+    let mut quote = None;
+    let mut escaped = false;
+
+    for (index, character) in source.char_indices() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+
+        if angle == 0 && paren == 0 && bracket == 0 && brace == 0 {
+            if character == '=' {
+                return &source[..index];
+            }
+            if character == ':'
+                && index > 0
+                && source.as_bytes()[index - 1].is_ascii_whitespace()
+                && source[index + character.len_utf8()..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_whitespace)
+            {
+                return &source[..index];
+            }
+        }
+
+        match character {
+            '"' | '\'' => quote = Some(character),
+            '<' => angle += 1,
+            '>' => angle = angle.saturating_sub(1),
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            _ => {}
+        }
+    }
+    source
+}
+
+fn trailing_identifier(source: &str) -> Option<&str> {
+    let end = source.trim_end().len();
+    let bytes = source.as_bytes();
+    let mut start = end;
+    while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+        start -= 1;
+    }
+    if start == end {
+        return None;
+    }
+    let name = &source[start..end];
+    (!NON_NAMES.contains(&name)).then_some(name)
+}
+
 pub(crate) fn parameter_name(parameter: &str) -> Option<&str> {
     let parameter = strip_default_value(parameter).trim();
     if parameter.is_empty() || parameter == "void" || parameter == "..." {

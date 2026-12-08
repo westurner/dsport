@@ -344,11 +344,15 @@ fn alias_signature_parts(
     docname: &str,
     anchor: &str,
 ) -> Option<CppAliasSignature> {
-    let (_, declaration) = signature.split_once(' ')?;
-    let name_end = declaration.find(['(', '=']).unwrap_or(declaration.len());
-    let qualified_name = declaration[..name_end].split_whitespace().last()?;
+    let (qualified_type, declaration) = signature.split_once(' ')?;
+    let object_type = qualified_type.strip_prefix("cpp:")?;
+    let qualified_name = if object_type == "function" {
+        cpp_function_declaration_name(declaration)?
+    } else {
+        last_top_level_word(declaration)?.to_string()
+    };
     let local_name = qualified_name.rsplit("::").next()?;
-    let name_start = declaration[..name_end].rfind(qualified_name)?;
+    let name_start = declaration.rfind(&qualified_name)?;
     let mut display_signature = declaration.to_string();
     display_signature.replace_range(name_start..name_start + qualified_name.len(), local_name);
     Some(CppAliasSignature {

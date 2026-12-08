@@ -1105,6 +1105,55 @@ fn cpp_template_packs_register_only_declared_parameter_names() {
 }
 
 #[test]
+fn cpp_function_templates_register_type_and_template_template_parameters() {
+    let source = "\
+.. cpp:function:: template<typename T, template<typename> class C> void process(C<T> value)
+
+Template parameters: :cpp:templateparam:`process::T` and
+:cpp:templateparam:`process::C`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for parameter in ["T", "C"] {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&("templateParam".into(), format!("process::{parameter}"))),
+            "missing function template parameter {parameter}: {:?}",
+            env.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+    let function_anchor = env
+        .cpp_domain
+        .objects
+        .get(&("function".into(), "process".into()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("function template should register");
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+    assert_eq!(
+        (0..tree.nodes_len())
+            .filter(|&id| matches!(
+                &tree.node(id).kind,
+                NodeKind::Reference { refuri, .. } if refuri == &format!("#{function_anchor}")
+            ))
+            .count(),
+        2,
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_template_and_const_member_ids_match_upstream_docs() {
     let (_src, _doctrees, mut env) =
         make_env(include_str!("../../sphinx/doc/usage/domains/cpp.rst"));

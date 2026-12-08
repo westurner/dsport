@@ -256,6 +256,72 @@ fn c_typedef_pointer_array_and_cv_declarations_keep_declared_names() {
 }
 
 #[test]
+fn c_fundamental_type_table_registers_declared_typedef_names() {
+    let types = [
+        "void",
+        "_Bool",
+        "bool",
+        "char",
+        "signed char",
+        "unsigned char",
+        "short",
+        "short int",
+        "signed short int",
+        "unsigned short int",
+        "int",
+        "signed",
+        "unsigned",
+        "long",
+        "long int",
+        "signed long",
+        "unsigned long",
+        "long long",
+        "unsigned long long int",
+        "__int128",
+        "__uint128",
+        "_Decimal32",
+        "_Decimal64",
+        "_Decimal128",
+        "float",
+        "double",
+        "long double",
+        "float _Complex",
+        "_Complex double",
+        "_Imaginary long double",
+        "__float80",
+        "__float128",
+        "__fp16",
+        "_Sat _Fract",
+        "long long _Accum",
+    ];
+    let source = types
+        .iter()
+        .enumerate()
+        .map(|(index, ty)| format!(".. c:type:: {ty} c_type_{index}\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (index, _) in types.iter().enumerate() {
+        let name = format!("c_type_{index}");
+        let anchor = format!("c.{name}");
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&("type".into(), name.clone())),
+            "missing typedef {name}"
+        );
+        assert!(
+            ids.contains(&anchor),
+            "missing typedef anchor {anchor}: {ids:?}"
+        );
+    }
+}
+
+#[test]
 fn c_function_pointer_and_nested_return_declarators_keep_function_ids() {
     let source = "\
 .. c:function:: void f(...)

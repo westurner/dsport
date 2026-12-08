@@ -746,6 +746,50 @@ fn cpp_function_id_matches_upstream() {
 }
 
 #[test]
+fn cpp_fundamental_parameter_type_ids_match_upstream() {
+    let source = "\
+.. cpp:function:: void fw(wchar_t value)
+
+.. cpp:function:: void fc8(char8_t value)
+
+.. cpp:function:: void fc16(char16_t value)
+
+.. cpp:function:: void fc32(char32_t value)
+
+.. cpp:function:: void fnptr(std::nullptr_t value)
+
+References: :cpp:func:`fw`, :cpp:func:`fc8`, :cpp:func:`fc16`,
+:cpp:func:`fc32`, and :cpp:func:`fnptr`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for expected in [
+        "_CPPv42fww",
+        "_CPPv43fc8Du",
+        "_CPPv44fc16Ds",
+        "_CPPv44fc32Di",
+        "_CPPv45fnptrDn",
+    ] {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "expected the canonical fundamental-type anchor {expected}, got {ids:?}"
+        );
+    }
+
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_cv_and_ref_qualified_function_ids_match_upstream() {
     let source = "\
 .. cpp:function:: int get_value() volatile const

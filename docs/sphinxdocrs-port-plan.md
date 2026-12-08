@@ -975,6 +975,9 @@ from `test_domain_cpp_ast_function_definitions` for volatile/const member
 functions and lvalue/rvalue ref qualifiers. The ID generator now emits the
 canonical `N`, `V`, `K`, `R`, and `O` qualifier sequence, including the nested
 name terminator for unqualified member functions.
+`cpp_fundamental_parameter_type_ids_match_upstream` ports the distinct v2
+encodings for `wchar_t`, `char8_t`, `char16_t`, `char32_t`, and
+`std::nullptr_t` from `test_domain_cpp_ast_fundamental_types`.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.
@@ -1054,7 +1057,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 58
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 59
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

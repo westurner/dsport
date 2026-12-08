@@ -4023,9 +4023,7 @@ impl BuildEnvironment {
             };
             let resolved_class = match (domain.as_str(), reftype.as_str()) {
                 ("c", _) => format!("c c-{reftype}"),
-                ("cpp", "any") => {
-                    "xref cpp-any cpp docutils literal notranslate".to_string()
-                }
+                ("cpp", "any") => "xref cpp-any cpp docutils literal notranslate".to_string(),
                 ("cpp", _) => format!("cpp cpp-{reftype}"),
                 ("js", _) => format!("js js-{reftype}"),
                 ("lean", _) => format!("lean lean-{reftype}"),
@@ -7048,9 +7046,14 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
             "unsigned long" | "unsigned long int" => "m",
             "long long" | "long long int" | "signed long long" | "signed long long int" => "x",
             "unsigned long long" | "unsigned long long int" => "y",
+            "wchar_t" => "w",
+            "char16_t" => "Ds",
+            "char32_t" => "Di",
+            "char8_t" => "Du",
             "float" => "f",
             "double" => "d",
             "long double" => "e",
+            "std::nullptr_t" => "Dn",
             other => return cpp_encode_name(other),
         }
     ))

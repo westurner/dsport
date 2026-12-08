@@ -2273,6 +2273,60 @@ fn c_field_role_fixture_preserves_function_parameter_fields() {
 }
 
 #[test]
+fn c_semicolon_declaration_table_registers_objects_without_diagnostics() {
+    let source = "\
+.. c:member:: int member;
+
+.. c:var:: int var;
+
+.. c:function:: void f();
+
+.. c:struct:: Struct;
+
+.. c:union:: Union;
+
+.. c:enum:: Enum;
+
+.. c:enumerator:: Enumerator;
+
+.. c:type:: Type;
+
+.. c:type:: int TypeDef;
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for (objtype, name) in [
+        ("member", "member"),
+        ("var", "var"),
+        ("function", "f"),
+        ("struct", "Struct"),
+        ("union", "Union"),
+        ("enum", "Enum"),
+        ("enumerator", "Enumerator"),
+        ("type", "Type"),
+        ("type", "TypeDef"),
+    ] {
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&(objtype.into(), name.into())),
+            "missing {objtype} {name}: {:?}",
+            env.c_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+
+    let tree = env.get_doctree("index").unwrap();
+    assert!(
+        !(0..tree.nodes_len())
+            .any(|id| matches!(tree.node(id).kind, NodeKind::SystemMessage { .. })),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn c_and_cpp_function_pointer_parameters_register_all_parameter_targets() {
     let source = "\
 .. c:function:: void c_api(void (*callback)(int, double), int status, struct Device *device)

@@ -701,7 +701,15 @@ fn emit_enter(
             }
         }
         NodeKind::Inline { classes } => {
-            if classes == "command" {
+            let class_tokens = classes.split_whitespace().collect::<Vec<_>>();
+            if class_tokens.contains(&"docutils") && class_tokens.contains(&"literal") {
+                let _ = write!(
+                    out,
+                    "<code class=\"{}\"><span class=\"pre\">",
+                    escape(classes)
+                );
+                schedule(node, "</span></code>", tasks);
+            } else if classes == "command" {
                 out.push_str("<strong class=\"command\">");
                 schedule(node, "</strong>", tasks);
             } else if classes.is_empty() {

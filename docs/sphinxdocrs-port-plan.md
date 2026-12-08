@@ -959,7 +959,13 @@ implicit function titles and handles the extra call-operator parentheses
 without altering a function's canonical target.
 `cpp_function_signature_xrefs_keep_return_type_in_visible_title` preserves
 the complete target title, including its return type, when a `cpp:func` target
-is itself a full signature.
+is itself a full signature; it also ports full-signature matching through
+`:cpp:any:` while leaving arbitrary `cpp:any` overload lookup unchanged.
+`cpp_xref_consistency_fixture_matches_upstream_role_class_contracts` ports
+`test_domain_cpp_build_xref_consistency`, checking resolved `any` and
+`cpp:any` code classes, `cpp:expr`/`cpp:texpr` root classes, and shared
+reference classes. Resolved XRefRole-style inline wrappers are excluded from
+the unresolved-reference test helper.
 `cpp_anonymous_member_xrefs_resolve_with_and_without_scope` also checks the
 visible title for an internal anonymous union name, displaying
 `[anonymous]` rather than the implementation marker.
@@ -1048,7 +1054,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 57
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 58
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

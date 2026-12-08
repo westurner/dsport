@@ -3999,15 +3999,43 @@ impl BuildEnvironment {
                 continue;
             }
 
-            let resolved_class = match domain.as_str() {
-                "js" => format!("js js-{reftype}"),
-                "lean" => format!("lean lean-{reftype}"),
-                "py" => format!("py py-{reftype}"),
-                "rst" => format!("rst rst-{reftype}"),
-                "rust" => format!("rust rust-{reftype}"),
-                "c" => format!("c c-{reftype}"),
-                "cpp" => format!("cpp cpp-{reftype}"),
-                _ if reftype == "doc" => "doc".to_string(),
+            let generic_any_classes = if domain == "std" && reftype == "any" {
+                resolved.as_ref().and_then(|resolved| {
+                    self.cpp_domain
+                        .objects
+                        .iter()
+                        .find_map(|((objtype, _), (owner, anchor, _))| {
+                            (owner == &resolved.docname && anchor == &resolved.anchor)
+                                .then(|| format!("xref any cpp cpp-{objtype} docutils literal notranslate"))
+                        })
+                        .or_else(|| {
+                            self.c_domain
+                                .objects
+                                .iter()
+                                .find_map(|((objtype, _), (owner, anchor, _))| {
+                                    (owner == &resolved.docname && anchor == &resolved.anchor)
+                                        .then(|| format!("xref any c c-{objtype} docutils literal notranslate"))
+                                })
+                        })
+                })
+            } else {
+                None
+            };
+            let resolved_class = match (domain.as_str(), reftype.as_str()) {
+                ("c", _) => format!("c c-{reftype}"),
+                ("cpp", "any") => {
+                    "xref cpp-any cpp docutils literal notranslate".to_string()
+                }
+                ("cpp", _) => format!("cpp cpp-{reftype}"),
+                ("js", _) => format!("js js-{reftype}"),
+                ("lean", _) => format!("lean lean-{reftype}"),
+                ("py", _) => format!("py py-{reftype}"),
+                ("rst", _) => format!("rst rst-{reftype}"),
+                ("rust", _) => format!("rust rust-{reftype}"),
+                ("std", "any") if generic_any_classes.is_some() => {
+                    generic_any_classes.unwrap_or_default()
+                }
+                (_, "doc") => "doc".to_string(),
                 _ => format!("std std-{reftype}"),
             };
 

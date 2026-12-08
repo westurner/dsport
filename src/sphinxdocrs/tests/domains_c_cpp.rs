@@ -71,10 +71,13 @@ fn unresolved_xrefs(tree: &Doctree) -> Vec<String> {
                 ..
             } => Some(format!("{refdomain}:{reftype} {reftarget}")),
             NodeKind::Inline { classes }
-                if classes.starts_with("xref ")
+                if (classes.starts_with("xref ")
                     || classes == "any"
                     || classes.starts_with("c:")
-                    || classes.starts_with("cpp:") =>
+                    || classes.starts_with("cpp:"))
+                    && !tree.node(id).parent.is_some_and(|parent| {
+                        matches!(tree.node(parent).kind, NodeKind::Reference { .. })
+                    }) =>
             {
                 Some(format!("{classes} {}", text_content(tree, id)))
             }
@@ -1721,6 +1724,7 @@ fn cpp_function_signature_xrefs_keep_return_type_in_visible_title() {
 .. cpp:function:: void C::f()
 
 Specific overload: :cpp:func:`void C::f()`.
+Also through any: :cpp:any:`void C::f()`.
 ";
     let (_src, _doctrees, mut env) = make_env(source);
     env.find_files().unwrap();
@@ -1746,7 +1750,7 @@ Specific overload: :cpp:func:`void C::f()`.
             Some(title)
         })
         .collect::<Vec<_>>();
-    assert_eq!(titles, ["void C::f()"]);
+    assert_eq!(titles, ["void C::f()", "void C::f()"]);
 }
 
 #[test]
@@ -1990,6 +1994,127 @@ Expression: :cpp:expr:`a * f(a)`. Text expression: :cpp:texpr:`a * f(a)`.
         2,
         "C++ expression roles should link function identifiers"
     );
+}
+
+#[test]
+fn cpp_xref_consistency_fixture_matches_upstream_role_class_contracts() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-cpp/xref_consistency.rst");
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let mut roles = Vec::new();
+    for id in 0..tree.nodes_len() {
+        let NodeKind::Reference {
+            classes: reference_classes,
+            ..
+        } = &tree.node(id).kind
+        else {
+            continue;
+        };
+        let mut ancestor = tree.node(id).parent;
+        let mut root_inline_classes = None;
+        while let Some(ancestor_id) = ancestor {
+            if let NodeKind::Inline { classes } = &tree.node(ancestor_id).kind {
+                root_inline_classes = Some(classes.clone());
+                if classes.starts_with("cpp-expr ") || classes.starts_with("cpp-texpr ") {
+                    break;
+                }
+            }
+            ancestor = tree.node(ancestor_id).parent;
+        }
+        let child_inline_classes = tree.node(id).children.iter().find_map(|&child| {
+            if let NodeKind::Inline { classes } = &tree.node(child).kind {
+                Some(classes.clone())
+            } else {
+                None
+            }
+        });
+        let text = tree
+            .node(id)
+            .children
+            .iter()
+            .map(|&child| {
+                let mut value = String::new();
+                let mut pending = vec![child];
+                while let Some(node_id) = pending.pop() {
+                    if let NodeKind::Text(text) = &tree.node(node_id).kind {
+                        value.push_str(text);
+                    }
+                    pending.extend(tree.node(node_id).children.iter().rev().copied());
+                }
+                value
+            })
+            .collect::<String>();
+        roles.push((
+            text,
+            reference_classes.clone(),
+            root_inline_classes.unwrap_or_default(),
+            child_inline_classes.unwrap_or_default(),
+        ));
+    }
+
+    assert_eq!(roles.len(), 4, "{}", docutilsrs::pseudo_xml(&tree));
+    assert!(
+        roles
+            .iter()
+            .all(|(_, classes, _, _)| classes == "reference internal"),
+        "{roles:?}"
+    );
+    let role = |prefix: &str| {
+        roles
+            .iter()
+            .find(|(text, _, root, child)| {
+                text == "item" && root.contains(prefix) || text == "item" && child.contains(prefix)
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{prefix}: roles={roles:?}; objects={:?}",
+                    env.cpp_domain.objects
+                )
+            })
+    };
+
+    let any_classes = role("xref any").3.split_whitespace().collect::<Vec<_>>();
+    for expected in ["xref", "any", "cpp", "cpp-class"] {
+        assert!(any_classes.contains(&expected), "{roles:?}");
+    }
+
+    let cpp_any_classes = role("xref cpp-any")
+        .3
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    for expected in ["xref", "cpp-any", "cpp"] {
+        assert!(cpp_any_classes.contains(&expected), "{roles:?}");
+    }
+    let html = docutilsrs::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(
+        html.contains("<code class=\"xref any cpp cpp-class docutils literal notranslate\">"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<code class=\"xref cpp-any cpp docutils literal notranslate\">"),
+        "{html}"
+    );
+
+    let expr = role("cpp-expr");
+    let texpr = role("cpp-texpr");
+    for role in [expr, texpr] {
+        let classes = role.2.split_whitespace().collect::<Vec<_>>();
+        for expected in ["sig", "sig-inline", "cpp"] {
+            assert!(classes.contains(&expected), "{roles:?}");
+        }
+    }
+    assert_eq!(roles[0].1, roles[1].1);
+    assert_eq!(roles[0].1, expr.1);
+    assert_eq!(roles[0].1, texpr.1);
 }
 
 #[test]

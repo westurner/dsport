@@ -81,8 +81,13 @@ pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
         "cpp:function" | "cpp:member" | "cpp:var" | "cpp:type" | "cpp:enumerator" => "",
         _ => return unchanged(),
     };
+    let displayed_rest = if directive == "cpp:union" && rest == "@data" {
+        "[anonymous]"
+    } else {
+        rest
+    };
     CppSignatureText {
-        text: format!("{replacement}{rest}"),
+        text: format!("{replacement}{displayed_rest}"),
         removed_prefix: prefix_len,
         insertion_point: prefix_len,
         inserted_len: replacement.len(),

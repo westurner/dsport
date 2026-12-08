@@ -1699,6 +1699,32 @@ mod tests {
     }
 
     #[test]
+    fn cpp_anonymous_union_signature_uses_anonymous_label() {
+        let mut tree = Doctree::new_document("api.rst");
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "cpp cpp union".into(),
+                ids: "_CPPv4N4DataUt4_dataE".into(),
+                sig_text: "cpp:union @data".into(),
+                signature_references: Vec::new(),
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(rendered.contains("union [anonymous]"));
+        assert!(!rendered.contains("union @data"));
+        assert!(rendered.contains("id=\"_CPPv4N4DataUt4_dataE\""));
+    }
+
+    #[test]
     fn object_signature_renders_only_the_linked_type_span() {
         let mut tree = Doctree::new_document("api.rst");
         tree.append(

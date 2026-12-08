@@ -429,6 +429,56 @@ fn c_function_pointer_and_nested_return_declarators_keep_function_ids() {
 }
 
 #[test]
+fn c_array_parameter_qualifier_matrix_keeps_function_ids() {
+    let qualifiers = [
+        "",
+        "const",
+        "volatile",
+        "restrict",
+        "restrict volatile const",
+    ];
+    let mut declarations = Vec::new();
+    for qualifier in qualifiers {
+        let space = if qualifier.is_empty() { "" } else { " " };
+        for parameter in [
+            "int arr[]".to_string(),
+            "int arr[*]".to_string(),
+            format!("int arr[{qualifier}]"),
+            format!("int arr[{qualifier}{space}42]"),
+            format!("int arr[static{space}{qualifier} 42]"),
+            format!("int arr[{qualifier}{space}static 42]"),
+        ] {
+            let name = format!("array_fn_{}", declarations.len());
+            declarations.push((name, parameter));
+        }
+    }
+
+    let source = declarations
+        .iter()
+        .map(|(name, parameter)| format!(".. c:function:: void {name}({parameter})\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (name, _) in declarations {
+        let expected = format!("c.{name}");
+        assert!(
+            ids.contains(&expected),
+            "missing function ID {expected}: {ids:?}"
+        );
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&("function".into(), name.clone())),
+            "missing function object {name}"
+        );
+    }
+}
+
+#[test]
 fn sphinx_app_reports_duplicate_c_and_cpp_declarations() {
     let src = TempDir::new().unwrap();
     let out = TempDir::new().unwrap();

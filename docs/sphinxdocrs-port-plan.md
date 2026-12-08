@@ -985,7 +985,8 @@ check shared C++ directive-prefix removal in native HTML and text output;
 the HTML case also verifies deduplicated domain classes and shifted
 signature-reference ranges. `cpp_concept_signature_places_keyword_after_template_parameters`
 keeps `concept` after its template parameter list while preserving linked
-parameter and concept-name ranges.
+parameter and concept-name ranges. `cpp_class_template_signature_places_class_after_template_parameters`
+keeps `class`/`struct` after a C++ template parameter list.
 `theme_render::tests::local_toc_qualifies_cpp_members_with_parent_names`
 matches the C++ domain TOC's `Iterator::r` label for members nested under
 concepts and classes.
@@ -1039,7 +1040,7 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 **Verification (2026-12-08):** all 6 signature-helper unit tests, all 56
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
-`cargo test -p docutilsrs` passes all 66 tests.
+`cargo test -p docutilsrs` passes all 67 tests.
 `theme_render::tests::local_toc_document_title_uses_page_anchor_after_leading_target`
 guards the root TOC anchor when a document preamble directive precedes its
 title section.

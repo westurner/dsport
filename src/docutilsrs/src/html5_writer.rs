@@ -1634,6 +1634,31 @@ mod tests {
     }
 
     #[test]
+    fn cpp_class_template_signature_places_class_after_template_parameters() {
+        let mut tree = Doctree::new_document("api.rst");
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "cpp cpp class".into(),
+                ids: "_CPPv4I0E5OuterIiE".into(),
+                sig_text: "cpp:class template<typename T> Outer<T*>".into(),
+                signature_references: Vec::new(),
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(rendered.contains("template&lt;typename T&gt; class Outer&lt;T*&gt;"));
+        assert!(!rendered.contains("class template"));
+    }
+
+    #[test]
     fn object_signature_renders_only_the_linked_type_span() {
         let mut tree = Doctree::new_document("api.rst");
         tree.append(

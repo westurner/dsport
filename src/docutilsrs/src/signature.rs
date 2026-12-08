@@ -19,6 +19,30 @@ pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
     let prefix_len = space + 1;
     let rest = &sig_text[prefix_len..];
 
+    if matches!(directive, "cpp:class" | "cpp:struct")
+        && let Some(close) = template_parameters_end(rest)
+    {
+        let keyword = directive.strip_prefix("cpp:").unwrap_or_default();
+        let suffix = &rest[close + 1..];
+        let insertion =
+            if suffix.chars().next().is_some_and(char::is_whitespace) || suffix.is_empty() {
+                format!(" {keyword}")
+            } else {
+                format!(" {keyword} ")
+            };
+        let insertion_point = prefix_len + close + 1;
+        let mut text = String::with_capacity(rest.len() + insertion.len());
+        text.push_str(&rest[..=close]);
+        text.push_str(&insertion);
+        text.push_str(suffix);
+        return CppSignatureText {
+            text,
+            removed_prefix: prefix_len,
+            insertion_point,
+            inserted_len: insertion.len(),
+        };
+    }
+
     if directive == "cpp:concept" {
         if let Some(close) = template_parameters_end(rest) {
             let insertion_point = prefix_len + close + 1;

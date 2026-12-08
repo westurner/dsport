@@ -51,7 +51,10 @@ fn cpp_function_name_prefix(prefix: &str) -> Option<String> {
             .unwrap_or_default();
         return Some(format!("{scope}{}", prefix[operator..].trim()));
     }
-    prefix.split_whitespace().last().map(str::to_string)
+    prefix
+        .split_whitespace()
+        .last()
+        .map(|name| name.trim_start_matches(['*', '&']).to_string())
 }
 
 fn cpp_function_declaration_name(declaration: &str) -> Option<String> {

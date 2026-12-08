@@ -6161,7 +6161,7 @@ fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {
             None
         };
         let canonical_id = if domain == "c" {
-            c_domain_id(declaration, is_function, c_scope.as_deref())
+            c_domain_id(declaration, &object_type, is_function, c_scope.as_deref())
         } else {
             cpp_domain_id(declaration, is_function, cpp_scope.as_deref())
         };
@@ -6506,15 +6506,21 @@ fn c_extend_scope(scope: &mut Vec<String>, addition: &[String]) {
     }
 }
 
-fn c_domain_id(declaration: &str, is_function: bool, namespace: Option<&str>) -> Option<String> {
+fn c_domain_id(
+    declaration: &str,
+    objtype: &str,
+    is_function: bool,
+    namespace: Option<&str>,
+) -> Option<String> {
     let name = if is_function {
-        declaration.split_once('(')?.0
+        let (open, _) = crate::domains::function_parameter_range(declaration)?;
+        crate::domains::last_top_level_word(&declaration[..open])?.trim_start_matches(['*', '&'])
+    } else if objtype == "macro" {
+        crate::domains::last_top_level_word(declaration.split('(').next()?)?
     } else {
-        declaration.split(['(', '=']).next()?
-    }
-    .split_whitespace()
-    .last()?
-    .trim_start_matches(['*', '&']);
+        crate::domains::parameter_name(declaration)
+            .or_else(|| crate::domains::last_top_level_word(declaration))?
+    };
     if name.is_empty() {
         return None;
     }

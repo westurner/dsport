@@ -130,6 +130,47 @@ fn c_function_member_and_var_ids_match_upstream() {
 }
 
 #[test]
+fn c_type_macro_aggregate_and_enumerator_declarations_register() {
+    let source = "\
+.. c:type:: void (*callback_t)(int, double)
+
+.. c:macro:: MAX_ITEMS
+
+.. c:struct:: CRecord
+
+.. c:union:: CValue
+
+.. c:enum:: CState
+
+   .. c:enumerator:: Ready
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for (objtype, fullname, expected_anchor) in [
+        ("type", "callback_t", "c.callback_t"),
+        ("macro", "MAX_ITEMS", "c.MAX_ITEMS"),
+        ("struct", "CRecord", "c.CRecord"),
+        ("union", "CValue", "c.CValue"),
+        ("enum", "CState", "c.CState"),
+        ("enumerator", "CState.Ready", "c.CState.Ready"),
+    ] {
+        let object = env.c_domain.objects.get(&(objtype.into(), fullname.into()));
+        assert!(
+            object.is_some(),
+            "missing C {objtype} {fullname}: {:?}",
+            env.c_domain.objects.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            object.map(|(_, anchor, _)| anchor.as_str()),
+            Some(expected_anchor),
+            "wrong C target id for {objtype} {fullname}"
+        );
+    }
+}
+
+#[test]
 fn c_and_cpp_duplicate_declarations_keep_the_first_registered_target() {
     let src = TempDir::new().unwrap();
     let doctrees = TempDir::new().unwrap();

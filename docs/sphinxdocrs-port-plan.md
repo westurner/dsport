@@ -915,6 +915,14 @@ invented names for unnamed packs; this is covered by
 unit cases remain in `domains::signature`. These slices do not complete
 either declaration grammar.
 
+The `c_and_cpp_no_index_entry_declarations_remain_cross_referenceable` test
+ports the target-retention half of
+`test_domain_c_parse_no_index_entry` and
+`test_domain_cpp_parse_no_index_entry`. The current doctree does not yet
+model Sphinx's generated empty `addnodes.index` node or verify suppression of
+the general-index entry; keep that portion explicitly open rather than
+equating xref registration with index parity.
+
 **Duplicate target slice (2026-12-08):** C and C++ domain maps now retain
 the first target for duplicate non-overloaded declarations, rather than
 silently replacing it with a later document's target. The two-document
@@ -929,7 +937,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** the 4 signature-helper unit tests, all 38
+**Verification (2026-12-08):** the 4 signature-helper unit tests, all 39
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,245
 library tests plus all default integration/binary targets) pass.
 `rustfmt --check` passes for the modified Rust sources and tests.

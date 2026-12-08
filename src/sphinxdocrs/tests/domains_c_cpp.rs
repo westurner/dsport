@@ -646,6 +646,48 @@ fn c_namespace_lookup_fixture_resolves_local_names() {
 }
 
 #[test]
+fn c_and_cpp_no_index_entry_declarations_remain_cross_referenceable() {
+    let source = "\
+.. c:function:: void c_function()
+
+.. c:function:: void c_hidden()
+   :no-index-entry:
+
+.. cpp:function:: void cpp_function()
+
+.. cpp:function:: void cpp_hidden()
+   :no-index-entry:
+
+References: :c:func:`c_hidden` and :cpp:func:`cpp_hidden`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(links.contains(&"#c.c_hidden"));
+    assert!(links.contains(&"#_CPPv410cpp_hiddenv"));
+    assert!(
+        env.c_domain
+            .objects
+            .contains_key(&("function".into(), "c_hidden".into()))
+    );
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("function".into(), "cpp_hidden".into()))
+    );
+}
+
+#[test]
 fn cpp_function_id_matches_upstream() {
     let (_src, _doctrees, mut env) = make_env(".. cpp:function:: void f()\n");
     env.find_files().unwrap();

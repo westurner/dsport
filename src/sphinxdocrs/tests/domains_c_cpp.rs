@@ -716,6 +716,78 @@ fn cpp_class_id_matches_upstream() {
 }
 
 #[test]
+fn cpp_function_parentheses_setting_controls_implicit_titles() {
+    let source = "\
+.. cpp:function:: void f1(int value)
+
+.. cpp:function:: void f2(int value)
+
+.. cpp:function:: void paren_5::operator()(int value)
+
+.. cpp:function:: void paren_6::operator()(int value)
+
+Plain references: :cpp:func:`f1`, :cpp:func:`f2()`,
+:cpp:func:`Explicit title <f1>`, :cpp:func:`paren_5::operator()`,
+:cpp:func:`paren_6::operator()()`, and :cpp:any:`f1`.
+";
+
+    fn resolved_titles(add_parentheses: bool, source: &str) -> Vec<String> {
+        let src = TempDir::new().unwrap();
+        let doctrees = TempDir::new().unwrap();
+        std::fs::write(src.path().join("index.rst"), source).unwrap();
+        let mut config = SphinxConfig::new_defaults();
+        config.set("add_function_parentheses", ConfigVal::Bool(add_parentheses));
+        let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
+        env.find_files().unwrap();
+        env.read_all().unwrap();
+        let mut tree = env.get_doctree("index").unwrap();
+        env.resolve_xref_nodes(&mut tree, "index");
+
+        (0..tree.nodes_len())
+            .filter_map(|id| {
+                if !matches!(tree.node(id).kind, NodeKind::Reference { .. }) {
+                    return None;
+                }
+                let mut text = String::new();
+                let mut pending = vec![id];
+                while let Some(node_id) = pending.pop() {
+                    let node = tree.node(node_id);
+                    if let NodeKind::Text(value) = &node.kind {
+                        text.push_str(value);
+                    }
+                    pending.extend(node.children.iter().rev().copied());
+                }
+                Some(text)
+            })
+            .collect()
+    }
+
+    assert_eq!(
+        resolved_titles(true, source),
+        [
+            "f1()",
+            "f2()",
+            "Explicit title",
+            "paren_5::operator()()",
+            "paren_6::operator()()",
+            "f1()",
+        ]
+    );
+    assert_eq!(
+        resolved_titles(false, source),
+        [
+            "f1",
+            "f2",
+            "Explicit title",
+            "paren_5::operator()",
+            "paren_6::operator()",
+            "f1",
+        ]
+    );
+}
+
+#[test]
 fn cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form() {
     let source = "\
 .. cpp:function:: void paren_5::operator()(int)

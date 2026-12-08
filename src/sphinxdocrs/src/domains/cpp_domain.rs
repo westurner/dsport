@@ -289,6 +289,36 @@ impl CPPDomain {
         self.lookup(&["function"], target)
     }
 
+    fn is_function_target(&self, docname: &str, anchor: &str) -> bool {
+        self.objects
+            .iter()
+            .any(|((objtype, _), (owner, target, _))| {
+                objtype == "function" && owner == docname && target == anchor
+            })
+    }
+
+    fn function_reference_title(&self, env: &BuildEnvironment, target: &str) -> String {
+        let add_parentheses = env
+            .config
+            .get("add_function_parentheses")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
+        let title = parse_cpp_function_signature(target)
+            .map(|signature| signature.name)
+            .unwrap_or_else(|| target.to_string());
+        if add_parentheses {
+            if title.ends_with("operator()") || !title.ends_with("()") {
+                format!("{title}()")
+            } else {
+                title
+            }
+        } else if title.ends_with("operator()") {
+            title
+        } else {
+            title.strip_suffix("()").unwrap_or(&title).to_string()
+        }
+    }
+
     pub(crate) fn alias_signatures(&self, target: &str) -> Vec<CppAliasSignature> {
         let target = target.trim();
         if let Some(requested) = parse_cpp_function_signature(target)
@@ -729,10 +759,17 @@ impl Domain for CPPDomain {
         } else {
             self.lookup(objtypes, target)?
         };
+        let title = if matches!(reftype, "func" | "function")
+            || (reftype == "any" && self.is_function_target(&docname, &anchor))
+        {
+            self.function_reference_title(_env, target)
+        } else {
+            target.to_string()
+        };
         Some(XrefTarget {
             docname,
             anchor,
-            title: target.to_string(),
+            title,
         })
     }
 

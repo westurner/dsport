@@ -924,6 +924,14 @@ references from `test_domain_cpp_build_warn_template_param_qualified_name`.
 It verifies unresolved targets remain unresolved; matching upstream
 nitpicky-warning emission is still owned by the H5 diagnostic work.
 
+The `cpp_function_parentheses_setting_controls_implicit_titles` regression
+ports the function and call-operator title behavior from
+`test_domain_cpp_build_with_add_function_parentheses_is_True/False` for both
+`:cpp:func:` and `:cpp:any:` references, including explicit-title preservation.
+The native C++ resolver now applies `add_function_parentheses` when building
+implicit function titles and handles the extra call-operator parentheses
+without altering a function's canonical target.
+
 The `c_and_cpp_no_index_entry_declarations_remain_cross_referenceable` test
 ports the target-retention half of
 `test_domain_c_parse_no_index_entry` and
@@ -946,7 +954,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** the 5 signature-helper unit tests, all 40
+**Verification (2026-12-08):** the 5 signature-helper unit tests, all 41
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,246
 library tests plus all default integration/binary targets) pass.
 `rustfmt --check` passes for the modified Rust sources and tests.

@@ -1716,6 +1716,40 @@ fn cpp_template_introduction_ids_match_upstream() {
 }
 
 #[test]
+fn cpp_function_signature_xrefs_keep_return_type_in_visible_title() {
+    let source = "\
+.. cpp:function:: void C::f()
+
+Specific overload: :cpp:func:`void C::f()`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let titles = (0..tree.nodes_len())
+        .filter_map(|id| {
+            if !matches!(tree.node(id).kind, NodeKind::Reference { .. }) {
+                return None;
+            }
+            let mut title = String::new();
+            let mut pending = vec![id];
+            while let Some(node_id) = pending.pop() {
+                let node = tree.node(node_id);
+                if let NodeKind::Text(value) = &node.kind {
+                    title.push_str(value);
+                }
+                pending.extend(node.children.iter().rev().copied());
+            }
+            Some(title)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(titles, ["void C::f()"]);
+}
+
+#[test]
 fn cpp_template_introduction_signatures_link_concepts() {
     let source = "\
 .. cpp:concept:: template<typename It> std::Iterator
@@ -1778,6 +1812,24 @@ Explicit: :cpp:var:`Data::@data::a`. Short: :cpp:var:`Data::a`.
         links, 2,
         "both C++ anonymous-member references should resolve"
     );
+    let titles = (0..tree.nodes_len())
+        .filter_map(|id| {
+            if !matches!(tree.node(id).kind, NodeKind::Reference { .. }) {
+                return None;
+            }
+            let mut title = String::new();
+            let mut pending = vec![id];
+            while let Some(node_id) = pending.pop() {
+                let node = tree.node(node_id);
+                if let NodeKind::Text(value) = &node.kind {
+                    title.push_str(value);
+                }
+                pending.extend(node.children.iter().rev().copied());
+            }
+            Some(title)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(titles, ["Data::[anonymous]::a", "Data::a"]);
 }
 
 #[test]

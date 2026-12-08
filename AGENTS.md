@@ -4,21 +4,52 @@ Purpose: define how coding agents and contributors should navigate this reposito
 
 ## Repository map (from tree)
 
-.
-|- README.md
-|- AGENTS.md
-`- src/
-   |- docutils/
-   |  |- docutils/
-   |  |- sandbox/
-   |  `- web/
-   |- docutilsrs/   (target Rust port, currently empty)
-   |- sphinx/
-   |  |- sphinx/
-   |  |- tests/
-   |  |- doc/
-   |  `- utils/
-   `- sphinxdocrs/  (target Rust port, currently empty)
+
+| Component | `path` |
+| --- | --- |
+| README | README.md |
+| AGENTS.md | AGENTS.md |
+| MyST-Parser | src/MyST-Parser/ |
+| RaTeX | src/RaTeX/ |
+| ai-sandbox | src/ai-sandbox/ |
+| ai-sandbox-review | src/ai-sandbox-review/ |
+| bubblewrap | src/bubblewrap/ |
+| citeproc-rs | src/citeproc-rs/ |
+| diffstat | src/diffstat/ |
+| docindexrs-cli | src/docindexrs-cli/ |
+| docindexrs-core | src/docindexrs-core/ |
+| docindexrs-native | src/docindexrs-native/ |
+| docindexrs-wasm | src/docindexrs-wasm/ |
+| docutils | src/docutils/ |
+| docutilsrs | src/docutilsrs/ |
+| docs | src/docs/ |
+| hdt | src/hdt/ |
+| hdtq-java | src/hdtq-java/ |
+| jinja2 | src/jinja2/ |
+| jinja2rs | src/jinja2rs/ |
+| jupytext | src/jupytext/ |
+| leanblueprint | src/leanblueprint/ |
+| markdown-it-py | src/markdown-it-py/ |
+| markupsafers | src/markupsafers/ |
+| mathrenderrs | src/mathrenderrs/ |
+| minijinja | src/minijinja/ |
+| mxc | src/mxc/ |
+| myst-md-rs | src/myst-md-rs/ |
+| oxigraph | src/oxigraph/ |
+| oxirs | src/oxirs/ |
+| pulldown-cmark | src/pulldown-cmark/ |
+| pygments | src/pygments/ |
+| pygmentsrs | src/pygmentsrs/ |
+| rdfhdt | src/rdfhdt/ |
+| ruff | src/ruff/ |
+| runtimed | src/runtimed/ |
+| smartstring-compat | src/smartstring-compat/ |
+| sphinx | src/sphinx/ |
+| sphinxdocrs | src/sphinxdocrs/ |
+| sphinxdocrs/docs | src/sphinxdocrs/docs/ |
+| sustainablefactory | src/sustainablefactory/ |
+| tests | src/tests/ |
+| tools | src/tools/ |
 
 ## Mission
 

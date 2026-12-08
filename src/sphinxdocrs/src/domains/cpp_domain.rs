@@ -311,9 +311,22 @@ impl CPPDomain {
             .get("add_function_parentheses")
             .and_then(|value| value.as_bool())
             .unwrap_or(true);
-        let title = parse_cpp_function_signature(target)
-            .map(|signature| signature.name)
+        let parsed_signature = parse_cpp_function_signature(target);
+        let is_signature = parsed_signature
+            .as_ref()
+            .is_some_and(|signature| signature.is_signature);
+        let title = parsed_signature
+            .map(|signature| {
+                if signature.is_signature {
+                    target.trim().to_string()
+                } else {
+                    signature.name
+                }
+            })
             .unwrap_or_else(|| target.to_string());
+        if is_signature {
+            return title;
+        }
         if add_parentheses {
             if title.ends_with("operator()") || !title.ends_with("()") {
                 format!("{title}()")
@@ -802,7 +815,8 @@ impl Domain for CPPDomain {
             self.function_reference_title(_env, target)
         } else {
             target.to_string()
-        };
+        }
+        .replace("@data", "[anonymous]");
         Some(XrefTarget {
             docname,
             anchor,

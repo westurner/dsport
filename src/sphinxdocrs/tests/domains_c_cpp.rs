@@ -879,6 +879,33 @@ References: :cpp:func:`f`, :cpp:func:`g`, and :cpp:func:`h`.
 }
 
 #[test]
+fn cpp_function_type_template_arguments_match_upstream_ids() {
+    let source = "\
+.. cpp:function:: void f(std::shared_ptr<int(double)> ptr)
+
+References: :cpp:func:`f`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    assert!(
+        ids.contains(&"_CPPv41fNSt10shared_ptrIFidEEE".to_string()),
+        "expected the canonical function-type template argument anchor, got {ids:?}"
+    );
+
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_class_id_matches_upstream() {
     let (_src, _doctrees, mut env) = make_env(".. cpp:class:: _class\n");
     env.find_files().unwrap();

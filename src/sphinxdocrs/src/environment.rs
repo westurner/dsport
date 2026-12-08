@@ -6942,6 +6942,9 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
     if let Some(encoded) = cpp_encode_member_function_pointer_type(&ty) {
         return Some(encoded);
     }
+    if let Some(encoded) = cpp_encode_function_type(&ty) {
+        return Some(encoded);
+    }
 
     if let Some((member_type, class_name, pointer_qualifiers)) =
         cpp_member_pointer_type_parts(&ty)
@@ -7018,6 +7021,33 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
             other => return cpp_encode_name(other),
         }
     ))
+}
+
+fn cpp_encode_function_type(ty: &str) -> Option<String> {
+    let (open, close) = crate::domains::function_parameter_range(ty)?;
+    if !ty[close + 1..].trim().is_empty() {
+        return None;
+    }
+    let return_type = ty[..open].trim();
+    if return_type.is_empty() {
+        return None;
+    }
+    let parameters = &ty[open + 1..close];
+    if parameters.trim_start().starts_with(['*', '&']) {
+        return None;
+    }
+
+    let mut encoded = format!("F{}", cpp_encode_type(return_type)?);
+    let parameters = split_cpp_parameters(parameters);
+    if parameters == [""] {
+        encoded.push('v');
+    } else {
+        for parameter in parameters {
+            encoded.push_str(&cpp_encode_type(parameter)?);
+        }
+    }
+    encoded.push('E');
+    Some(encoded)
 }
 
 fn cpp_encode_member_function_pointer_type(ty: &str) -> Option<String> {

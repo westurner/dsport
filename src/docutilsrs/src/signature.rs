@@ -66,6 +66,10 @@ pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
         };
     }
 
+    if directive == "cpp:type" {
+        return cpp_type_signature(prefix_len, rest);
+    }
+
     let replacement = match directive {
         "cpp:class" => "class ",
         "cpp:struct" => "struct ",
@@ -83,6 +87,101 @@ pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
         insertion_point: prefix_len,
         inserted_len: replacement.len(),
     }
+}
+
+fn cpp_type_signature(prefix_len: usize, rest: &str) -> CppSignatureText {
+    let template_end = template_parameters_end(rest);
+    let declaration = template_end
+        .map_or(rest, |end| &rest[end + 1..])
+        .trim_start();
+    if ["typedef ", "using ", "type "]
+        .iter()
+        .any(|keyword| declaration.starts_with(keyword))
+    {
+        return CppSignatureText {
+            text: rest.to_string(),
+            removed_prefix: prefix_len,
+            insertion_point: prefix_len,
+            inserted_len: 0,
+        };
+    }
+
+    let keyword = if contains_top_level_equal(declaration) {
+        "using"
+    } else if has_top_level_whitespace(declaration) {
+        "typedef"
+    } else {
+        "type"
+    };
+    if let Some(template_end) = template_end {
+        let suffix = &rest[template_end + 1..];
+        let insertion =
+            if suffix.chars().next().is_some_and(char::is_whitespace) || suffix.is_empty() {
+                format!(" {keyword}")
+            } else {
+                format!(" {keyword} ")
+            };
+        let mut text = String::with_capacity(rest.len() + insertion.len());
+        text.push_str(&rest[..=template_end]);
+        text.push_str(&insertion);
+        text.push_str(suffix);
+        CppSignatureText {
+            text,
+            removed_prefix: prefix_len,
+            insertion_point: prefix_len + template_end + 1,
+            inserted_len: insertion.len(),
+        }
+    } else {
+        let insertion = format!("{keyword} ");
+        CppSignatureText {
+            text: format!("{insertion}{rest}"),
+            removed_prefix: prefix_len,
+            insertion_point: prefix_len,
+            inserted_len: insertion.len(),
+        }
+    }
+}
+
+fn contains_top_level_equal(source: &str) -> bool {
+    let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
+    for character in source.chars() {
+        if character == '=' && angle == 0 && paren == 0 && bracket == 0 && brace == 0 {
+            return true;
+        }
+        match character {
+            '<' => angle += 1,
+            '>' => angle = angle.saturating_sub(1),
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
+}
+
+fn has_top_level_whitespace(source: &str) -> bool {
+    let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
+    for character in source.chars() {
+        if character.is_whitespace() && angle == 0 && paren == 0 && bracket == 0 && brace == 0 {
+            return true;
+        }
+        match character {
+            '<' => angle += 1,
+            '>' => angle = angle.saturating_sub(1),
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
 }
 
 fn template_parameters_end(signature: &str) -> Option<usize> {

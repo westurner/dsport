@@ -987,6 +987,9 @@ signature-reference ranges. `cpp_concept_signature_places_keyword_after_template
 keeps `concept` after its template parameter list while preserving linked
 parameter and concept-name ranges. `cpp_class_template_signature_places_class_after_template_parameters`
 keeps `class`/`struct` after a C++ template parameter list.
+`cpp_type_alias_signatures_render_typedef_using_and_type_keywords` ports the
+`typedef`, `using`, and unspecified `type` titles from the C++ domain examples,
+including templated aliases.
 `theme_render::tests::local_toc_qualifies_cpp_members_with_parent_names`
 matches the C++ domain TOC's `Iterator::r` label for members nested under
 concepts and classes.
@@ -1040,7 +1043,7 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 **Verification (2026-12-08):** all 6 signature-helper unit tests, all 56
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
-`cargo test -p docutilsrs` passes all 67 tests.
+`cargo test -p docutilsrs` passes all 68 tests.
 `theme_render::tests::local_toc_document_title_uses_page_anchor_after_leading_target`
 guards the root TOC anchor when a document preamble directive precedes its
 title section.
@@ -1057,10 +1060,12 @@ completes with 24 existing warnings; `cargo clippy -p docutilsrs --lib
 The latest `make otherdocs-sphinx-diff` run has 131 shared source pages and
 remains below the strict gate: 99.83% visible text, 99.71% link destinations,
 and 99.60% heading/anchor overlap. The leading-preamble TOC fix removes the
-extra `#the-c-domain` link; the C++ domain page is at 99.5% visible-text
+extra `#the-c-domain` link; the C++ domain page is at 99.6% visible-text
 overlap; its `Iterator::r` member label matches, and the spurious
 `#cpp-overload-example` namespace-control entry is gone. Remaining C++
-page text gaps include signature formatting and rich directive descriptions.
+page text gaps include some signature formatting and rich directive
+descriptions. C++ type-alias titles also gained the expected declaration
+keywords; no whole-page snapshot refresh was used to mask remaining gaps.
 The separate feature-gated parity target's latest recorded result is 95/106,
 with an unresolved role in `_modules/sphinx/directives.html` and snapshot
 assertions still to review. No snapshots were refreshed; H11 and the complete

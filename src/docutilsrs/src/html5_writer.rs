@@ -1659,6 +1659,46 @@ mod tests {
     }
 
     #[test]
+    fn cpp_type_alias_signatures_render_typedef_using_and_type_keywords() {
+        let mut tree = Doctree::new_document("api.rst");
+        for (id, sig_text) in [
+            ("list", "cpp:type std::vector<int> MyList"),
+            ("iterator", "cpp:type MyContainer::const_iterator"),
+            (
+                "map",
+                "cpp:type MyType = std::unordered_map<int, std::string>",
+            ),
+            (
+                "template",
+                "cpp:type template<typename T> MyContainer = std::vector<T>",
+            ),
+        ] {
+            tree.append(
+                tree.root(),
+                NodeKind::ObjectDescription {
+                    classes: "cpp cpp type".into(),
+                    ids: id.into(),
+                    sig_text: sig_text.into(),
+                    signature_references: Vec::new(),
+                    no_contents_entry: false,
+                    source_link: None,
+                },
+            );
+        }
+
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(rendered.contains("typedef std::vector&lt;int&gt; MyList"));
+        assert!(rendered.contains("type MyContainer::const_iterator"));
+        assert!(rendered.contains("using MyType = std::unordered_map"));
+        assert!(rendered.contains("template&lt;typename T&gt; using MyContainer"));
+    }
+
+    #[test]
     fn object_signature_renders_only_the_linked_type_span() {
         let mut tree = Doctree::new_document("api.rst");
         tree.append(

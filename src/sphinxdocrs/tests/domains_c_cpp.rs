@@ -322,6 +322,75 @@ fn c_fundamental_type_table_registers_declared_typedef_names() {
 }
 
 #[test]
+fn c_member_definition_table_keeps_declared_identifiers() {
+    let declarations = [
+        ("void a", "a"),
+        ("_Bool b", "b"),
+        ("bool c", "c"),
+        ("char d", "d"),
+        ("int e", "e"),
+        ("float f", "f"),
+        ("double g", "g"),
+        ("unsigned long h", "h"),
+        ("__int64 i", "i"),
+        ("unsigned __int64 j", "j"),
+        ("int *pointer", "pointer"),
+        ("int **pointer_pointer", "pointer_pointer"),
+        ("const int const_value", "const_value"),
+        ("volatile int volatile_value", "volatile_value"),
+        (
+            "restrict volatile const int qualified_value",
+            "qualified_value",
+        ),
+        ("T unknown_type", "unknown_type"),
+        ("int array[]", "array"),
+        ("int fixed_array[42]", "fixed_array"),
+        ("int (*pointer_to_array)[]", "pointer_to_array"),
+        ("int assigned = 42", "assigned"),
+        ("T empty_initialized = {}", "empty_initialized"),
+        ("T list_initialized = {1, 2, 3}", "list_initialized"),
+        ("auto int auto_value", "auto_value"),
+        ("register int register_value", "register_value"),
+        ("extern int extern_value", "extern_value"),
+        ("static int static_value", "static_value"),
+        ("thread_local int thread_local_value", "thread_local_value"),
+        (
+            "_Thread_local int c_thread_local_value",
+            "c_thread_local_value",
+        ),
+        (
+            "static thread_local int static_thread_local",
+            "static_thread_local",
+        ),
+        ("int bitfield : 3", "bitfield"),
+    ];
+    let source = declarations
+        .iter()
+        .map(|(declaration, _)| format!(".. c:member:: {declaration}\n\n"))
+        .collect::<String>();
+
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (_, member) in declarations {
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&("member".into(), member.into())),
+            "missing member {member}: {:?}",
+            env.c_domain.objects.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            ids.contains(&format!("c.{member}")),
+            "missing member target c.{member}: {ids:?}"
+        );
+    }
+}
+
+#[test]
 fn c_function_pointer_and_nested_return_declarators_keep_function_ids() {
     let source = "\
 .. c:function:: void f(...)

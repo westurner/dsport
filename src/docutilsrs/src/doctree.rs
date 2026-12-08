@@ -149,15 +149,15 @@ impl Eq for NodeAttributeValue {}
 impl fmt::Display for NodeAttributeValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::String(value) => f.write_str(value),
             Self::Bool(value) => write!(f, "{value}"),
-            Self::Signed(value) => write!(f, "{value}"),
-            Self::Unsigned(value) => write!(f, "{value}"),
             Self::Float(value) => write!(f, "{value}"),
             Self::List(values) => write!(f, "{values:?}"),
             Self::Map(values) => write!(f, "{values:?}"),
             Self::None => f.write_str("None"),
             Self::Opaque { repr, .. } => f.write_str(repr),
+            Self::Signed(value) => write!(f, "{value}"),
+            Self::String(value) => f.write_str(value),
+            Self::Unsigned(value) => write!(f, "{value}"),
         }
     }
 }

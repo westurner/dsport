@@ -36,10 +36,9 @@ impl CDomain {
         anchor: impl Into<String>,
         signature: impl Into<String>,
     ) {
-        self.objects.insert(
-            (objtype.into(), fullname.into()),
-            (docname.into(), anchor.into(), signature.into()),
-        );
+        self.objects
+            .entry((objtype.into(), fullname.into()))
+            .or_insert_with(|| (docname.into(), anchor.into(), signature.into()));
     }
 
     /// Register declarations and parameter targets from parsed C signatures.

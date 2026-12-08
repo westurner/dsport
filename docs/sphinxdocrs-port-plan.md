@@ -915,9 +915,16 @@ invented names for unnamed packs; this is covered by
 unit cases remain in `domains::signature`. These slices do not complete
 either declaration grammar.
 
-**Verification (2026-12-08):** the 3 signature-helper unit tests, all 35
-`tests/domains_c_cpp.rs` tests, and all 1,244 library tests plus every
-integration/binary test in `cargo test -p sphinxdocrs` pass.
+**Duplicate target slice (2026-12-08):** C and C++ domain maps now retain
+the first target for duplicate non-overloaded declarations, rather than
+silently replacing it with a later document's target. The two-document
+regression is `c_and_cpp_duplicate_declarations_keep_the_first_registered_target`.
+Upstream duplicate-declaration diagnostics and source-line/origin reporting
+remain open under H3f; retaining the first target alone is not full duplicate
+parity.
+
+**Verification (2026-12-08):** the 3 signature-helper unit tests, all 36
+`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` pass.
 `rustfmt --check` passes for the modified Rust sources and tests.
 Package-wide `cargo clippy --all-targets -- -D warnings` remains blocked by
 existing workspace/crate lints; the non-denying library Clippy run reports no

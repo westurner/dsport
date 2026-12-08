@@ -128,6 +128,43 @@ fn c_function_member_and_var_ids_match_upstream() {
 }
 
 #[test]
+fn c_and_cpp_duplicate_declarations_keep_the_first_registered_target() {
+    let src = TempDir::new().unwrap();
+    let doctrees = TempDir::new().unwrap();
+    std::fs::write(
+        src.path().join("a.rst"),
+        ".. c:struct:: DuplicateC\n\n.. cpp:class:: DuplicateCpp\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.path().join("b.rst"),
+        ".. c:struct:: DuplicateC\n\n.. cpp:class:: DuplicateCpp\n",
+    )
+    .unwrap();
+    let config = SphinxConfig::new_defaults();
+    let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+    let mut env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
+
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert_eq!(
+        env.c_domain
+            .objects
+            .get(&("struct".into(), "DuplicateC".into()))
+            .map(|(docname, _, _)| docname.as_str()),
+        Some("a")
+    );
+    assert_eq!(
+        env.cpp_domain
+            .objects
+            .get(&("class".into(), "DuplicateCpp".into()))
+            .map(|(docname, _, _)| docname.as_str()),
+        Some("a")
+    );
+}
+
+#[test]
 fn cpp_concept_template_parameters_resolve_to_the_concept_anchor() {
     let source = "\
 .. cpp:concept:: template<typename It> std::Iterator

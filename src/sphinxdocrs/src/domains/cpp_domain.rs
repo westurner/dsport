@@ -87,7 +87,7 @@ impl CPPDomain {
             // An unqualified overload reference selects the first declaration.
             self.objects.entry(key).or_insert(value);
         } else {
-            self.objects.insert(key, value);
+            self.objects.entry(key).or_insert(value);
         }
     }
 

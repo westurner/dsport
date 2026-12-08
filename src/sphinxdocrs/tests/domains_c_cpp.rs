@@ -450,6 +450,38 @@ fn c_namespace_ids_match_upstream() {
 }
 
 #[test]
+fn c_namespace_lookup_fixture_resolves_local_names() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-c/ns_lookup.rst");
+    let (_src, _doctrees, mut env) = make_env_with_file("ns_lookup.rst", source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("ns_lookup").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "ns_lookup");
+
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        links.iter().filter(|uri| **uri == "#c.ns_lookup.i").count(),
+        4
+    );
+    assert_eq!(
+        links.iter().filter(|uri| **uri == "#c.ns_lookup.f").count(),
+        2
+    );
+}
+
+#[test]
 fn cpp_function_id_matches_upstream() {
     let (_src, _doctrees, mut env) = make_env(".. cpp:function:: void f()\n");
     env.find_files().unwrap();
@@ -615,6 +647,69 @@ fn cpp_operator_lookup_fixture_matches_upstream_resolution() {
     ];
     expected.sort();
     assert_eq!(unresolved, expected, "{}", docutilsrs::pseudo_xml(&tree));
+}
+
+#[test]
+fn cpp_template_class_registration_preserves_template_name_and_parameter() {
+    let source = ".. cpp:class:: template<typename T> Outer<T*>\n";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("class".into(), "Outer<T*>".into())),
+        "{:?}",
+        env.cpp_domain.objects.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("templateParam".into(), "Outer<T*>::T".into())),
+        "{:?}",
+        env.cpp_domain.objects.keys().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn cpp_template_packs_register_only_declared_parameter_names() {
+    let source = "\
+.. cpp:class:: template<typename... Ts, int... Ns> Pack<Ts, Ns>
+
+.. cpp:class:: template<int X::*> MemberPointer<X>
+
+.. cpp:class:: template<int (Y::*)(bool)> MemberFunctionPointer<Y>
+
+.. cpp:class:: template<typename...> Unnamed
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for (objtype, name) in [
+        ("class", "Pack<Ts, Ns>"),
+        ("templateParam", "Pack<Ts, Ns>::Ts"),
+        ("templateParam", "Pack<Ts, Ns>::Ns"),
+        ("class", "MemberPointer<X>"),
+        ("templateParam", "MemberPointer<X>::X"),
+        ("class", "MemberFunctionPointer<Y>"),
+        ("templateParam", "MemberFunctionPointer<Y>::Y"),
+        ("class", "Unnamed"),
+    ] {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&(objtype.into(), name.into())),
+            "missing {objtype} {name}: {:?}",
+            env.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+    assert!(
+        !env.cpp_domain
+            .objects
+            .contains_key(&("templateParam".into(), "Unnamed::typename".into()))
+    );
 }
 
 #[test]

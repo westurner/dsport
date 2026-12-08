@@ -903,14 +903,23 @@ names through registration and reference matching. The focused regressions are
 `cpp_conversion_and_symbol_operators_register_and_resolve_natively`,
 `cpp_literal_and_three_way_operators_keep_canonical_names`, and
 `cpp_operator_lookup_fixture_matches_upstream_resolution` (ported from the
-upstream operator-lookup fixture), plus the `domains::signature` unit cases.
-This closes only these parameter-target and operator-name cases; it does not
-complete either declaration grammar.
+upstream operator-lookup fixture). The
+`c_namespace_lookup_fixture_resolves_local_names` test ports
+`test_domain_c_build_ns_lookup`. C++ class-template registration now keeps the
+full template name, registers named packs and pointer-to-member template
+parameters, and skips invented names for unnamed packs; this is covered by
+`cpp_template_packs_register_only_declared_parameter_names`. Shared helper
+unit cases remain in `domains::signature`. These slices do not complete
+either declaration grammar.
 
-**Verification (2026-12-08):** the 3 signature-helper unit tests, all 26
-`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` pass.
-`cargo fmt -p sphinxdocrs -- --check` passes. The feature-gated parity target
-ran 106 cases with 95 passing and 11 failing; the content gate reports an
+**Verification (2026-12-08):** the 3 signature-helper unit tests and all 32
+`tests/domains_c_cpp.rs` tests pass. The last full `cargo test -p sphinxdocrs`
+run passed before the newest C namespace test, which also passes in isolation.
+`rustfmt --check` passes for the modified Rust sources and tests.
+Package-wide `cargo clippy --all-targets -- -D warnings` remains blocked by
+existing workspace/crate lints; the non-denying library Clippy run reports no
+new warning in the shared signature helper. The feature-gated parity target
+ran 106 cases with 95 passing and 11 failing; its content gate reports an
 unresolved role in `_modules/sphinx/directives.html`, and snapshot assertions
 also need review. No snapshots were refreshed; H11 and the complete H3f
 grammar/parity gate remain open.
@@ -920,9 +929,10 @@ grammar/parity gate remain open.
 `test_domain_c.py`, including xrefs, intersphinx, duplicate declarations,
 roles, and signature line wrapping. For C++, port the corresponding
 `test_domain_cpp_ast_*` groups (especially operators, nested names, templates,
-template arguments, concepts, and xref parsing), `test_domain_cpp_build_*`
-and parse tests, intersphinx, overload lookup, and the HTML/text signature
-line-length cases. Extend `tests/domains_c_cpp.rs` with parser/domain cases
+template arguments, concepts, and xref parsing), including
+`test_domain_cpp_template_parameters_is_pack`; also port
+`test_domain_cpp_build_*` and parse tests, intersphinx, overload lookup, and
+the HTML/text signature line-length cases. Extend `tests/domains_c_cpp.rs` with parser/domain cases
 and add a feature-gated C/C++ output-parity target if the current fixture
 target cannot express the upstream matrix. H3f is complete only when both
 upstream suites' in-scope cases are mapped to native tests and the strict

@@ -4,7 +4,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::signature::{function_parameter_range, parameter_name, split_parameters};
+use super::signature::{
+    function_parameter_range, last_top_level_word, matching_delimiter, parameter_name,
+    split_parameters, template_parameter_name,
+};
 use super::{Domain, ObjectEntry, XrefTarget};
 use crate::environment::BuildEnvironment;
 
@@ -109,12 +112,7 @@ impl CPPDomain {
             let name = if objtype == "function" {
                 cpp_function_declaration_name(declaration)
             } else {
-                declaration
-                    .split(['=', '('])
-                    .next()
-                    .and_then(|name| name.split_whitespace().last())
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_string)
+                last_top_level_word(declaration).map(str::to_string)
             };
             let Some(name) = name else {
                 continue;
@@ -372,78 +370,26 @@ pub(crate) fn cpp_template_parameter_names(signature: &str) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let mut depth = 1usize;
-    let mut close_angle = None;
-    for (offset, character) in signature[open_angle + 1..].char_indices() {
-        match character {
-            '<' => depth += 1,
-            '>' => {
-                depth -= 1;
-                if depth == 0 {
-                    close_angle = Some(open_angle + 1 + offset);
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    let Some(close_angle) = close_angle else {
+    let Some(close_angle) = matching_delimiter(signature, open_angle, '<', '>') else {
         return Vec::new();
     };
 
     let parameters = &signature[open_angle + 1..close_angle];
-    let mut names = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0;
-    for (offset, character) in parameters
-        .char_indices()
-        .chain(std::iter::once((parameters.len(), ',')))
-    {
-        match character {
-            '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                let parameter = parameters[start..offset]
-                    .split('=')
-                    .next()
-                    .unwrap_or_default()
-                    .trim();
-                if let Some(name) = parameter.split_whitespace().last() {
-                    let name = name
-                        .trim_start_matches("...")
-                        .trim_end_matches("...")
-                        .trim_matches(['*', '&']);
-                    if !name.is_empty()
-                        && name
-                            .chars()
-                            .all(|character| character == '_' || character.is_ascii_alphanumeric())
-                    {
-                        names.push(name.to_string());
-                    }
-                }
-                start = offset + character.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    names
+    split_parameters(parameters)
+        .into_iter()
+        .filter_map(template_parameter_name)
+        .map(str::to_string)
+        .collect()
 }
 
 fn cpp_qualified_name(tree: &docutilsrs::doctree::Doctree, node_id: usize, name: &str) -> String {
     fn declaration_name(object_type: &str, signature: &str) -> Option<String> {
         let (_, declaration) = signature.split_once(' ')?;
-        let declaration = if matches!(object_type, "function" | "alias") {
-            declaration
-                .split_once('(')
-                .map_or(declaration, |(name, _)| name)
+        if object_type == "function" {
+            cpp_function_declaration_name(declaration)
         } else {
-            declaration
-                .split_once(" : ")
-                .map_or(declaration, |(name, _)| name)
-                .split(['(', '='])
-                .next()?
-        };
-        declaration.split_whitespace().last().map(str::to_string)
+            last_top_level_word(declaration).map(str::to_string)
+        }
     }
 
     let mut ancestors = Vec::new();

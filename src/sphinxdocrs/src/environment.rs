@@ -6942,6 +6942,9 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
     if let Some(encoded) = cpp_encode_member_function_pointer_type(&ty) {
         return Some(encoded);
     }
+    if let Some(encoded) = cpp_encode_function_pointer_type(&ty) {
+        return Some(encoded);
+    }
     if let Some(encoded) = cpp_encode_function_type(&ty) {
         return Some(encoded);
     }
@@ -7021,6 +7024,48 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
             other => return cpp_encode_name(other),
         }
     ))
+}
+
+fn cpp_encode_function_pointer_type(ty: &str) -> Option<String> {
+    let open = ty.find('(')?;
+    let close = cpp_matching_paren(ty, open)?;
+    let declarator = ty[open + 1..close].trim();
+    let pointer_count = declarator.chars().take_while(|character| *character == '*').count();
+    if pointer_count == 0 {
+        return None;
+    }
+    let pointer_name = declarator[pointer_count..].trim();
+    if !pointer_name.is_empty()
+        && !pointer_name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return None;
+    }
+
+    let function_type = ty[close + 1..].trim_start();
+    if !function_type.starts_with('(') {
+        return None;
+    }
+    let parameters_close = cpp_matching_paren(function_type, 0)?;
+    let return_type = ty[..open].trim();
+    if return_type.is_empty() {
+        return None;
+    }
+
+    let mut encoded = "P".repeat(pointer_count);
+    encoded.push('F');
+    encoded.push_str(&cpp_encode_type(return_type)?);
+    let parameters = split_cpp_parameters(&function_type[1..parameters_close]);
+    if parameters == [""] {
+        encoded.push('v');
+    } else {
+        for parameter in parameters {
+            encoded.push_str(&cpp_encode_type(parameter)?);
+        }
+    }
+    encoded.push('E');
+    Some(encoded)
 }
 
 fn cpp_encode_function_type(ty: &str) -> Option<String> {

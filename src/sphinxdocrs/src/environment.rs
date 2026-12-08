@@ -6571,12 +6571,33 @@ fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> O
         format!("{}::{name}", scope.unwrap_or_default())
     };
     let mut encoded_name = cpp_encode_name(&name)?;
+    let mut member_qualifiers = String::new();
+    if qualifiers
+        .split_whitespace()
+        .any(|qualifier| qualifier == "volatile")
+    {
+        member_qualifiers.push('V');
+    }
     if qualifiers
         .split_whitespace()
         .any(|qualifier| qualifier == "const")
-        && encoded_name.starts_with('N')
     {
-        encoded_name.insert(1, 'K');
+        member_qualifiers.push('K');
+    }
+    if qualifiers.split_whitespace().any(|qualifier| qualifier == "&") {
+        member_qualifiers.push('R');
+    } else if qualifiers
+        .split_whitespace()
+        .any(|qualifier| qualifier == "&&")
+    {
+        member_qualifiers.push('O');
+    }
+    if !member_qualifiers.is_empty() {
+        if encoded_name.starts_with('N') {
+            encoded_name.insert_str(1, &member_qualifiers);
+        } else {
+            encoded_name = format!("N{member_qualifiers}{encoded_name}E");
+        }
     }
     let encoded_parameters = if let Some(parameters) = parameters {
         if parameters.trim().is_empty() {

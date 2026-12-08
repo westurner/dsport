@@ -743,6 +743,45 @@ fn cpp_function_id_matches_upstream() {
 }
 
 #[test]
+fn cpp_cv_and_ref_qualified_function_ids_match_upstream() {
+    let source = "\
+.. cpp:function:: int get_value() volatile const
+
+.. cpp:function:: void MyClass::a_member_function() volatile const &
+
+.. cpp:function:: void MyClass::rvalue_qualified() &&
+
+References: :cpp:func:`get_value` and
+:cpp:func:`MyClass::a_member_function` and
+:cpp:func:`MyClass::rvalue_qualified`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for expected in [
+        "_CPPv4NVK9get_valueEv",
+        "_CPPv4NVKR7MyClass17a_member_functionEv",
+        "_CPPv4NO7MyClass16rvalue_qualifiedEv",
+    ] {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "missing {expected}: {ids:?}"
+        );
+    }
+
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_class_id_matches_upstream() {
     let (_src, _doctrees, mut env) = make_env(".. cpp:class:: _class\n");
     env.find_files().unwrap();

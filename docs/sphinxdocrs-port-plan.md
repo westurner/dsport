@@ -924,6 +924,11 @@ parameter, in domain registration and xref resolution; continue adding the
 upstream template/constraint cases rather than considering template grammar
 complete.
 
+`cpp_requires_clause_functions_register_and_resolve` ports the function
+registration and xref portion of `test_domain_cpp_ast_requires_clauses` for
+leading/trailing and nested logical requires clauses. Exact Itanium IDs for
+requires expressions and full constrained-template grammar remain open.
+
 The `cpp_template_parameter_qualification_fixture_keeps_unknown_targets_unresolved`
 test ports the known-good versus unknown qualified template-parameter
 references from `test_domain_cpp_build_warn_template_param_qualified_name`.
@@ -981,7 +986,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** the 5 signature-helper unit tests, all 46
+**Verification (2026-12-08):** the 5 signature-helper unit tests, all 47
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,246
 library tests plus all default integration/binary targets) pass.
 `rustfmt --check` passes for the modified Rust sources and tests.

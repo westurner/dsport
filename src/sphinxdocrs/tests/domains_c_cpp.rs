@@ -1154,6 +1154,46 @@ Template parameters: :cpp:templateparam:`process::T` and
 }
 
 #[test]
+fn cpp_requires_clause_functions_register_and_resolve() {
+    let source = "\
+.. cpp:function:: template<typename T> requires A auto f() -> void requires B
+
+.. cpp:function:: template<typename T> requires A || B or C void g()
+
+.. cpp:function:: void h() requires A || B || C
+
+References: :cpp:func:`f`, :cpp:func:`g`, :cpp:func:`h`, and
+:cpp:templateparam:`f::T`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for (name, objtype) in [("f", "function"), ("g", "function"), ("h", "function")] {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&(objtype.into(), name.into())),
+            "requires-clause declaration {name} was not registered"
+        );
+    }
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("templateParam".into(), "f::T".into()))
+    );
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_template_and_const_member_ids_match_upstream_docs() {
     let (_src, _doctrees, mut env) =
         make_env(include_str!("../../sphinx/doc/usage/domains/cpp.rst"));

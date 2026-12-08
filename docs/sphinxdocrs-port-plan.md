@@ -1029,6 +1029,13 @@ structs, unions, enums, and enumerators. C IDs now derive the declared
 identifier rather than the leading return type for pointer declarators; this
 also covers the upstream `test_domain_c_parse_cfunction`, `test_domain_c_parse_cmember`,
 and `test_domain_c_parse_cvar` object-registration contracts.
+`c_typedef_pointer_array_and_cv_declarations_keep_declared_names` ports
+pointer-level qualifiers, array typedefs, base-type `const`, and the named
+callback typedef from `test_domain_c_ast_type_definitions`.
+`c_function_pointer_and_nested_return_declarators_keep_function_ids` ports
+callback parameters and nested function-pointer return declarators from
+`test_domain_c_ast_function_definitions`, preserving the function identifier
+instead of punctuation from its declarator.
 
 The `cpp_enum_class_and_enum_struct_register_scoped_enumerators` regression
 ports C++ `enum-class` and `enum-struct` registration, canonical enum object
@@ -1057,7 +1064,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 59
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 61
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

@@ -6549,8 +6549,7 @@ fn c_domain_id(
     namespace: Option<&str>,
 ) -> Option<String> {
     let name = if is_function {
-        let (open, _) = crate::domains::function_parameter_range(declaration)?;
-        crate::domains::last_top_level_word(&declaration[..open])?.trim_start_matches(['*', '&'])
+        c_function_declaration_name(declaration)?
     } else if objtype == "macro" {
         crate::domains::last_top_level_word(declaration.split('(').next()?)?
     } else {
@@ -6567,6 +6566,14 @@ fn c_domain_id(
             |namespace| format!("{namespace}.{name}"),
         );
     Some(format!("c.{name}"))
+}
+
+fn c_function_declaration_name(declaration: &str) -> Option<&str> {
+    let (open, _) = crate::domains::function_parameter_range(declaration)?;
+    declaration[..open]
+        .trim_end()
+        .rsplit(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+        .find(|word| !word.is_empty())
 }
 
 fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> Option<String> {

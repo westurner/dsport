@@ -218,6 +218,82 @@ fn c_and_cpp_duplicate_declarations_keep_the_first_registered_target() {
 }
 
 #[test]
+fn c_typedef_pointer_array_and_cv_declarations_keep_declared_names() {
+    let source = "\
+.. c:type:: bool *b
+
+.. c:type:: bool *const *c
+
+.. c:type:: bool *volatile *d
+
+.. c:type:: bool *restrict *e
+
+.. c:type:: bool *volatile const *f
+
+.. c:type:: bool g[]
+
+.. c:type:: bool const h
+
+.. c:type:: void (*gpio_callback_t)(struct device *port, uint32_t pin)
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for name in ["b", "c", "d", "e", "f", "g", "h", "gpio_callback_t"] {
+        let object = env.c_domain.objects.get(&("type".into(), name.into()));
+        assert!(
+            object.is_some(),
+            "missing typedef {name}: {:?}",
+            env.c_domain.objects.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            object.map(|(_, anchor, _)| anchor.clone()),
+            Some(format!("c.{name}")),
+            "wrong C typedef target ID for {name}"
+        );
+    }
+}
+
+#[test]
+fn c_function_pointer_and_nested_return_declarators_keep_function_ids() {
+    let source = "\
+.. c:function:: void f(...)
+
+.. c:function:: void g(float *q(double))
+
+.. c:function:: void h(float *(*q)(double))
+
+.. c:function:: void i(float (*q)(double))
+
+.. c:function:: int (*signal(int sig, void (*func)(int)))(int)
+
+.. c:function:: int (*array_fn(bool b))[5]
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for name in ["f", "g", "h", "i", "signal", "array_fn"] {
+        let expected = format!("c.{name}");
+        assert!(
+            ids.contains(&expected),
+            "missing function ID {expected}: {ids:?}\n{}",
+            docutilsrs::pseudo_xml(&tree)
+        );
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&("function".into(), name.into())),
+            "missing function object {name}: {:?}",
+            env.c_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
 fn sphinx_app_reports_duplicate_c_and_cpp_declarations() {
     let src = TempDir::new().unwrap();
     let out = TempDir::new().unwrap();

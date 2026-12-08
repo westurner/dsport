@@ -609,6 +609,31 @@ fn c_function_initializer_table_preserves_function_and_parameter_names() {
 }
 
 #[test]
+fn c_nested_name_declarations_match_upstream_ids() {
+    let source = "\
+.. c:struct:: .A
+
+.. c:struct:: .A.B
+
+.. c:function:: void f(.A a)
+
+.. c:function:: void g(.A.B b)
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for expected in ["c.A", "c.A.B", "c.f", "c.g"] {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "missing nested-name ID {expected}: {ids:?}"
+        );
+    }
+}
+
+#[test]
 fn sphinx_app_reports_duplicate_c_and_cpp_declarations() {
     let src = TempDir::new().unwrap();
     let out = TempDir::new().unwrap();

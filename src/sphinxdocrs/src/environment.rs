@@ -6556,6 +6556,7 @@ fn c_domain_id(
         crate::domains::parameter_name(declaration)
             .or_else(|| crate::domains::last_top_level_word(declaration))?
     };
+    let name = name.trim_start_matches('.');
     if name.is_empty() {
         return None;
     }

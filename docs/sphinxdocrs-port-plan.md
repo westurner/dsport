@@ -1066,6 +1066,9 @@ upstream function-definition group.
 `c_function_initializer_table_preserves_function_and_parameter_names` ports
 ordinary and braced default-argument initializers from
 `test_domain_c_ast_initializers`, including parameter-target registration.
+`c_nested_name_declarations_match_upstream_ids` ports leading-dot and nested
+type names from `test_domain_c_ast_nested_name`, stripping the absolute-root
+marker before canonical target generation.
 
 The `cpp_enum_class_and_enum_struct_register_scoped_enumerators` regression
 ports C++ `enum-class` and `enum-struct` registration, canonical enum object
@@ -1094,7 +1097,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 70
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 71
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

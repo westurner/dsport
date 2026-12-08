@@ -846,6 +846,39 @@ References: :cpp:func:`f` and :cpp:func:`g`.
 }
 
 #[test]
+fn cpp_member_function_pointer_parameter_ids_match_upstream() {
+    let source = "\
+.. cpp:function:: void f(int (C::*)(float, double))
+
+.. cpp:function:: void g(void (C::*)() const &)
+
+.. cpp:function:: void h(int (C::* member)(float, double))
+
+References: :cpp:func:`f`, :cpp:func:`g`, and :cpp:func:`h`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for expected in ["_CPPv41fM1CFifdE", "_CPPv41gM1CKRFvvE", "_CPPv41hM1CFifdE"] {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "expected the canonical member-function-pointer anchor {expected}, got {ids:?}"
+        );
+    }
+
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_class_id_matches_upstream() {
     let (_src, _doctrees, mut env) = make_env(".. cpp:class:: _class\n");
     env.find_files().unwrap();

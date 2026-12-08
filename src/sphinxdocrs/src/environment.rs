@@ -6939,6 +6939,10 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
     }
     let mut ty = format!("{}{declarator}", type_words.join(" "));
     ty = ty.trim().to_string();
+    if let Some(encoded) = cpp_encode_member_function_pointer_type(&ty) {
+        return Some(encoded);
+    }
+
     if let Some((member_type, class_name, pointer_qualifiers)) =
         cpp_member_pointer_type_parts(&ty)
     {
@@ -7014,6 +7018,88 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
             other => return cpp_encode_name(other),
         }
     ))
+}
+
+fn cpp_encode_member_function_pointer_type(ty: &str) -> Option<String> {
+    let member_pointer = ty.find("::*")?;
+    let open = ty[..member_pointer].rfind('(')?;
+    let close = cpp_matching_paren(ty, open)?;
+    if member_pointer >= close {
+        return None;
+    }
+    let declarator = ty[open + 1..close].trim();
+    let declarator_pointer = declarator.find("::*")?;
+    let class_name = declarator[..declarator_pointer].trim();
+    if class_name.is_empty() {
+        return None;
+    }
+    let mut pointer_qualifiers = declarator[declarator_pointer + "::*".len()..]
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    if pointer_qualifiers
+        .last()
+        .is_some_and(|name| !matches!(*name, "const" | "volatile"))
+    {
+        pointer_qualifiers.pop();
+    }
+    if pointer_qualifiers
+        .iter()
+        .any(|qualifier| !matches!(*qualifier, "const" | "volatile"))
+    {
+        return None;
+    }
+
+    let function_type = ty[close + 1..].trim_start();
+    if !function_type.starts_with('(') {
+        return None;
+    }
+    let parameters_close = cpp_matching_paren(function_type, 0)?;
+    let parameters = &function_type[1..parameters_close];
+    let function_qualifiers = &function_type[parameters_close + 1..];
+    let mut encoded = String::new();
+    if pointer_qualifiers.contains(&"volatile") {
+        encoded.push('V');
+    }
+    if pointer_qualifiers.contains(&"const") {
+        encoded.push('K');
+    }
+    encoded.push('M');
+    encoded.push_str(&cpp_encode_name(class_name.trim_start_matches("::"))?);
+    if function_qualifiers
+        .split_whitespace()
+        .any(|qualifier| qualifier == "volatile")
+    {
+        encoded.push('V');
+    }
+    if function_qualifiers
+        .split_whitespace()
+        .any(|qualifier| qualifier == "const")
+    {
+        encoded.push('K');
+    }
+    if function_qualifiers
+        .split_whitespace()
+        .any(|qualifier| qualifier == "&")
+    {
+        encoded.push('R');
+    } else if function_qualifiers
+        .split_whitespace()
+        .any(|qualifier| qualifier == "&&")
+    {
+        encoded.push('O');
+    }
+    encoded.push('F');
+    encoded.push_str(&cpp_encode_type(ty[..open].trim())?);
+    let parameters = split_cpp_parameters(parameters);
+    if parameters == [""] {
+        encoded.push('v');
+    } else {
+        for parameter in parameters {
+            encoded.push_str(&cpp_encode_type(parameter)?);
+        }
+    }
+    encoded.push('E');
+    Some(encoded)
 }
 
 fn cpp_member_pointer_type_parts(ty: &str) -> Option<(&str, &str, &str)> {

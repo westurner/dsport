@@ -1,12 +1,12 @@
-pub(crate) struct CppSignatureText {
+pub(crate) struct SignatureDisplay {
     pub text: String,
     pub removed_prefix: usize,
     pub insertion_point: usize,
     pub inserted_len: usize,
 }
 
-pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
-    let unchanged = || CppSignatureText {
+pub(crate) fn domain_signature_text(sig_text: &str) -> SignatureDisplay {
+    let unchanged = || SignatureDisplay {
         text: sig_text.to_string(),
         removed_prefix: 0,
         insertion_point: 0,
@@ -18,6 +18,10 @@ pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
     let directive = &sig_text[..space];
     let prefix_len = space + 1;
     let rest = &sig_text[prefix_len..];
+
+    if let Some(c_directive) = directive.strip_prefix("c:") {
+        return c_signature_text(prefix_len, c_directive, rest);
+    }
 
     if matches!(directive, "cpp:class" | "cpp:struct")
         && let Some(close) = template_parameters_end(rest)
@@ -35,7 +39,7 @@ pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
         text.push_str(&rest[..=close]);
         text.push_str(&insertion);
         text.push_str(suffix);
-        return CppSignatureText {
+        return SignatureDisplay {
             text,
             removed_prefix: prefix_len,
             insertion_point,
@@ -50,7 +54,7 @@ pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
             text.push_str(&rest[..=close]);
             text.push_str(" concept");
             text.push_str(&rest[close + 1..]);
-            return CppSignatureText {
+            return SignatureDisplay {
                 text,
                 removed_prefix: prefix_len,
                 insertion_point,
@@ -58,7 +62,7 @@ pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
             };
         }
         let replacement = "concept ";
-        return CppSignatureText {
+        return SignatureDisplay {
             text: format!("{replacement}{rest}"),
             removed_prefix: prefix_len,
             insertion_point: prefix_len,
@@ -86,7 +90,7 @@ pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
     } else {
         rest
     };
-    CppSignatureText {
+    SignatureDisplay {
         text: format!("{replacement}{displayed_rest}"),
         removed_prefix: prefix_len,
         insertion_point: prefix_len,
@@ -94,7 +98,7 @@ pub(crate) fn cpp_signature_text(sig_text: &str) -> CppSignatureText {
     }
 }
 
-fn cpp_type_signature(prefix_len: usize, rest: &str) -> CppSignatureText {
+fn cpp_type_signature(prefix_len: usize, rest: &str) -> SignatureDisplay {
     let template_end = template_parameters_end(rest);
     let declaration = template_end
         .map_or(rest, |end| &rest[end + 1..])
@@ -103,7 +107,7 @@ fn cpp_type_signature(prefix_len: usize, rest: &str) -> CppSignatureText {
         .iter()
         .any(|keyword| declaration.starts_with(keyword))
     {
-        return CppSignatureText {
+        return SignatureDisplay {
             text: rest.to_string(),
             removed_prefix: prefix_len,
             insertion_point: prefix_len,
@@ -130,7 +134,7 @@ fn cpp_type_signature(prefix_len: usize, rest: &str) -> CppSignatureText {
         text.push_str(&rest[..=template_end]);
         text.push_str(&insertion);
         text.push_str(suffix);
-        CppSignatureText {
+        SignatureDisplay {
             text,
             removed_prefix: prefix_len,
             insertion_point: prefix_len + template_end + 1,
@@ -138,12 +142,46 @@ fn cpp_type_signature(prefix_len: usize, rest: &str) -> CppSignatureText {
         }
     } else {
         let insertion = format!("{keyword} ");
-        CppSignatureText {
+        SignatureDisplay {
             text: format!("{insertion}{rest}"),
             removed_prefix: prefix_len,
             insertion_point: prefix_len,
             inserted_len: insertion.len(),
         }
+    }
+}
+
+fn c_signature_text(prefix_len: usize, directive: &str, rest: &str) -> SignatureDisplay {
+    let keyword = match directive {
+        "struct" => "struct ",
+        "union" => "union ",
+        "enum" => "enum ",
+        "function" | "member" | "type" | "var" | "macro" | "enumerator" => "",
+        _ => {
+            return SignatureDisplay {
+                text: format!("c:{directive} {rest}"),
+                removed_prefix: 0,
+                insertion_point: 0,
+                inserted_len: 0,
+            };
+        }
+    };
+    if matches!(directive, "struct" | "union" | "enum") && rest.starts_with('@') {
+        let anonymous_end = rest.find('.').unwrap_or(rest.len());
+        let suffix = &rest[anonymous_end..];
+        let inserted = format!("{keyword}[anonymous]");
+        return SignatureDisplay {
+            text: format!("{inserted}{suffix}"),
+            removed_prefix: prefix_len + anonymous_end,
+            insertion_point: prefix_len,
+            inserted_len: inserted.len(),
+        };
+    }
+    SignatureDisplay {
+        text: format!("{keyword}{rest}"),
+        removed_prefix: prefix_len,
+        insertion_point: prefix_len,
+        inserted_len: keyword.len(),
     }
 }
 

@@ -19,7 +19,7 @@
 //! silent (matching how docutils' own non-XML writers treat comments).
 
 use crate::doctree::{Doctree, NodeId, NodeKind};
-use crate::signature::cpp_signature_text;
+use crate::signature::domain_signature_text;
 
 const INDENT_STEP: usize = 3;
 
@@ -357,8 +357,11 @@ fn render_block_recursive(tree: &Doctree, id: NodeId, depth: usize, blocks: &mut
             for &c in &node.children {
                 render_block(tree, c, depth, &mut inner);
             }
-            let signature = if classes.split_whitespace().any(|class| class == "cpp") {
-                cpp_signature_text(sig_text).text
+            let signature = if classes
+                .split_whitespace()
+                .any(|class| matches!(class, "c" | "cpp"))
+            {
+                domain_signature_text(sig_text).text
             } else {
                 sig_text.clone()
             };

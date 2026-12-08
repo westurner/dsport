@@ -8,7 +8,7 @@
 //! Output is a fragment (no `<html>`/`<head>`/`<body>` envelope).
 
 use crate::doctree::{Doctree, Node, NodeId, NodeKind, SignatureReference};
-use crate::signature::{CppSignatureText, cpp_signature_text};
+use crate::signature::{SignatureDisplay, domain_signature_text};
 use std::fmt::Write as _;
 
 pub fn html5(
@@ -73,7 +73,7 @@ fn write_signature_text(out: &mut String, sig_text: &str, references: &[Signatur
 
 fn signature_references_after_display(
     references: &[SignatureReference],
-    display: &CppSignatureText,
+    display: &SignatureDisplay,
 ) -> Vec<SignatureReference> {
     references
         .iter()
@@ -888,8 +888,12 @@ fn emit_enter(
                 out.push_str("<br />");
                 schedule(node, "</dt>", tasks);
             } else {
-                let is_cpp = classes.split_whitespace().any(|class| class == "cpp");
-                let rendered_classes = if is_cpp {
+                let signature_domain = classes
+                    .split_whitespace()
+                    .find(|class| matches!(*class, "c" | "cpp"));
+                let is_cpp = signature_domain == Some("cpp");
+                let is_c = signature_domain == Some("c");
+                let rendered_classes = if is_cpp || is_c {
                     let mut unique = Vec::new();
                     for class in classes.split_whitespace() {
                         if !unique.contains(&class) {
@@ -900,7 +904,16 @@ fn emit_enter(
                 } else {
                     classes.to_string()
                 };
-                let signature_display = cpp_signature_text(sig_text);
+                let signature_display = if is_cpp || is_c {
+                    domain_signature_text(sig_text)
+                } else {
+                    SignatureDisplay {
+                        text: sig_text.clone(),
+                        removed_prefix: 0,
+                        insertion_point: 0,
+                        inserted_len: 0,
+                    }
+                };
                 let visible_signature = &signature_display.text;
                 let visible_references =
                     signature_references_after_display(signature_references, &signature_display);
@@ -919,13 +932,14 @@ fn emit_enter(
                             escape(ids)
                         );
                     }
-                } else if is_cpp {
+                } else if is_cpp || is_c {
+                    let domain = signature_domain.unwrap_or_default();
                     if ids.is_empty() {
-                        out.push_str("<dt class=\"sig sig-object cpp\">");
+                        let _ = write!(out, "<dt class=\"sig sig-object {domain}\">");
                     } else {
                         let _ = write!(
                             out,
-                            "<dt class=\"sig sig-object cpp\" id=\"{}\">",
+                            "<dt class=\"sig sig-object {domain}\" id=\"{}\">",
                             escape(ids)
                         );
                     }

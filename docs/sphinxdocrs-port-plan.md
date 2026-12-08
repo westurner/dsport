@@ -1047,6 +1047,9 @@ specifiers, thread-local forms, and bit-fields from
 callback parameters and nested function-pointer return declarators from
 `test_domain_c_ast_function_definitions`, preserving the function identifier
 instead of punctuation from its declarator.
+`c_anonymous_aggregate_signatures_use_anonymous_labels` ports the visible
+`[anonymous]` labels from `test_domain_c_ast_anon_definitions` in HTML/text
+while checking that the canonical C target IDs remain unchanged.
 `c_array_parameter_qualifier_matrix_keeps_function_ids` ports the cv/restrict,
 wildcard, and `static` placement cases for C array parameters from that same
 upstream function-definition group.
@@ -1078,7 +1081,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 65
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 66
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

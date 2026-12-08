@@ -839,6 +839,47 @@ fn c_nested_and_anonymous_ids_match_upstream_docs() {
 }
 
 #[test]
+fn c_anonymous_aggregate_signatures_use_anonymous_labels() {
+    let source = "\
+.. c:struct:: @a
+
+.. c:union:: @b
+
+.. c:enum:: @c
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for id in ["c.@a", "c.@b", "c.@c"] {
+        assert!(ids.contains(&id.to_string()), "missing {id}: {ids:?}");
+    }
+
+    let html = docutilsrs::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    for signature in [
+        "struct [anonymous]",
+        "union [anonymous]",
+        "enum [anonymous]",
+    ] {
+        assert!(html.contains(signature), "missing {signature}:\n{html}");
+    }
+    let text = docutilsrs::text(&tree);
+    for signature in [
+        "struct [anonymous]",
+        "union [anonymous]",
+        "enum [anonymous]",
+    ] {
+        assert!(text.contains(signature), "missing {signature}:\n{text}");
+    }
+}
+
+#[test]
 fn c_short_references_skip_anonymous_member_scopes() {
     let source = "\
 .. c:struct:: Data

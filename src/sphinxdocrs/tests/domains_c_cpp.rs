@@ -1629,6 +1629,96 @@ fn cpp_template_parameter_qualification_fixture_keeps_unknown_targets_unresolved
 }
 
 #[test]
+fn cpp_unqualified_xrefs_resolve_in_the_active_namespace() {
+    let source = "\
+.. cpp:namespace-push:: ns1
+
+.. cpp:class:: Widget
+
+.. cpp:function:: void work()
+
+.. cpp:namespace-pop::
+
+.. cpp:namespace-push:: ns2
+
+.. cpp:class:: Widget
+
+.. cpp:function:: void work()
+
+.. cpp:namespace-pop::
+
+.. cpp:namespace-push:: ns1
+
+Reference: :cpp:class:`Widget`.
+Function: :cpp:func:`work`.
+Any-object: :cpp:any:`work`.
+
+.. cpp:namespace-pop::
+
+.. cpp:namespace-push:: ns2
+
+Reference: :cpp:class:`Widget`.
+Function: :cpp:func:`work`.
+Any-object: :cpp:any:`work`.
+
+.. cpp:namespace-pop::
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let ns1_anchor = env
+        .cpp_domain
+        .objects
+        .get(&("class".into(), "ns1::Widget".into()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("ns1::Widget should register");
+    let ns2_anchor = env
+        .cpp_domain
+        .objects
+        .get(&("class".into(), "ns2::Widget".into()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("ns2::Widget should register");
+    let ns1_function_anchor = env
+        .cpp_domain
+        .objects
+        .get(&("function".into(), "ns1::work".into()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("ns1::work should register");
+    let ns2_function_anchor = env
+        .cpp_domain
+        .objects
+        .get(&("function".into(), "ns2::work".into()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("ns2::work should register");
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for (anchor, expected_count) in [
+        (&ns1_anchor, 1),
+        (&ns2_anchor, 1),
+        (&ns1_function_anchor, 2),
+        (&ns2_function_anchor, 2),
+    ] {
+        assert_eq!(
+            links
+                .iter()
+                .filter(|uri| **uri == format!("#{anchor}"))
+                .count(),
+            expected_count,
+            "{}",
+            docutilsrs::pseudo_xml(&tree)
+        );
+    }
+}
+
+#[test]
 fn c_intersphinx_role_links_match_upstream_inventory_aliases() {
     let entries = [
         ("_enum", "c:enum", "index.html#c.$"),

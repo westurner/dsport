@@ -142,9 +142,6 @@ impl CPPDomain {
             extend_cpp_scope(&mut scope, &object_name);
             let qualified_name = scope.join("::");
             let mut names = vec![qualified_name.clone()];
-            if qualified_name != name {
-                names.push(name.clone());
-            }
             if !name.starts_with('@') {
                 let without_anonymous_scopes = qualified_name
                     .split("::")
@@ -324,6 +321,35 @@ impl CPPDomain {
         } else {
             title.strip_suffix("()").unwrap_or(&title).to_string()
         }
+    }
+
+    pub(crate) fn resolve_xref_in_scope(
+        &self,
+        env: &BuildEnvironment,
+        fromdocname: &str,
+        reftype: &str,
+        target: &str,
+        scope: &[String],
+    ) -> Option<XrefTarget> {
+        if !target.contains("::") && !target.starts_with("::") {
+            for scope_length in (1..=scope.len()).rev() {
+                let contextual_target = format!("{}::{target}", scope[..scope_length].join("::"));
+                if let Some(mut resolution) =
+                    self.resolve_xref(env, fromdocname, reftype, &contextual_target)
+                {
+                    resolution.title = if matches!(reftype, "func" | "function")
+                        || (reftype == "any"
+                            && self.is_function_target(&resolution.docname, &resolution.anchor))
+                    {
+                        self.function_reference_title(env, target)
+                    } else {
+                        target.to_string()
+                    };
+                    return Some(resolution);
+                }
+            }
+        }
+        self.resolve_xref(env, fromdocname, reftype, target)
     }
 
     pub(crate) fn alias_signatures(&self, target: &str) -> Vec<CppAliasSignature> {

@@ -932,6 +932,13 @@ The native C++ resolver now applies `add_function_parentheses` when building
 implicit function titles and handles the extra call-operator parentheses
 without altering a function's canonical target.
 
+The `cpp_unqualified_xrefs_resolve_in_the_active_namespace` regression verifies
+that identical short C++ names in separate namespaces resolve relative to the
+active namespace instead of binding to the first global short-name alias.
+It covers class, `:cpp:func:`, and `:cpp:any:` references. Native C++ domain
+registration now stores qualified canonical names and leaves short-name
+resolution to scoped/unique lookup.
+
 The `c_type_macro_aggregate_and_enumerator_declarations_register` regression
 ports C declaration registration for function-pointer typedefs, macros,
 structs, unions, enums, and enumerators. C IDs now derive the declared
@@ -966,7 +973,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** the 5 signature-helper unit tests, all 43
+**Verification (2026-12-08):** the 5 signature-helper unit tests, all 44
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,246
 library tests plus all default integration/binary targets) pass.
 `rustfmt --check` passes for the modified Rust sources and tests.

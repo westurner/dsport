@@ -3518,6 +3518,7 @@ impl BuildEnvironment {
         }
 
         let base_uri = builder.get_target_uri(docname);
+        let cpp_namespaces = cpp_namespace_contexts(tree);
 
         // A single forward pass over the arena (`0..nodes_len()`) rather
         // than a recursive parent->child walk collected into a `Vec`
@@ -3530,6 +3531,9 @@ impl BuildEnvironment {
         // are simply never visited, which is correct — they can't match
         // `KNOWN_STD_REFTYPES` anyway.
         for id in 0..tree.nodes_len() {
+            let mut cpp_scope = cpp_namespaces.get(&id).cloned().unwrap_or_default();
+            cpp_extend_scope(&mut cpp_scope, &cpp_parent_scope(tree, id));
+
             if matches!(
                 &tree.node(id).kind,
                 NodeKind::Inline { classes } if classes == "rfc-reference"
@@ -3819,7 +3823,7 @@ impl BuildEnvironment {
                         let identifier = &content[start..end];
                         let target = if domain == "cpp" {
                             self.cpp_domain
-                                .resolve_xref(self, docname, "any", identifier)
+                                .resolve_xref_in_scope(self, docname, "any", identifier, &cpp_scope)
                         } else {
                             self.c_domain.resolve_xref(self, docname, "any", identifier)
                         }?;
@@ -3881,19 +3885,20 @@ impl BuildEnvironment {
             .then(|| python_class_context(tree, id).map(|class| format!("{class}.{target}")))
             .flatten();
             let resolve_target = contextual_target.as_deref().unwrap_or(&target);
-            let resolution_target =
-                if domain == "cpp" && matches!(reftype.as_str(), "expr" | "texpr") {
-                    cpp_reference_candidates(&target)
-                        .into_iter()
-                        .find(|candidate| {
-                            self.cpp_domain
-                                .resolve_xref(self, docname, &reftype, candidate)
-                                .is_some()
-                        })
-                        .unwrap_or_else(|| target.clone())
-                } else {
-                    target.clone()
-                };
+            let resolution_target = if domain == "cpp"
+                && matches!(reftype.as_str(), "expr" | "texpr")
+            {
+                cpp_reference_candidates(&target)
+                    .into_iter()
+                    .find(|candidate| {
+                        self.cpp_domain
+                            .resolve_xref_in_scope(self, docname, &reftype, candidate, &cpp_scope)
+                            .is_some()
+                    })
+                    .unwrap_or_else(|| target.clone())
+            } else {
+                target.clone()
+            };
 
             let resolved = match domain.as_str() {
                 "std" if reftype == "option" => self
@@ -3932,9 +3937,13 @@ impl BuildEnvironment {
                     .py_domain
                     .resolve_xref(self, docname, &reftype, resolve_target),
                 "c" => self.c_domain.resolve_xref(self, docname, &reftype, &target),
-                "cpp" => self
-                    .cpp_domain
-                    .resolve_xref(self, docname, &reftype, &resolution_target),
+                "cpp" => self.cpp_domain.resolve_xref_in_scope(
+                    self,
+                    docname,
+                    &reftype,
+                    &resolution_target,
+                    &cpp_scope,
+                ),
                 "rst" => self
                     .rst_domain
                     .resolve_xref(self, docname, &reftype, &target),
@@ -6235,9 +6244,11 @@ fn cpp_namespace_contexts(tree: &Doctree) -> HashMap<NodeId, Vec<String>> {
             classes, sig_text, ..
         } = &tree.node(node_id).kind
         else {
+            contexts.insert(node_id, namespace.clone());
             continue;
         };
         if !classes.split_whitespace().any(|class| class == "cpp") {
+            contexts.insert(node_id, namespace.clone());
             continue;
         }
         let object_type = classes.split_whitespace().last().unwrap_or_default();
@@ -6257,10 +6268,9 @@ fn cpp_namespace_contexts(tree: &Doctree) -> HashMap<NodeId, Vec<String>> {
                     namespace = cpp_split_scope(&name);
                 }
             }
-            _ => {
-                contexts.insert(node_id, namespace.clone());
-            }
+            _ => {}
         }
+        contexts.insert(node_id, namespace.clone());
     }
 
     contexts

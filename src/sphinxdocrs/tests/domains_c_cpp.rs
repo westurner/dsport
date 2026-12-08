@@ -1719,6 +1719,45 @@ Any-object: :cpp:any:`work`.
 }
 
 #[test]
+fn cpp_unqualified_member_xrefs_resolve_in_enclosing_class_scope() {
+    let source = "\
+.. cpp:class:: Outer
+
+   .. cpp:class:: Inner
+
+      .. cpp:var:: int value
+
+      Member reference: :cpp:member:`value`.
+
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let anchor = env
+        .cpp_domain
+        .objects
+        .get(&("var".into(), "Outer::Inner::value".into()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .unwrap_or_else(|| {
+            panic!(
+                "nested class member should be registered: {:?}",
+                env.cpp_domain.objects.keys().collect::<Vec<_>>()
+            )
+        });
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(links, [format!("#{anchor}")]);
+}
+
+#[test]
 fn c_intersphinx_role_links_match_upstream_inventory_aliases() {
     let entries = [
         ("_enum", "c:enum", "index.html#c.$"),

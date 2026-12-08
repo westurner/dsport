@@ -976,8 +976,9 @@ qualifiers, from that same upstream function-definition matrix.
 `std::shared_ptr<int(double)>` function-type template argument case from the
 same matrix.
 `cpp_function_pointer_parameter_ids_match_upstream` ports named function
-pointers and a pointer-to-function-pointer return shape, including nested
-pointer levels, from `test_domain_cpp_ast_function_definitions`.
+pointers, function declarators, and a pointer-to-function-pointer return
+shape, including nested pointer levels, from
+`test_domain_cpp_ast_function_definitions`.
 
 The `cpp_unqualified_xrefs_resolve_in_the_active_namespace` regression verifies
 that identical short C++ names in separate namespaces resolve relative to the

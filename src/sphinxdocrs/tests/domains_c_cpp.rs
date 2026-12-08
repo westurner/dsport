@@ -912,7 +912,9 @@ fn cpp_function_pointer_parameter_ids_match_upstream() {
 
 .. cpp:function:: void g(float *(*q)(double))
 
-References: :cpp:func:`f` and :cpp:func:`g`.
+.. cpp:function:: void h(float *q(double))
+
+References: :cpp:func:`f`, :cpp:func:`g`, and :cpp:func:`h`.
 ";
     let (_src, _doctrees, mut env) = make_env(source);
     env.find_files().unwrap();
@@ -920,7 +922,7 @@ References: :cpp:func:`f` and :cpp:func:`g`.
 
     let mut tree = env.get_doctree("index").unwrap();
     let ids = object_ids(&tree);
-    for expected in ["_CPPv41fPFfdE", "_CPPv41gPFPfdE"] {
+    for expected in ["_CPPv41fPFfdE", "_CPPv41gPFPfdE", "_CPPv41hFPfdE"] {
         assert!(
             ids.contains(&expected.to_string()),
             "expected the canonical function-pointer parameter anchor {expected}, got {ids:?}"

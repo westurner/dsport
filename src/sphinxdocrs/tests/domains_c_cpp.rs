@@ -1441,6 +1441,38 @@ See :cpp:class:`Unknown::Inner`.
 }
 
 #[test]
+fn cpp_template_parameter_qualification_fixture_keeps_unknown_targets_unresolved() {
+    let source = include_str!(
+        "../../sphinx/tests/roots/test-domain-cpp/warn-template-param-qualified-name.rst"
+    );
+    let source = source
+        .replace(".. default-domain:: cpp\n\n", "")
+        .replace(".. class::", ".. cpp:class::")
+        .replace(".. type::", ".. cpp:type::")
+        .replace(":type:`", ":cpp:type:`");
+    let (_src, _doctrees, mut env) =
+        make_env_with_file("warn-template-param-qualified-name.rst", &source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env
+        .get_doctree("warn-template-param-qualified-name")
+        .unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "warn-template-param-qualified-name");
+
+    let unresolved = unresolved_xrefs(&tree);
+    assert_eq!(
+        unresolved,
+        [
+            "xref cpp cpp-type T::typeWarn",
+            "xref cpp cpp-type T::U::typeWarn",
+        ],
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn c_intersphinx_role_links_match_upstream_inventory_aliases() {
     let entries = [
         ("_enum", "c:enum", "index.html#c.$"),

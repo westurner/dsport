@@ -918,6 +918,12 @@ table and verifies which declarations actually have names. Shared helper
 unit cases remain in `domains::signature`. These slices do not complete
 either declaration grammar.
 
+The `cpp_template_parameter_qualification_fixture_keeps_unknown_targets_unresolved`
+test ports the known-good versus unknown qualified template-parameter
+references from `test_domain_cpp_build_warn_template_param_qualified_name`.
+It verifies unresolved targets remain unresolved; matching upstream
+nitpicky-warning emission is still owned by the H5 diagnostic work.
+
 The `c_and_cpp_no_index_entry_declarations_remain_cross_referenceable` test
 ports the target-retention half of
 `test_domain_c_parse_no_index_entry` and
@@ -940,7 +946,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** the 5 signature-helper unit tests, all 39
+**Verification (2026-12-08):** the 5 signature-helper unit tests, all 40
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,246
 library tests plus all default integration/binary targets) pass.
 `rustfmt --check` passes for the modified Rust sources and tests.

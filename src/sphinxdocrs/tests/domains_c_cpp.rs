@@ -1709,6 +1709,47 @@ References: :cpp:member:`value`.
 }
 
 #[test]
+fn cpp_semicolon_fixture_registers_all_declaration_kinds() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-cpp/semicolon.rst");
+    let (_src, _doctrees, mut env) = make_env_with_file("semicolon.rst", source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for (objtype, name) in [
+        ("class", "Class"),
+        ("struct", "Struct"),
+        ("union", "Union"),
+        ("function", "f"),
+        ("member", "member"),
+        ("var", "var"),
+        ("type", "Type"),
+        ("type", "TypeDef"),
+        ("type", "Alias"),
+        ("concept", "Concept"),
+        ("enum", "Enum"),
+        ("enum", "EnumStruct"),
+        ("enum", "EnumClass"),
+        ("enumerator", "Enumerator"),
+    ] {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&(objtype.into(), name.into())),
+            "missing {objtype} {name}: {:?}",
+            env.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+
+    let tree = env.get_doctree("semicolon").unwrap();
+    assert!(
+        !(0..tree.nodes_len())
+            .any(|id| matches!(tree.node(id).kind, NodeKind::SystemMessage { .. })),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_call_operator_names_match_upstream_and_resolve_with_either_paren_form() {
     let source = "\
 .. cpp:function:: void paren_5::operator()(int)

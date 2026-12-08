@@ -943,6 +943,9 @@ so initializer braces do not trigger a fallback ID.
 `cpp_member_declarations_with_semicolons_keep_canonical_names` ports the
 semicolon pass from `test_domain_cpp_ast_member_definitions`; trailing
 terminators are removed before member lookup and canonical ID generation.
+`cpp_semicolon_fixture_registers_all_declaration_kinds` ports the upstream
+`test_domain_cpp_build_semicolon` fixture across all supported C++ declaration
+directives and asserts none produces a diagnostic.
 
 The `cpp_template_parameter_qualification_fixture_keeps_unknown_targets_unresolved`
 test ports the known-good versus unknown qualified template-parameter
@@ -1097,7 +1100,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 71
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 72
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

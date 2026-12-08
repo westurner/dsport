@@ -6929,6 +6929,8 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
                     | "double"
                     | "bool"
                     | "void"
+                    | "const"
+                    | "volatile"
                     | "signed"
                     | "unsigned"
             )

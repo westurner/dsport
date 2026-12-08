@@ -821,7 +821,11 @@ fn cpp_function_pointer_to_member_parameter_ids_match_upstream() {
 
 .. cpp:function:: void g(int C::*const)
 
-References: :cpp:func:`f` and :cpp:func:`g`.
+.. cpp:function:: void h(int C::*volatile const)
+
+.. cpp:function:: void i(int ::C::*)
+
+References: :cpp:func:`f`, :cpp:func:`g`, :cpp:func:`h`, and :cpp:func:`i`.
 ";
     let (_src, _doctrees, mut env) = make_env(source);
     env.find_files().unwrap();
@@ -829,7 +833,12 @@ References: :cpp:func:`f` and :cpp:func:`g`.
 
     let mut tree = env.get_doctree("index").unwrap();
     let ids = object_ids(&tree);
-    for expected in ["_CPPv41fM1Ci", "_CPPv41gKM1Ci"] {
+    for expected in [
+        "_CPPv41fM1Ci",
+        "_CPPv41gKM1Ci",
+        "_CPPv41hVKM1Ci",
+        "_CPPv41iM1Ci",
+    ] {
         assert!(
             ids.contains(&expected.to_string()),
             "expected the canonical pointer-to-member anchor {expected}, got {ids:?}"

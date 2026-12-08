@@ -967,8 +967,8 @@ name terminator for unqualified member functions.
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.
 `cpp_function_pointer_to_member_parameter_ids_match_upstream` ports data
-pointer-to-member parameter IDs, including member-pointer `const`, from
-`test_domain_cpp_ast_function_definitions`.
+pointer-to-member parameter IDs with `const`/`volatile` qualifiers and
+globally qualified member classes from `test_domain_cpp_ast_function_definitions`.
 `cpp_member_function_pointer_parameter_ids_match_upstream` adds named and
 unnamed member-function-pointer parameters, including function cv/ref
 qualifiers, from that same upstream function-definition matrix.

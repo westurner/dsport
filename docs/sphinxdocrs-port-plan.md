@@ -1067,8 +1067,9 @@ identifier rather than the leading return type for pointer declarators; this
 also covers the upstream `test_domain_c_parse_cfunction`, `test_domain_c_parse_cmember`,
 and `test_domain_c_parse_cvar` object-registration contracts.
 `c_typedef_pointer_array_and_cv_declarations_keep_declared_names` ports
-pointer-level qualifiers, array typedefs, base-type `const`, and the named
-callback typedef from `test_domain_c_ast_type_definitions`.
+the complete `test_domain_c_ast_type_definitions` matrix: plain typedefs,
+pointer-level `const`/`volatile`/`restrict`, arrays, base-type `const`,
+multiword integer types, and the named callback typedef.
 `c_fundamental_type_table_registers_declared_typedef_names` ports the complete
 `test_domain_c_ast_fundamental_types` spelling set and token-order permutations,
 including integer extensions, complex/imaginary and decimal types, and

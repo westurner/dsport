@@ -227,27 +227,48 @@ fn c_and_cpp_duplicate_declarations_keep_the_first_registered_target() {
 #[test]
 fn c_typedef_pointer_array_and_cv_declarations_keep_declared_names() {
     let source = "\
-.. c:type:: bool *b
+.. c:type:: typedef T
 
-.. c:type:: bool *const *c
+.. c:type:: typedef bool *b
 
-.. c:type:: bool *volatile *d
+.. c:type:: typedef bool *const const_b
 
-.. c:type:: bool *restrict *e
+.. c:type:: typedef bool *const *c
 
-.. c:type:: bool *volatile const *f
+.. c:type:: typedef bool *volatile *d
 
-.. c:type:: bool g[]
+.. c:type:: typedef bool *restrict *e
 
-.. c:type:: bool const h
+.. c:type:: typedef bool *volatile const cv_pointer
 
-.. c:type:: void (*gpio_callback_t)(struct device *port, uint32_t pin)
+.. c:type:: typedef bool *volatile const *f
+
+.. c:type:: typedef bool g[]
+
+.. c:type:: typedef long long int long_long
+
+.. c:type:: typedef bool const h
+
+.. c:type:: typedef void (*gpio_callback_t)(struct device *port, uint32_t pin)
 ";
     let (_src, _doctrees, mut env) = make_env(source);
     env.find_files().unwrap();
     env.read_all().unwrap();
 
-    for name in ["b", "c", "d", "e", "f", "g", "h", "gpio_callback_t"] {
+    for name in [
+        "T",
+        "b",
+        "const_b",
+        "c",
+        "d",
+        "e",
+        "cv_pointer",
+        "f",
+        "g",
+        "long_long",
+        "h",
+        "gpio_callback_t",
+    ] {
         let object = env.c_domain.objects.get(&("type".into(), name.into()));
         assert!(
             object.is_some(),

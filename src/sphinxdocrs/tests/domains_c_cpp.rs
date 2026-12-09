@@ -1191,6 +1191,57 @@ fn sphinx_app_reports_duplicate_c_and_cpp_declarations() {
 }
 
 #[test]
+fn c_and_cpp_anonymous_scope_signature_references_warn_for_unknown_scopes() {
+    let src = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let doctrees = TempDir::new().unwrap();
+    std::fs::write(
+        src.path().join("index.rst"),
+        ".. toctree::\n\n   c-anon-dup-decl\n   cpp-anon-dup-decl\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.path().join("c-anon-dup-decl.rst"),
+        include_str!("../../sphinx/tests/roots/test-domain-c/anon-dup-decl.rst"),
+    )
+    .unwrap();
+    std::fs::write(
+        src.path().join("cpp-anon-dup-decl.rst"),
+        include_str!("../../sphinx/tests/roots/test-domain-cpp/anon-dup-decl.rst"),
+    )
+    .unwrap();
+    let mut config = HashMap::new();
+    config.insert("nitpicky".into(), "1".into());
+    let mut app = SphinxApp::new(src.path(), out.path(), doctrees.path(), "html", config).unwrap();
+
+    app.build().unwrap();
+
+    let mut warnings = app
+        .warnings
+        .iter()
+        .filter(|warning| {
+            warning.contains("anon-dup-decl")
+                && (warning.contains("c:identifier reference target not found")
+                    || warning.contains("cpp:identifier reference target not found"))
+        })
+        .collect::<Vec<_>>();
+    warnings.sort();
+    assert_eq!(
+        warnings.len(),
+        4,
+        "expected two anonymous-scope warnings for each domain: {:?}",
+        app.warnings
+    );
+    for (domain, scope) in [("c", "@a"), ("c", "@b"), ("cpp", "@a"), ("cpp", "@b")] {
+        assert!(warnings.iter().any(|warning| {
+            warning.contains(&format!(
+                "{domain}:identifier reference target not found: {scope}"
+            ))
+        }));
+    }
+}
+
+#[test]
 fn cpp_concept_template_parameters_resolve_to_the_concept_anchor() {
     let source = "\
 .. cpp:concept:: template<typename It> std::Iterator

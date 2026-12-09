@@ -1202,7 +1202,7 @@ library tests plus all default integration/binary targets (including the then
 92 C/C++ integration tests). After expanding both fundamental-type matrices
 and the C++ type-definition, placeholder, nested-name, class-definition, and
 literal-expression matrices, `cargo test -p sphinxdocrs --test domains_c_cpp`
-passes all 99 C/C++
+passes all 100 C/C++
 integration tests. `cargo test -p docutilsrs` passes all
 library and integration targets, including 69 library tests and 88 parser
 integration tests.
@@ -1240,6 +1240,10 @@ Warnings are collected after C++ declarations are registered and before xref
 resolution; the fixture's default-domain directives and shorthand role lines
 are normalized without changing the existing multi-signature path. This
 closes that diagnostics case, not the broader H3f grammar or parity gates.
+`c_and_cpp_anonymous_scope_signature_references_warn_for_unknown_scopes`
+ports the C and C++ `test_domain_*_build_anon_dup_decl` cases, checking their
+two expected unresolved anonymous-scope identifier warnings in nitpicky mode.
+It exercises diagnostics from both domain inventories in one native build.
 
 **Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
 `test_domain_c_build_*`/`test_domain_c_parse_*` cases in

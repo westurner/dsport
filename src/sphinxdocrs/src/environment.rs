@@ -1578,6 +1578,62 @@ impl BuildEnvironment {
             .collect()
     }
 
+    fn anonymous_scope_reference_warnings(&self, docname: &str, tree: &Doctree) -> Vec<String> {
+        use crate::domains::Domain as _;
+
+        if !self.config.nitpicky() {
+            return Vec::new();
+        }
+
+        let mut warnings = Vec::new();
+        for node_id in 0..tree.nodes_len() {
+            let NodeKind::ObjectDescription { classes, sig_text, .. } =
+                &tree.node(node_id).kind
+            else {
+                continue;
+            };
+            let domain = if classes.split_whitespace().any(|class| class == "c") {
+                "c"
+            } else if classes.split_whitespace().any(|class| class == "cpp") {
+                "cpp"
+            } else {
+                continue;
+            };
+            let Some((_, declaration)) = sig_text.split_once(' ') else {
+                continue;
+            };
+            let Some(name) = declaration.split_whitespace().next() else {
+                continue;
+            };
+            let scopes = if domain == "c" {
+                name.split('.').collect::<Vec<_>>()
+            } else {
+                name.split("::").collect::<Vec<_>>()
+            };
+            for scope in scopes.iter().take(scopes.len().saturating_sub(1)) {
+                if !scope.starts_with('@') {
+                    continue;
+                }
+                let resolved = if domain == "c" {
+                    self.c_domain
+                        .resolve_xref(self, docname, "any", scope)
+                        .is_some()
+                } else {
+                    self.cpp_domain
+                        .resolve_xref(self, docname, "any", scope)
+                        .is_some()
+                };
+                if !resolved {
+                    warnings.push(format!(
+                        "{docname}:{}: WARNING: {domain}:identifier reference target not found: {scope}",
+                        tree.node(node_id).line.unwrap_or(1)
+                    ));
+                }
+            }
+        }
+        warnings
+    }
+
     fn read_all_impl(
         &mut self,
         docnames: Vec<String>,
@@ -1631,6 +1687,8 @@ impl BuildEnvironment {
             let mut tree = self.get_doctree(&docname)?;
             let role_warnings = self.cpp_role_target_warnings(&docname);
             self.domain_warnings.extend(role_warnings);
+            let scope_warnings = self.anonymous_scope_reference_warnings(&docname, &tree);
+            self.domain_warnings.extend(scope_warnings);
             self.resolve_xref_nodes(&mut tree, &docname);
             self.store_doctree(&docname, &tree)?;
         }

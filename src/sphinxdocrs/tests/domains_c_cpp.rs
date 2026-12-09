@@ -3211,7 +3211,7 @@ References: :cpp:func:`A<T>::f`.
 }
 
 #[test]
-fn cpp_template_array_bound_literals_match_upstream() {
+fn cpp_template_array_bound_expressions_match_upstream() {
     let mut expressions = [
         ("nullptr", "IE1CIAnullptr_1aE"),
         ("true", "IE1CIAtrue_1aE"),
@@ -3221,6 +3221,15 @@ fn cpp_template_array_bound_literals_match_upstream() {
     .map(|(expression, id)| (expression.to_string(), format!("_CPPv4{id}")))
     .to_vec();
     for expression in ["5_udl", "5uludl", r#""abc"_udl"#, "6.62607015e-34q_J"] {
+        expressions.push((
+            expression.to_string(),
+            format!("_CPPv4IE1CIA{expression}_1aE"),
+        ));
+    }
+    for expression in [
+        "5 + 42", "5 || 42", "5 && 42", "5 == 42", "5 != 42", "5 < 42", "5 > 42", "5 << 42",
+        "5 >> 42",
+    ] {
         expressions.push((
             expression.to_string(),
             format!("_CPPv4IE1CIA{expression}_1aE"),

@@ -7428,20 +7428,30 @@ fn cpp_encode_name(name: &str) -> Option<String> {
 
 fn split_cpp_scope_parts(name: &str) -> Option<Vec<&str>> {
     let mut parts = Vec::new();
-    let mut depth = 0;
+    let mut angle_depth = 0_usize;
+    let mut bracket_depth = 0_usize;
+    let mut parenthesis_depth = 0_usize;
     let mut start = 0;
     let mut index = 0;
     while index < name.len() {
         let character = name[index..].chars().next()?;
         match character {
-            '<' => depth += 1,
-            '>' => {
-                depth -= 1;
-                if depth < 0 {
+            '[' => bracket_depth += 1,
+            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            '(' => parenthesis_depth += 1,
+            ')' => parenthesis_depth = parenthesis_depth.saturating_sub(1),
+            '<' if bracket_depth == 0 && parenthesis_depth == 0 => angle_depth += 1,
+            '>' if bracket_depth == 0 && parenthesis_depth == 0 => {
+                if angle_depth == 0 {
                     return None;
                 }
+                angle_depth -= 1;
             }
-            ':' if depth == 0 && name[index..].starts_with("::") => {
+            ':' if angle_depth == 0
+                && bracket_depth == 0
+                && parenthesis_depth == 0
+                && name[index..].starts_with("::") =>
+            {
                 parts.push(&name[start..index]);
                 index += 2;
                 start = index;
@@ -7451,7 +7461,7 @@ fn split_cpp_scope_parts(name: &str) -> Option<Vec<&str>> {
         }
         index += character.len_utf8();
     }
-    if depth != 0 {
+    if angle_depth != 0 {
         return None;
     }
     parts.push(&name[start..]);
@@ -7460,12 +7470,18 @@ fn split_cpp_scope_parts(name: &str) -> Option<Vec<&str>> {
 
 fn cpp_encode_name_part(part: &str) -> Option<String> {
     let (name, arguments) = if let Some(open) = part.find('<') {
-        let mut depth = 0;
+        let mut depth = 0_usize;
+        let mut bracket_depth = 0_usize;
+        let mut parenthesis_depth = 0_usize;
         let mut close = None;
         for (index, character) in part[open..].char_indices() {
             match character {
-                '<' => depth += 1,
-                '>' => {
+                '[' => bracket_depth += 1,
+                ']' => bracket_depth = bracket_depth.saturating_sub(1),
+                '(' => parenthesis_depth += 1,
+                ')' => parenthesis_depth = parenthesis_depth.saturating_sub(1),
+                '<' if bracket_depth == 0 && parenthesis_depth == 0 => depth += 1,
+                '>' if bracket_depth == 0 && parenthesis_depth == 0 => {
                     depth -= 1;
                     if depth == 0 {
                         close = Some(open + index);

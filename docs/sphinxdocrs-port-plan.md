@@ -1022,9 +1022,10 @@ the normalized `virtual private` signature.
 `cpp_placeholder_type_parameters_match_upstream` ports all five cases from
 `test_domain_cpp_ast_placeholder_types`, including constrained `auto`,
 `decltype(auto)`, const references, and whitespace normalization.
-`cpp_template_array_bound_literals_match_upstream` ports C++ v2 IDs for
+`cpp_template_array_bound_expressions_match_upstream` ports C++ v2 IDs for
 `nullptr`, booleans, integer suffix orderings/separators, decimal/hex floats,
-character and string literals, and representative user-defined literals from
+character and string literals, user-defined literals, and common array-bound
+arithmetic, logical, comparison, and shift operators from
 `test_domain_cpp_ast_expressions`.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
@@ -1250,10 +1251,10 @@ parameter regression extends the upstream C
 function-pointer parameters; the call-operator regression extends the upstream
 `test_domain_cpp.py` operator and role fixtures. The full
 `test_domain_c_ast_expressions` and `test_domain_cpp_ast_expressions` AST/ID
-matrices remain outstanding beyond the C++ literal array-bound subset. Current
-expression-role tests verify identifier links, not full expression parsing and
-canonical IDs for casts, operators, folds, character/string literals, or
-user-defined literals.
+matrices remain outstanding beyond the C++ array-bound expression subset.
+Current expression-role tests verify identifier links, not full expression
+ASTs or canonical IDs for casts, folds, new-expressions, typeid, and other
+complex constructs.
 The native flat-map equivalent of the merge portion of
 `test_domain_cpp_normalize_unspecialized_template_args` is covered; the
 upstream hierarchical symbol-tree dump and full environment merge lifecycle

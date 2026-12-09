@@ -58,17 +58,29 @@ fn write_signature_text(out: &mut String, sig_text: &str, references: &[Signatur
         {
             continue;
         }
-        out.push_str(&escape(&sig_text[cursor..reference.start]));
+        write_signature_fragment(out, &sig_text[cursor..reference.start]);
         let _ = write!(
             out,
-            "<a class=\"{}\" href=\"{}\">{}</a>",
+            "<a class=\"{}\" href=\"{}\">",
             escape(&reference.classes),
-            escape(&reference.uri),
-            escape(&sig_text[reference.start..reference.end]),
+            escape(&reference.uri)
         );
+        write_signature_fragment(out, &sig_text[reference.start..reference.end]);
+        out.push_str("</a>");
         cursor = reference.end;
     }
-    out.push_str(&escape(&sig_text[cursor..]));
+    write_signature_fragment(out, &sig_text[cursor..]);
+}
+
+fn write_signature_fragment(out: &mut String, fragment: &str) {
+    let mut lines = fragment.split('\n');
+    if let Some(first) = lines.next() {
+        out.push_str(&escape(first));
+    }
+    for line in lines {
+        out.push_str("<br />");
+        out.push_str(&escape(line));
+    }
 }
 
 fn signature_references_after_display(
@@ -950,7 +962,7 @@ fn emit_enter(
                         let _ = write!(out, "<dt id=\"{}\">", escape(ids));
                     }
                 }
-                if !visible_references.is_empty() {
+                if !visible_references.is_empty() || visible_signature.contains('\n') {
                     write_signature_text(out, visible_signature, &visible_references);
                 } else if options.highlight_object_signatures
                     && classes.split_whitespace().any(|class| class == "rust")

@@ -87,10 +87,17 @@ fn unresolved_xrefs(tree: &Doctree) -> Vec<String> {
 }
 
 fn make_env_with_file(filename: &str, source: &str) -> (TempDir, TempDir, BuildEnvironment) {
+    make_env_with_config(filename, source, SphinxConfig::new_defaults())
+}
+
+fn make_env_with_config(
+    filename: &str,
+    source: &str,
+    config: SphinxConfig,
+) -> (TempDir, TempDir, BuildEnvironment) {
     let src = TempDir::new().unwrap();
     let doctrees = TempDir::new().unwrap();
     std::fs::write(src.path().join(filename), source).unwrap();
-    let config = SphinxConfig::new_defaults();
     let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
     let env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
     (src, doctrees, env)
@@ -652,6 +659,185 @@ fn cpp_strip_signature_backslash_fixture_reports_fallback_warning() {
             .objects
             .contains_key(&("var".into(), "c".into()))
     );
+}
+
+#[test]
+fn c_and_cpp_signature_line_length_wraps_for_text_and_html() {
+    let source = "\
+.. c:function:: str hello(str name)
+
+.. cpp:function:: str hello(str name)
+";
+    let mut config = SphinxConfig::new_defaults();
+    config.set("c_maximum_signature_line_length", ConfigVal::Int(18));
+    config.set("cpp_maximum_signature_line_length", ConfigVal::Int(18));
+    let (_src, _doctrees, mut env) = make_env_with_config("index.rst", source, config);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let signatures = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes, sig_text, ..
+            } if classes
+                .split_whitespace()
+                .any(|class| matches!(class, "c" | "cpp")) =>
+            {
+                Some(sig_text)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(signatures.len(), 2);
+    assert!(
+        signatures
+            .iter()
+            .all(|signature| signature.contains("(\n   str name\n)")),
+        "{signatures:?}"
+    );
+
+    let text = docutilsrs::text_writer::text(&tree);
+    assert_eq!(text.matches("(\n   str name\n)").count(), 2, "{text}");
+    let html = docutilsrs::html5_writer::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert_eq!(
+        html.matches("(<br />   str name<br />)").count(),
+        2,
+        "{html}"
+    );
+}
+
+#[test]
+fn cpp_single_line_parameter_option_keeps_overlong_signature_single_line() {
+    let source = "\
+.. cpp:function:: void force_single(int first, int second)
+   :single-line-parameter-list:
+";
+    let mut config = SphinxConfig::new_defaults();
+    config.set("cpp_maximum_signature_line_length", ConfigVal::Int(1));
+    let (_src, _doctrees, mut env) = make_env_with_config("index.rst", source, config);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let signature = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes, sig_text, ..
+            } if classes.split_whitespace().any(|class| class == "cpp") => Some(sig_text.as_str()),
+            _ => None,
+        })
+        .expect("C++ function signature should be present");
+    assert!(!signature.contains('\n'), "{signature:?}");
+}
+
+#[test]
+fn signature_line_length_uses_domain_override_and_does_not_wrap_at_equality() {
+    let source = "\
+.. c:function:: str hello(str name)
+
+.. cpp:function:: str hello(str name)
+";
+    let mut config = SphinxConfig::new_defaults();
+    config.set("maximum_signature_line_length", ConfigVal::Int(18));
+    config.set("c_maximum_signature_line_length", ConfigVal::Int(100));
+    let (_src, _doctrees, mut env) = make_env_with_config("index.rst", source, config);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let signatures = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes, sig_text, ..
+            } if classes
+                .split_whitespace()
+                .any(|class| matches!(class, "c" | "cpp")) =>
+            {
+                Some((classes, sig_text))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(signatures.len(), 2);
+    assert!(signatures[0].1.contains('\n') != signatures[1].1.contains('\n'));
+
+    let mut equal_config = SphinxConfig::new_defaults();
+    equal_config.set("cpp_maximum_signature_line_length", ConfigVal::Int(19));
+    let (_src, _doctrees, mut equal_env) = make_env_with_config(
+        "equal.rst",
+        ".. cpp:function:: str hello(str name)\n",
+        equal_config,
+    );
+    equal_env.find_files().unwrap();
+    equal_env.read_all().unwrap();
+    let equal_tree = equal_env.get_doctree("equal").unwrap();
+    let equal_signature = (0..equal_tree.nodes_len())
+        .find_map(|id| match &equal_tree.node(id).kind {
+            NodeKind::ObjectDescription { sig_text, .. } => Some(sig_text.as_str()),
+            _ => None,
+        })
+        .expect("C++ function signature should be present");
+    assert!(!equal_signature.contains('\n'), "{equal_signature:?}");
+}
+
+#[test]
+fn cpp_wrapped_signature_keeps_type_reference_ranges() {
+    let source = "\
+.. cpp:function:: template<typename T> T make(T first, T second)
+";
+    let mut config = SphinxConfig::new_defaults();
+    config.set("cpp_maximum_signature_line_length", ConfigVal::Int(15));
+    let (_src, _doctrees, mut env) = make_env_with_config("index.rst", source, config);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let signature = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                sig_text,
+                signature_references,
+                ..
+            } if classes.split_whitespace().any(|class| class == "cpp")
+                && sig_text.contains("make(") =>
+            {
+                Some((sig_text, signature_references))
+            }
+            _ => None,
+        })
+        .expect("wrapped C++ function should be present");
+    assert!(signature.0.contains("(\n   T first,\n   T second\n)"));
+    assert!(!signature.1.is_empty());
+    assert!(
+        signature
+            .1
+            .iter()
+            .all(|reference| reference.start < reference.end && reference.end <= signature.0.len())
+    );
+    assert!(unresolved_xrefs(&tree).is_empty());
+
+    let html = docutilsrs::html5_writer::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(
+        html.contains("make(<br />   <a class=\"reference internal\""),
+        "{html}"
+    );
+    assert!(
+        html.contains(" first,<br />   <a class=\"reference internal\"")
+            && html.contains(" second<br />)"),
+        "{html}"
+    );
+    assert!(html.matches("reference internal").count() >= 3, "{html}");
 }
 
 #[test]

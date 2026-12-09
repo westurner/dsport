@@ -1343,6 +1343,18 @@ impl SphinxConfig {
             "Max signature line length",
         );
         add(
+            "c_maximum_signature_line_length",
+            Null,
+            Env,
+            "Max C signature line length",
+        );
+        add(
+            "cpp_maximum_signature_line_length",
+            Null,
+            Env,
+            "Max C++ signature line length",
+        );
+        add(
             "strip_signature_backslash",
             Bool(false),
             Env,
@@ -1967,6 +1979,34 @@ impl SphinxConfig {
         self.get("smartquotes")
             .and_then(|v| v.as_bool())
             .unwrap_or(true)
+    }
+
+    /// Resolve the per-domain signature width, falling back to the global
+    /// setting. Invalid values are surfaced to the caller.
+    pub fn signature_line_length(&self, domain: &str) -> Result<Option<usize>, String> {
+        let specific_key = format!("{domain}_maximum_signature_line_length");
+        let specific = self
+            .get(&specific_key)
+            .ok_or_else(|| format!("unknown signature-line-length domain {domain:?}"))?;
+        let value = if matches!(specific, ConfigVal::Null) {
+            self.get("maximum_signature_line_length")
+                .unwrap_or(ConfigVal::Null)
+        } else {
+            specific
+        };
+        match value {
+            ConfigVal::Null => Ok(None),
+            ConfigVal::Int(value) if value >= 0 => usize::try_from(value)
+                .map(Some)
+                .map_err(|_| "maximum signature line length is too large".to_string()),
+            ConfigVal::Str(value) => value
+                .parse::<usize>()
+                .map(Some)
+                .map_err(|_| format!("invalid maximum signature line length {value:?}")),
+            _ => Err(
+                "maximum signature line length must be a non-negative integer or None".to_string(),
+            ),
+        }
     }
 
     /// `strip_signature_backslash` — remove backslashes that escape

@@ -1025,6 +1025,12 @@ signature-reference ranges. `cpp_concept_signature_places_keyword_after_template
 keeps `concept` after its template parameter list while preserving linked
 parameter and concept-name ranges. `cpp_class_template_signature_places_class_after_template_parameters`
 keeps `class`/`struct` after a C++ template parameter list.
+`c_and_cpp_signature_line_length_wraps_for_text_and_html`,
+`cpp_single_line_parameter_option_keeps_overlong_signature_single_line`,
+`signature_line_length_uses_domain_override_and_does_not_wrap_at_equality`,
+and `cpp_wrapped_signature_keeps_type_reference_ranges` port C/C++ signature
+wrapping to text and HTML, including per-domain/global precedence, the
+single-line option, and shifted reference ranges.
 `cpp_type_alias_signatures_render_typedef_using_and_type_keywords` ports the
 `typedef`, `using`, and unspecified `type` titles from the C++ domain examples,
 including templated aliases.
@@ -1146,7 +1152,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-09):** all 6 signature-helper unit tests, all 85
+**Verification (2026-12-09):** all 6 signature-helper unit tests, all 89
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.
@@ -1188,8 +1194,7 @@ template arguments, concepts, and xref parsing), including
 `test_domain_cpp_template_parameters_is_pack`; the multi-declaration and
 operator-lookup roots; and `test_domain_cpp_parse_mix_decl_duplicate`.
 Continue with remaining `test_domain_cpp_build_*` and parse tests,
-intersphinx, overload lookup, and
-the HTML/text signature line-length cases. Extend `tests/domains_c_cpp.rs` with parser/domain cases
+intersphinx, and overload lookup. Extend `tests/domains_c_cpp.rs` with parser/domain cases
 and add a feature-gated C/C++ output-parity target if the current fixture
 target cannot express the upstream matrix. H3f is complete only when both
 upstream suites' in-scope cases are mapped to native tests and the strict
@@ -1201,9 +1206,9 @@ The native flat-map equivalent of the merge portion of
 `test_domain_cpp_normalize_unspecialized_template_args` is covered; the
 upstream hierarchical symbol-tree dump and full environment merge lifecycle
 remain pending under H8b. The C/C++ signature line-length tests also remain
-pending: `ObjectDescription` stores opaque `sig_text`, so
-structured parameter lists and HTML/text wrapping behavior must be implemented
-before those upstream cases can be meaningfully ported.
+partially pending: visible HTML/text wrapping now works from the opaque
+`sig_text`, but native `desc_parameterlist.multi_line_parameter_list`
+structure and the full upstream wrapping/override matrix are not modeled.
 
 Design note: define
 `trait Domain { fn name(); fn resolve_xref(..); fn get_objects(..); fn merge_domaindata(..); }`

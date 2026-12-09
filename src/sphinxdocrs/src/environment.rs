@@ -1657,7 +1657,7 @@ impl BuildEnvironment {
         let source = expanded_attribute_docs.as_deref().unwrap_or(autodoc_source);
         let highlighted_source = self.apply_highlight_language(source);
         let parse_source = highlighted_source.as_deref().unwrap_or(source);
-        let tree = self.parse_source(docname, parse_source)?;
+        let mut tree = self.parse_source(docname, parse_source)?;
         if self.config.strip_signature_backslash() {
             self.domain_warnings
                 .extend(signature_expression_fallback_warnings(docname, &tree));
@@ -1716,6 +1716,7 @@ impl BuildEnvironment {
 
         self.note_domain_data(docname, parse_source);
         self.note_family_domain_data(docname, source, &tree);
+        apply_signature_line_wrapping(&mut tree, source, &self.config)?;
 
         self.store_doctree(docname, &tree)?;
         self.record_doc_read(docname.to_string(), now_micros());
@@ -6212,6 +6213,114 @@ fn has_unterminated_signature_literal(signature: &str) -> bool {
         }
     }
     quote.is_some()
+}
+
+fn apply_signature_line_wrapping(
+    tree: &mut Doctree,
+    source: &str,
+    config: &SphinxConfig,
+) -> Result<(), BuildError> {
+    for node_id in 0..tree.nodes_len() {
+        let candidate = match &tree.node(node_id).kind {
+            NodeKind::ObjectDescription {
+                classes,
+                sig_text,
+                ..
+            } if classes.split_whitespace().any(|class| matches!(class, "c" | "cpp")) => {
+                let domain = if classes.split_whitespace().any(|class| class == "c") {
+                    "c"
+                } else {
+                    "cpp"
+                };
+                Some((
+                    domain,
+                    sig_text.clone(),
+                    tree.node(node_id).line,
+                ))
+            }
+            _ => None,
+        };
+        let Some((domain, signature, line)) = candidate else {
+            continue;
+        };
+        let maximum = config
+            .signature_line_length(domain)
+            .map_err(BuildError::Other)?;
+        let Some(maximum) = maximum else {
+            continue;
+        };
+        if has_single_line_parameter_option(source, line, &signature) {
+            continue;
+        }
+        let Some(wrapped) = wrap_domain_function_signature(&signature, maximum) else {
+            continue;
+        };
+        if let NodeKind::ObjectDescription { sig_text, .. } = &mut tree.node_mut(node_id).kind {
+            *sig_text = wrapped;
+        }
+    }
+    Ok(())
+}
+
+fn has_single_line_parameter_option(source: &str, line: Option<u32>, signature: &str) -> bool {
+    let lines = source.lines().collect::<Vec<_>>();
+    let line_index = line
+        .and_then(|line| line.checked_sub(1))
+        .and_then(|line| usize::try_from(line).ok())
+        .or_else(|| {
+            let (directive, declaration) = signature.split_once(' ')?;
+            let marker = format!(".. {directive}::");
+            lines.iter().position(|line| {
+                line.trim_start()
+                    .strip_prefix(&marker)
+                    .is_some_and(|candidate| candidate.trim() == declaration.trim())
+            })
+        });
+    let Some(line_index) = line_index else {
+        return false;
+    };
+    let Some(directive_line) = lines.get(line_index) else {
+        return false;
+    };
+    let directive_indent = directive_line.len() - directive_line.trim_start().len();
+    for line in lines.iter().skip(line_index + 1) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent <= directive_indent {
+            break;
+        }
+        if line.trim() == ":single-line-parameter-list:" {
+            return true;
+        }
+    }
+    false
+}
+
+fn wrap_domain_function_signature(signature: &str, maximum: usize) -> Option<String> {
+    let (directive, declaration) = signature.split_once(' ')?;
+    if !matches!(directive, "c:function" | "cpp:function")
+        || declaration.chars().count() <= maximum
+    {
+        return None;
+    }
+    let (open, close) = crate::domains::function_parameter_range(declaration)?;
+    let parameters = crate::domains::split_parameters(&declaration[open + 1..close]);
+    if parameters.is_empty() {
+        return None;
+    }
+    let indent = "   ";
+    let parameters = parameters
+        .iter()
+        .map(|parameter| parameter.trim())
+        .collect::<Vec<_>>()
+        .join(&format!(",\n{indent}"));
+    Some(format!(
+        "{directive} {}(\n{indent}{parameters}\n{}",
+        &declaration[..open],
+        &declaration[close..]
+    ))
 }
 
 fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {

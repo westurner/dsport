@@ -592,6 +592,90 @@ fn c_attribute_positions_keep_member_and_function_ids() {
 }
 
 #[test]
+fn c_attribute_signature_display_matches_upstream_normalization() {
+    let source = "\
+.. c:function:: static inline __attribute__(()) void attributed_function()
+
+.. c:member:: int *const [[attr1]] [[attr2]] volatile attributed_member
+
+.. c:member:: [ [ ] ] int spaced_attribute
+
+.. c:member:: char *attribute_text = \"*const [[attr1]] [[attr2]] volatile [ [ ] ]\"
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert!(env.domain_warnings.is_empty(), "{:?}", env.domain_warnings);
+    assert!(
+        env.c_domain
+            .objects
+            .contains_key(&("member".into(), "attribute_text".into()))
+    );
+    let tree = env.get_doctree("index").unwrap();
+    let text = docutilsrs::text_writer::text(&tree);
+    let html = docutilsrs::html5_writer::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    for expected in [
+        "__attribute__(()) static inline void attributed_function()",
+        "int *[[attr1]] [[attr2]] volatile const attributed_member",
+        "[[ ]] int spaced_attribute",
+        "char *attribute_text = \"*const [[attr1]] [[attr2]] volatile [ [ ] ]\"",
+    ] {
+        assert!(
+            text.contains(expected),
+            "missing normalized C signature {expected:?}:\n{text}"
+        );
+        assert!(
+            html.contains(&expected.replace('"', "&quot;")),
+            "missing normalized C HTML signature {expected:?}:\n{html}"
+        );
+    }
+}
+
+#[test]
+fn malformed_c_user_attribute_delimiters_report_diagnostics() {
+    let malformed = [
+        "paren_attr(() int f",
+        "paren_attr([) int f",
+        "paren_attr({) int f",
+        "paren_attr([)]) int f",
+        "paren_attr((])) int f",
+        "paren_attr({]}) int f",
+    ];
+    let source = malformed
+        .iter()
+        .map(|declaration| format!(".. c:member:: {declaration}\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert_eq!(
+        env.domain_warnings.len(),
+        malformed.len(),
+        "{:?}",
+        env.domain_warnings
+    );
+    assert!(
+        env.domain_warnings
+            .iter()
+            .all(|warning| warning.contains("unbalanced delimiters")),
+        "{:?}",
+        env.domain_warnings
+    );
+    assert!(
+        !env.c_domain
+            .objects
+            .contains_key(&("member".into(), "f".into())),
+        "malformed declarations must not be registered"
+    );
+}
+
+#[test]
 fn cpp_member_and_function_attribute_table_preserves_declared_names_and_ids() {
     let attributes = [
         ("empty", "[[]]"),

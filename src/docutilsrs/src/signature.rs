@@ -234,6 +234,8 @@ fn c_signature_text(prefix_len: usize, directive: &str, rest: &str) -> Signature
             };
         }
     };
+    let normalized_rest = normalize_c_attribute_display(directive, rest);
+    let rest = normalized_rest.as_str();
     if matches!(directive, "struct" | "union" | "enum") && rest.starts_with('@') {
         let anonymous_end = rest.find('.').unwrap_or(rest.len());
         let suffix = &rest[anonymous_end..];
@@ -253,6 +255,210 @@ fn c_signature_text(prefix_len: usize, directive: &str, rest: &str) -> Signature
         inserted_len: keyword.len(),
         replacements: Vec::new(),
     }
+}
+
+fn normalize_c_attribute_display(directive: &str, source: &str) -> String {
+    let mut normalized = replace_outside_quoted(source, "[ [ ] ]", "[[ ]]");
+    if directive == "function" {
+        normalized = move_gnu_attribute_before_specifiers(&normalized);
+    }
+    if directive == "member" {
+        normalized = normalize_c_pointer_attribute_qualifiers(&normalized);
+    }
+    normalized
+}
+
+fn find_outside_quoted(source: &str, needle: &str) -> Option<usize> {
+    let mut cursor = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    while cursor < source.len() {
+        let character = source[cursor..].chars().next()?;
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+        } else if matches!(character, '"' | '\'') {
+            quote = Some(character);
+        } else if source[cursor..].starts_with(needle) {
+            return Some(cursor);
+        }
+        cursor += character.len_utf8();
+    }
+    None
+}
+
+fn replace_outside_quoted(source: &str, needle: &str, replacement: &str) -> String {
+    let mut normalized = String::with_capacity(source.len());
+    let mut cursor = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    while cursor < source.len() {
+        if quote.is_none() && source[cursor..].starts_with(needle) {
+            normalized.push_str(replacement);
+            cursor += needle.len();
+            continue;
+        }
+        let character = source[cursor..].chars().next().unwrap_or_default();
+        normalized.push(character);
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+        } else if matches!(character, '"' | '\'') {
+            quote = Some(character);
+        }
+        cursor += character.len_utf8();
+    }
+    normalized
+}
+
+fn move_gnu_attribute_before_specifiers(source: &str) -> String {
+    let Some(start) = find_outside_quoted(source, "__attribute__") else {
+        return source.to_string();
+    };
+    let prefix = source[..start].trim();
+    if prefix.is_empty()
+        || !prefix.split_whitespace().all(|specifier| {
+            matches!(
+                specifier,
+                "auto"
+                    | "extern"
+                    | "inline"
+                    | "register"
+                    | "static"
+                    | "thread_local"
+                    | "_Thread_local"
+                    | "__inline"
+                    | "__inline__"
+            )
+        })
+    {
+        return source.to_string();
+    }
+    let Some(open) = source[start..].find('(').map(|offset| start + offset) else {
+        return source.to_string();
+    };
+    let Some(close) = matching_signature_delimiter(source, open, '(', ')') else {
+        return source.to_string();
+    };
+    let end = close + 1;
+    let suffix = source[end..].trim_start();
+    if suffix.is_empty() {
+        return source.to_string();
+    }
+    format!("{} {prefix} {suffix}", &source[start..end])
+}
+
+fn normalize_c_pointer_attribute_qualifiers(source: &str) -> String {
+    let Some(star) = find_outside_quoted(source, "*const ") else {
+        return source.to_string();
+    };
+    let attributes_start = star + "*const ".len();
+    let mut cursor = attributes_start;
+    let mut attribute_count = 0;
+    loop {
+        while source[cursor..].starts_with(char::is_whitespace) {
+            cursor += source[cursor..]
+                .chars()
+                .next()
+                .expect("whitespace was checked")
+                .len_utf8();
+        }
+        if !source[cursor..].starts_with("[[") {
+            break;
+        }
+        let Some(end) = matching_signature_delimiter(source, cursor, '[', ']') else {
+            return source.to_string();
+        };
+        cursor = end + 1;
+        attribute_count += 1;
+    }
+    if attribute_count == 0 {
+        return source.to_string();
+    }
+    let attributes_end = cursor;
+
+    let mut qualifiers = Vec::new();
+    loop {
+        let mut word_start = cursor;
+        while source[word_start..].starts_with(char::is_whitespace) {
+            word_start += source[word_start..]
+                .chars()
+                .next()
+                .expect("whitespace was checked")
+                .len_utf8();
+        }
+        let word_end = source[word_start..]
+            .find(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+            .map_or(source.len(), |offset| word_start + offset);
+        let word = &source[word_start..word_end];
+        if !matches!(word, "const" | "volatile" | "restrict") {
+            break;
+        }
+        qualifiers.push(word);
+        cursor = word_end;
+    }
+
+    let mut result = String::with_capacity(source.len());
+    result.push_str(&source[..star + 1]);
+    result.push_str(source[attributes_start..attributes_end].trim());
+    result.push(' ');
+    if !qualifiers.is_empty() {
+        result.push_str(&qualifiers.join(" "));
+        if !qualifiers.contains(&"const") {
+            result.push(' ');
+            result.push_str("const");
+        }
+    } else {
+        result.push_str("const");
+    }
+    result.push_str(&source[cursor..]);
+    result
+}
+
+fn matching_signature_delimiter(
+    source: &str,
+    open: usize,
+    opening: char,
+    closing: char,
+) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+
+    for (offset, character) in source[open..].char_indices() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '"' | '\'' => quote = Some(character),
+            character if character == opening => depth += 1,
+            character if character == closing => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(open + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn contains_top_level_equal(source: &str) -> bool {

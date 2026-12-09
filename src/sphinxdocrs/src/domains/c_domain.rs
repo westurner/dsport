@@ -66,14 +66,21 @@ impl CDomain {
             let Some(("c", objtype)) = qualified_type.split_once(':') else {
                 continue;
             };
-            if ids.is_empty() {
-                continue;
-            }
             let declaration = crate::domains::strip_cpp_attributes(declaration);
             let occurrence = signature_occurrences.entry(sig_text.clone()).or_default();
             let line =
                 declaration_source_line(source, sig_text, *occurrence).or(tree.node(id).line);
             *occurrence += 1;
+            if !crate::domains::c_declaration_delimiters_balanced(&declaration) {
+                warnings.push(format!(
+                    "{docname}:{}: WARNING: C {objtype} declaration has unbalanced delimiters: {sig_text}",
+                    line.unwrap_or_default()
+                ));
+                continue;
+            }
+            if ids.is_empty() {
+                continue;
+            }
             let fullname = ids.strip_prefix("c.").unwrap_or(ids).to_string();
             if let Some(first) = self
                 .declaration_origins

@@ -119,6 +119,33 @@ pub(crate) fn matching_delimiter(
     None
 }
 
+pub(crate) fn c_declaration_delimiters_balanced(source: &str) -> bool {
+    let mut expected = Vec::new();
+    let mut quote = None;
+    let mut escaped = false;
+    for character in source.chars() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '"' | '\'' => quote = Some(character),
+            '(' => expected.push(')'),
+            '[' => expected.push(']'),
+            '{' => expected.push('}'),
+            ')' | ']' | '}' if expected.pop() != Some(character) => return false,
+            _ => {}
+        }
+    }
+    quote.is_none() && expected.is_empty()
+}
+
 pub(crate) fn split_parameters(parameters: &str) -> Vec<&str> {
     if parameters.trim().is_empty() {
         return Vec::new();

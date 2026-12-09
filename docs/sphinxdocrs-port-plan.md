@@ -1126,9 +1126,15 @@ bracket, GNU, and user-defined attribute forms from
 placement cases for pointer declarators, function declaration specifiers,
 trailing function attributes, and enumerators; it also checks that GNU
 attributes do not confuse function-name or parameter-target registration.
-The exact C AST normalization/display expectations (including spaced
-`[ [ ] ]` and reordered pointer qualifiers) and malformed user-attribute
-diagnostics from the same upstream test remain pending.
+`c_attribute_signature_display_matches_upstream_normalization` ports the
+upstream expected display for declaration-specifier GNU attributes, pointer
+qualifier attributes, and spaced `[ [ ] ]` from
+`test_domain_c_ast_attributes`.
+`malformed_c_user_attribute_delimiters_report_diagnostics` ports all six
+malformed `paren_attr` delimiters from that fixture and verifies that native
+C domain processing warns and declines to register those declarations.
+Full parser-level `DefinitionError` parity and support for configured
+`c_paren_attributes` remain pending.
 `cpp_member_and_function_attribute_table_preserves_declared_names_and_ids`
 ports bracket, GNU, and user-defined member attributes plus trailing function
 and declaration-specifier attributes from `test_domain_cpp_ast_attributes`,

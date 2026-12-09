@@ -637,6 +637,26 @@ GENERATED = {
             "```javascript\nconsole.log('hi');\n```\n",
         ],
     ),
+    "turtle": (
+        "pygments.lexers.rdf",
+        "TurtleLexer",
+        [
+            "@prefix ex: <http://example.org/> .\nex:s a ex:Thing ;\n  ex:name \"Alice\"@en .\n",
+            "@base <http://example.org/> .\n<s> <p> \"42\"^^<http://www.w3.org/2001/XMLSchema#integer> .\n",
+            "# comment\n_:b1 ex:val 3.14 , true .\n",
+            "@version \"1.2\" .\n<< :s :p :o ~ :r >> :source :doc .\n:r2 rdf:reifies <<( :s :p \"hi\"@en--ltr )>> .\n:s :p :o {| :weight 1 |} .\n",
+        ],
+    ),
+    "sparql": (
+        "pygments.lexers.rdf",
+        "SparqlLexer",
+        [
+            "PREFIX ex: <http://example.org/>\nSELECT ?s ?o WHERE { ?s ex:p ?o . }\n",
+            "ASK WHERE { ?s a <http://example.org/Thing> . FILTER(?x < 10 && ?y >= 1) }\n",
+            "# comment\nSELECT (COUNT(?x) AS ?c) WHERE { ?x ex:name \"hi\"@en }\n",
+            "VERSION \"1.2\"\nSELECT (TRIPLE(?s, ?p, ?o) AS ?t) WHERE { << ?s ?p ?o ~ ?r >> ex:source ?src . ?s ?p \"مرحبا\"@ar--rtl {| ex:w 1 |} }\n",
+        ],
+    ),
 }
 
 

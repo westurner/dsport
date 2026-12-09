@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use crate::lexer::engine::{tokenize, NewState, Rule, StateTable};
 use crate::lexer::Lexer;
-use crate::lexer::engine::{NewState, Rule, StateTable, tokenize};
 use crate::token::*;
 
 /// Aliases: turtle
@@ -31,6 +31,7 @@ fn build_table() -> Table {
         Rule::token(r"(?m)\s+", TEXT),
         Rule::bygroups(r#"(?m)(@base|BASE)(\s+)(<[^<>"{}|^`\\\x00-\x20]*>)(\s*)(\.?)"#, vec![Some(KEYWORD), Some(WHITESPACE), Some(NAME_VARIABLE), Some(WHITESPACE), Some(PUNCTUATION)]),
         Rule::bygroups(r#"(?m)(@prefix|PREFIX)(\s+)((?:[a-zA-Z][\w-]*)?\:)(\s+)(<[^<>"{}|^`\\\x00-\x20]*>)(\s*)(\.?)"#, vec![Some(KEYWORD), Some(WHITESPACE), Some(NAME_NAMESPACE), Some(WHITESPACE), Some(NAME_VARIABLE), Some(WHITESPACE), Some(PUNCTUATION)]),
+        Rule::token(r#"(?m)(?:@version|\b(?i:version))(?=\s|["'])"#, KEYWORD),
         Rule::token(r"(?m)(?<=\s)a(?=\s)", KEYWORD_TYPE),
         Rule::token(r#"(?m)(<[^<>"{}|^`\\\x00-\x20]*>)"#, NAME_VARIABLE),
         Rule::bygroups(r#"(?m)([a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�](?:[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_\-0-9·̀-ͯ‿-⁀.]*[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_\-0-9·̀-ͯ‿-⁀])?)?(\:)((?:[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_:0-9]|(?:%[0-9A-Fa-f][0-9A-Fa-f])|(?:\\[ _~.\-!$&"()*+,;=/?#@%]))(?:(?:[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_\-0-9·̀-ͯ‿-⁀.:]|(?:%[0-9A-Fa-f][0-9A-Fa-f])|(?:\\[ _~.\-!$&"()*+,;=/?#@%]))*(?:[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_\-0-9·̀-ͯ‿-⁀:]|(?:%[0-9A-Fa-f][0-9A-Fa-f])|(?:\\[ _~.\-!$&"()*+,;=/?#@%])))?)?"#, vec![Some(NAME_NAMESPACE), Some(PUNCTUATION), Some(NAME_TAG)]),
@@ -40,7 +41,8 @@ fn build_table() -> Table {
         Rule::token(r"(?m)[+\-]?\d*\.\d+", NUMBER_FLOAT),
         Rule::token(r"(?m)[+\-]?\d*(:?\.\d+)?E[+\-]?\d+", NUMBER_FLOAT),
         Rule::token(r"(?m)[+\-]?\d+", NUMBER_INTEGER),
-        Rule::token(r"(?m)[\[\](){}.;,:^]", PUNCTUATION),
+        Rule::token(r"(?m)(<<\(|\)>>|<<|>>|\{\||\|\})", PUNCTUATION),
+        Rule::token(r"(?m)[\[\](){}.;,:^~]", PUNCTUATION),
         Rule::token_to(r#"(?m)""""#, STRING, NewState::Push(vec![r"triple-double-quoted-string"])),
         Rule::token_to(r#"(?m)""#, STRING, NewState::Push(vec![r"single-double-quoted-string"])),
         Rule::token_to(r"(?m)'''", STRING, NewState::Push(vec![r"triple-single-quoted-string"])),
@@ -86,7 +88,7 @@ fn build_table() -> Table {
         r"end-of-string",
         vec![
             Rule::bygroups_to(
-                r"(?m)(@)([a-zA-Z]+(?:-[a-zA-Z0-9]+)*)",
+                r"(?m)(@)([a-zA-Z]+(?:-[a-zA-Z0-9]+)*(?:--[a-zA-Z]+)?)",
                 vec![Some(OPERATOR), Some(GENERIC_EMPH)],
                 NewState::Pop(2),
             ),

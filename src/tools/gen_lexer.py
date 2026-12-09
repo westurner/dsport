@@ -800,6 +800,111 @@ def rule_expr(pattern: str, action, new_state, flags: int) -> str:
     )
 
 
+def _augment_lexer_states(
+    module: str, classname: str, states: dict, flags: int
+) -> dict:
+    """Apply generator-side grammar extensions to selected upstream lexers.
+
+    Used when a vendored Pygments lexer lacks newer language features (such
+    as RDF 1.2 / RDF-star and SPARQL 1.2 / SPARQL-star) that we want
+    supported in the generated native Rust lexers without modifying the
+    vendored ``src/pygments`` submodule.
+    """
+    if module != "pygments.lexers.rdf":
+        return states
+
+    from pygments import token as T
+
+    def _compile(pat: str):
+        return re.compile(pat, flags).match
+
+    if classname == "TurtleLexer":
+        out = {k: list(v) for k, v in states.items()}
+        root_pats = {m.__self__.pattern for m, _, _ in out["root"]}
+        version_pat = r'''(?:@version|\b(?i:version))(?=\s|["'])'''
+        delim_pat = r"(<<\(|\)>>|<<|>>|\{\||\|\})"
+        new_root = []
+        for matchfn, action, ns in out["root"]:
+            pat = matchfn.__self__.pattern
+            if pat == r"[\[\](){}.;,:^]":
+                if delim_pat not in root_pats:
+                    new_root.append((_compile(delim_pat), T.Punctuation, None))
+                new_root.append((_compile(r"[\[\](){}.;,:^~]"), action, ns))
+            else:
+                new_root.append((matchfn, action, ns))
+                if pat.startswith(r"(@prefix|PREFIX)") and not any(
+                    "@version" in p for p in root_pats
+                ):
+                    new_root.append((_compile(version_pat), T.Keyword, None))
+        out["root"] = new_root
+
+        new_eos = []
+        for matchfn, action, ns in out["end-of-string"]:
+            pat = matchfn.__self__.pattern
+            if pat == r"(@)([a-zA-Z]+(?:-[a-zA-Z0-9]+)*)":
+                new_eos.append(
+                    (
+                        _compile(r"(@)([a-zA-Z]+(?:-[a-zA-Z0-9]+)*(?:--[a-zA-Z]+)?)"),
+                        action,
+                        ns,
+                    )
+                )
+            else:
+                new_eos.append((matchfn, action, ns))
+        out["end-of-string"] = new_eos
+        return out
+
+    if classname == "SparqlLexer":
+        out = {k: list(v) for k, v in states.items()}
+        root_pats = {m.__self__.pattern for m, _, _ in out["root"]}
+        delim_pat = r"(<<\(|\)>>|<<|>>|\{\||\|\})"
+        new_root = []
+        for matchfn, action, ns in out["root"]:
+            pat = matchfn.__self__.pattern
+            if pat.startswith(r"(?i)(select|construct|describe|ask|") and "version(?!:)" not in pat:
+                updated_kw = pat.replace(
+                    r"prefix|base)\b",
+                    r"prefix|base|version(?!:))\b",
+                )
+                assert updated_kw != pat, "failed to extend SparqlLexer keywords"
+                new_root.append((_compile(updated_kw), action, ns))
+            elif pat.startswith(r"(?i)(str|lang|langmatches|") and "istriple" not in pat:
+                updated_fn = pat.replace(
+                    r"group_concat|separator)\b",
+                    r"group_concat|separator|langdir|strlangdir|haslang|haslangdir|"
+                    r"istriple|triple|subject|predicate|object)\b",
+                )
+                assert updated_fn != pat, "failed to extend SparqlLexer functions"
+                new_root.append((_compile(updated_fn), action, ns))
+            elif pat == r"(\|\||&&|=|\*|\-|\+|/|!=|<=|>=|!|<|>)":
+                if delim_pat not in root_pats:
+                    new_root.append((_compile(delim_pat), T.Punctuation, None))
+                new_root.append((matchfn, action, ns))
+            elif pat == r"[(){}.;,:^\[\]]":
+                new_root.append((_compile(r"[(){}.;,:^\[\]~]"), action, ns))
+            else:
+                new_root.append((matchfn, action, ns))
+        out["root"] = new_root
+
+        new_eos = []
+        for matchfn, action, ns in out["end-of-string"]:
+            pat = matchfn.__self__.pattern
+            if pat == r"(@)([a-zA-Z]+(?:-[a-zA-Z0-9]+)*)":
+                new_eos.append(
+                    (
+                        _compile(r"(@)([a-zA-Z]+(?:-[a-zA-Z0-9]+)*(?:--[a-zA-Z]+)?)"),
+                        action,
+                        ns,
+                    )
+                )
+            else:
+                new_eos.append((matchfn, action, ns))
+        out["end-of-string"] = new_eos
+        return out
+
+    return states
+
+
 def transpile(module: str, classname: str, rust_name: str) -> str:
     mod = importlib.import_module(module)
     cls = getattr(mod, classname)
@@ -808,7 +913,7 @@ def transpile(module: str, classname: str, rust_name: str) -> str:
     # `__init__` and never populate the class attribute.
     inst = cls()  # triggers RegexLexerMeta.process_tokendef
     flags = cls.flags
-    states = inst._tokens
+    states = _augment_lexer_states(module, classname, inst._tokens, flags)
 
     struct = "".join(p.capitalize() for p in rust_name.split("_")) + "Lexer"
     aliases = list(cls.aliases)
@@ -881,6 +986,8 @@ def transpile(module: str, classname: str, rust_name: str) -> str:
     engine_imports = ", ".join(sorted(engine_parts))
 
     lines: list[str] = []
+    lines.append("#![allow(clippy::invisible_characters)]")
+    lines.append("")
     lines.append(f"//! AUTO-GENERATED from `pygments.{module}:{classname}`.")
     lines.append("//!")
     lines.append("//! Do not edit by hand. Regenerate with:")

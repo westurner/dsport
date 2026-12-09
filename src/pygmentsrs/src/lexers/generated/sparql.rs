@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use crate::lexer::engine::{tokenize, NewState, Rule, StateTable};
 use crate::lexer::Lexer;
-use crate::lexer::engine::{NewState, Rule, StateTable, tokenize};
 use crate::token::*;
 
 /// Aliases: sparql
@@ -29,19 +29,20 @@ fn build_table() -> Table {
     let mut m: HashMap<&'static str, Vec<Rule>> = HashMap::new();
     m.insert(r"root", vec![
         Rule::token(r"(?m)\s+", TEXT),
-        Rule::token(r"(?m)(?i)(select|construct|describe|ask|where|filter|group\s+by|minus|distinct|reduced|from\s+named|from|order\s+by|desc|asc|limit|offset|values|bindings|load|into|clear|drop|create|add|move|copy|insert\s+data|delete\s+data|delete\s+where|with|delete|insert|using\s+named|using|graph|default|named|all|optional|service|silent|bind|undef|union|not\s+in|in|as|having|to|prefix|base)\b", KEYWORD),
+        Rule::token(r"(?m)(?i)(select|construct|describe|ask|where|filter|group\s+by|minus|distinct|reduced|from\s+named|from|order\s+by|desc|asc|limit|offset|values|bindings|load|into|clear|drop|create|add|move|copy|insert\s+data|delete\s+data|delete\s+where|with|delete|insert|using\s+named|using|graph|default|named|all|optional|service|silent|bind|undef|union|not\s+in|in|as|having|to|prefix|base|version(?!:))\b", KEYWORD),
         Rule::token(r"(?m)(a)\b", KEYWORD),
         Rule::token(r#"(?m)(<(?:[^<>"{}|^`\\\x00-\x20])*>)"#, NAME_LABEL),
         Rule::token(r"(?m)(_:[0-9a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_](?:[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_\-0-9·̀-ͯ‿-⁀.]*[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_\-0-9·̀-ͯ‿-⁀])?)", NAME_LABEL),
         Rule::token(r"(?m)[?$][0-9a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_][a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_0-9·̀-ͯ‿-⁀]*", NAME_VARIABLE),
         Rule::bygroups(r#"(?m)([a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�](?:[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_\-0-9·̀-ͯ‿-⁀.]*[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_\-0-9·̀-ͯ‿-⁀])?)?(\:)((?:[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_:0-9]|(?:%[0-9A-Fa-f][0-9A-Fa-f])|(?:\\[ _~.\-!$&"()*+,;=/?#@%]))(?:(?:[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_\-0-9·̀-ͯ‿-⁀.:]|(?:%[0-9A-Fa-f][0-9A-Fa-f])|(?:\\[ _~.\-!$&"()*+,;=/?#@%]))*(?:[a-zA-ZÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�_\-0-9·̀-ͯ‿-⁀:]|(?:%[0-9A-Fa-f][0-9A-Fa-f])|(?:\\[ _~.\-!$&"()*+,;=/?#@%])))?)?"#, vec![Some(NAME_NAMESPACE), Some(PUNCTUATION), Some(NAME_TAG)]),
-        Rule::token(r"(?m)(?i)(str|lang|langmatches|datatype|bound|iri|uri|bnode|rand|abs|ceil|floor|round|concat|strlen|ucase|lcase|encode_for_uri|contains|strstarts|strends|strbefore|strafter|year|month|day|hours|minutes|seconds|timezone|tz|now|uuid|struuid|md5|sha1|sha256|sha384|sha512|coalesce|if|strlang|strdt|sameterm|isiri|isuri|isblank|isliteral|isnumeric|regex|substr|replace|exists|not\s+exists|count|sum|min|max|avg|sample|group_concat|separator)\b", NAME_FUNCTION),
+        Rule::token(r"(?m)(?i)(str|lang|langmatches|datatype|bound|iri|uri|bnode|rand|abs|ceil|floor|round|concat|strlen|ucase|lcase|encode_for_uri|contains|strstarts|strends|strbefore|strafter|year|month|day|hours|minutes|seconds|timezone|tz|now|uuid|struuid|md5|sha1|sha256|sha384|sha512|coalesce|if|strlang|strdt|sameterm|isiri|isuri|isblank|isliteral|isnumeric|regex|substr|replace|exists|not\s+exists|count|sum|min|max|avg|sample|group_concat|separator|langdir|strlangdir|haslang|haslangdir|istriple|triple|subject|predicate|object)\b", NAME_FUNCTION),
         Rule::token(r"(?m)(true|false)", KEYWORD_CONSTANT),
         Rule::token(r"(?m)[+\-]?(\d+\.\d*[eE][+-]?\d+|\.?\d+[eE][+-]?\d+)", NUMBER_FLOAT),
         Rule::token(r"(?m)[+\-]?(\d+\.\d*|\.\d+)", NUMBER_FLOAT),
         Rule::token(r"(?m)[+\-]?\d+", NUMBER_INTEGER),
+        Rule::token(r"(?m)(<<\(|\)>>|<<|>>|\{\||\|\})", PUNCTUATION),
         Rule::token(r"(?m)(\|\||&&|=|\*|\-|\+|/|!=|<=|>=|!|<|>)", OPERATOR),
-        Rule::token(r"(?m)[(){}.;,:^\[\]]", PUNCTUATION),
+        Rule::token(r"(?m)[(){}.;,:^\[\]~]", PUNCTUATION),
         Rule::token(r"(?m)#[^\n]*", COMMENT),
         Rule::token_to(r#"(?m)""""#, STRING, NewState::Push(vec![r"triple-double-quoted-string"])),
         Rule::token_to(r#"(?m)""#, STRING, NewState::Push(vec![r"single-double-quoted-string"])),
@@ -96,7 +97,7 @@ fn build_table() -> Table {
         r"end-of-string",
         vec![
             Rule::bygroups_to(
-                r"(?m)(@)([a-zA-Z]+(?:-[a-zA-Z0-9]+)*)",
+                r"(?m)(@)([a-zA-Z]+(?:-[a-zA-Z0-9]+)*(?:--[a-zA-Z]+)?)",
                 vec![Some(OPERATOR), Some(NAME_FUNCTION)],
                 NewState::Pop(2),
             ),

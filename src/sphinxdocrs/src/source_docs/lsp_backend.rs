@@ -401,7 +401,7 @@ fn canonicalize_mxc_paths(paths: &[PathBuf], access: &str) -> Result<Vec<PathBuf
 trait SourceLspClient {
     fn request(&mut self, method: &str, params: Value) -> Result<Value, AnalysisError>;
     fn notify(&self, method: &str, params: Value) -> Result<(), AnalysisError>;
-    fn wait_for_file_progress(&mut self, _uri: &str) -> Result<(), AnalysisError> {
+    fn wait_for_document_ready(&mut self, _uri: &str) -> Result<(), AnalysisError> {
         Ok(())
     }
     fn take_diagnostics(
@@ -413,6 +413,64 @@ trait SourceLspClient {
     fn supports_hover(&self) -> bool;
     fn supports_definition(&self) -> bool;
     fn shutdown(&mut self);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DocumentReadinessProtocol {
+    /// Server handles `documentSymbol` immediately after `didOpen` without
+    /// requiring a separate elaboration-completion notification.
+    Immediate,
+    /// Server emits per-document progress notifications (for example Lean 4's
+    /// `$/lean/fileProgress`) where a non-empty payload indicates ongoing work
+    /// and an empty payload signals completion.
+    NotificationProgress {
+        method: &'static str,
+        initial_probe: Duration,
+    },
+}
+
+impl DocumentReadinessProtocol {
+    fn from_initialize(language: SourceLanguage, initialized: &Value) -> Self {
+        let server_name = initialized
+            .get("serverInfo")
+            .and_then(|info| info.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if language == SourceLanguage::Lean && server_name.to_ascii_lowercase().contains("lean") {
+            return Self::NotificationProgress {
+                method: "$/lean/fileProgress",
+                initial_probe: Duration::from_millis(150),
+            };
+        }
+        Self::Immediate
+    }
+
+    fn notification_processing_state(self, message: &RpcMessage, uri: &str) -> Option<bool> {
+        let Self::NotificationProgress { method, .. } = self else {
+            return None;
+        };
+        if message.method.as_deref() != Some(method) {
+            return None;
+        }
+        let params = message.params.as_ref()?;
+        match method {
+            "$/lean/fileProgress" => {
+                let msg_uri = params
+                    .get("textDocument")
+                    .and_then(|doc| doc.get("uri"))
+                    .and_then(Value::as_str)?;
+                if msg_uri != uri {
+                    return None;
+                }
+                let active = params
+                    .get("processing")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| !arr.is_empty());
+                Some(active)
+            }
+            _ => None,
+        }
+    }
 }
 
 impl LspServerConfig {
@@ -659,7 +717,7 @@ struct LspProcess {
     session_deadline: Instant,
     server_identity: String,
     server_capability_identity: String,
-    is_lean_server: bool,
+    readiness_protocol: DocumentReadinessProtocol,
     hover_supported: bool,
     definition_supported: bool,
     #[cfg(windows)]
@@ -840,7 +898,7 @@ impl LspProcess {
             session_deadline: Instant::now() + session_timeout,
             server_identity: "unreported".into(),
             server_capability_identity: "unreported".into(),
-            is_lean_server: false,
+            readiness_protocol: DocumentReadinessProtocol::Immediate,
             hover_supported: false,
             definition_supported: false,
             #[cfg(windows)]
@@ -882,11 +940,8 @@ impl LspProcess {
         }
         process.server_identity = initialize_server_identity(&initialized);
         process.server_capability_identity = initialize_capability_identity(&initialized);
-        process.is_lean_server = initialized
-            .get("serverInfo")
-            .and_then(|info| info.get("name"))
-            .and_then(Value::as_str)
-            .is_some_and(|name| name.to_ascii_lowercase().contains("lean"));
+        process.readiness_protocol =
+            DocumentReadinessProtocol::from_initialize(process.config.language, &initialized);
         let capabilities = initialized.get("capabilities");
         process.hover_supported = capabilities
             .and_then(|capabilities| capabilities.get("hoverProvider"))
@@ -958,16 +1013,16 @@ impl LspProcess {
             .map_err(|_| protocol_error("LSP writer stopped"))
     }
 
-    fn wait_for_file_progress(&mut self, uri: &str) -> Result<(), AnalysisError> {
-        if self.config.language != SourceLanguage::Lean {
+    fn wait_for_document_ready(&mut self, uri: &str) -> Result<(), AnalysisError> {
+        let DocumentReadinessProtocol::NotificationProgress {
+            method,
+            initial_probe,
+        } = self.readiness_protocol
+        else {
             return Ok(());
-        }
-        let deadline = (Instant::now() + self.config.request_timeout).min(self.session_deadline);
-        let probe_deadline = if self.is_lean_server {
-            (Instant::now() + Duration::from_millis(150)).min(deadline)
-        } else {
-            Instant::now()
         };
+        let deadline = (Instant::now() + self.config.request_timeout).min(self.session_deadline);
+        let probe_deadline = (Instant::now() + initial_probe).min(deadline);
         let mut saw_active_processing = false;
 
         loop {
@@ -982,7 +1037,9 @@ impl LspProcess {
                     self.terminate();
                     return Err(AnalysisError::BackendUnavailable {
                         backend: "lsp".to_string(),
-                        message: format!("Lean elaboration ($/lean/fileProgress) timed out for {uri}"),
+                        message: format!(
+                            "LSP document readiness ({method}) timed out for {uri}"
+                        ),
                     });
                 }
                 return Ok(());
@@ -998,7 +1055,7 @@ impl LspProcess {
                             self.terminate();
                             return Err(AnalysisError::BackendUnavailable {
                                 backend: "lsp".into(),
-                                message: "Lean server exited during $/lean/fileProgress".into(),
+                                message: format!("LSP server exited during {method}"),
                             });
                         }
                         None
@@ -1009,25 +1066,17 @@ impl LspProcess {
             let Some(message) = received else {
                 continue;
             };
-            if message.method.as_deref() == Some("$/lean/fileProgress") {
-                let params = message.params.as_ref().unwrap_or(&Value::Null);
-                let msg_uri = params
-                    .get("textDocument")
-                    .and_then(|doc| doc.get("uri"))
-                    .and_then(Value::as_str);
-                if msg_uri == Some(uri) {
-                    let processing = params
-                        .get("processing")
-                        .and_then(Value::as_array)
-                        .map_or(false, |arr| !arr.is_empty());
-                    if processing {
-                        saw_active_processing = true;
-                    } else {
-                        return Ok(());
+            match self
+                .readiness_protocol
+                .notification_processing_state(&message, uri)
+            {
+                Some(true) => saw_active_processing = true,
+                Some(false) => return Ok(()),
+                None => {
+                    if let Ok(mut buffered) = self.buffered_notifications.lock() {
+                        buffered.push(message);
                     }
                 }
-            } else if let Ok(mut buffered) = self.buffered_notifications.lock() {
-                buffered.push(message);
             }
         }
     }
@@ -1181,8 +1230,8 @@ impl SourceLspClient for LspProcess {
         LspProcess::notify(self, method, params)
     }
 
-    fn wait_for_file_progress(&mut self, uri: &str) -> Result<(), AnalysisError> {
-        LspProcess::wait_for_file_progress(self, uri)
+    fn wait_for_document_ready(&mut self, uri: &str) -> Result<(), AnalysisError> {
+        LspProcess::wait_for_document_ready(self, uri)
     }
 
     fn take_diagnostics(
@@ -2014,9 +2063,7 @@ impl LspSnapshotProvider {
                 "textDocument": {"uri":uri, "languageId":language_id, "version":1, "text":text}
             }),
         )?;
-        if self.config.language == SourceLanguage::Lean {
-            process.wait_for_file_progress(&uri)?;
-        }
+        process.wait_for_document_ready(&uri)?;
         let symbols = process.request(
             "textDocument/documentSymbol",
             json!({"textDocument":{"uri":uri}}),
@@ -2979,6 +3026,39 @@ mod tests {
         let timeout_provider = LspSnapshotProvider::new(timeout_config);
         let err = timeout_provider.analyze(&request).unwrap_err();
         assert!(err.to_string().contains("fileProgress") || err.to_string().contains("timed out"));
+
+        // Verify DocumentReadinessProtocol branch selection & notification parsing.
+        let immediate = DocumentReadinessProtocol::from_initialize(
+            SourceLanguage::Rust,
+            &json!({"serverInfo": {"name": "rust-analyzer"}}),
+        );
+        assert_eq!(immediate, DocumentReadinessProtocol::Immediate);
+        let lean_proto = DocumentReadinessProtocol::from_initialize(
+            SourceLanguage::Lean,
+            &json!({"serverInfo": {"name": "Lean 4"}}),
+        );
+        assert!(matches!(
+            lean_proto,
+            DocumentReadinessProtocol::NotificationProgress {
+                method: "$/lean/fileProgress",
+                ..
+            }
+        ));
+        let other_uri_msg = RpcMessage {
+            id: None,
+            method: Some("$/lean/fileProgress".into()),
+            result: None,
+            error: None,
+            params: Some(json!({"textDocument": {"uri": "file:///other.lean"}, "processing": [{"kind": 1}]})),
+        };
+        assert_eq!(
+            lean_proto.notification_processing_state(&other_uri_msg, "file:///Demo.lean"),
+            None
+        );
+        assert_eq!(
+            immediate.notification_processing_state(&other_uri_msg, "file:///other.lean"),
+            None
+        );
     }
 
     #[cfg(unix)]

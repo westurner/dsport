@@ -7071,6 +7071,7 @@ dependencies = [
  "glob",
  "insta",
  "jinja2rs",
+ "leanblueprintrs",
  "libc",
  "markupsafers",
  "md5",

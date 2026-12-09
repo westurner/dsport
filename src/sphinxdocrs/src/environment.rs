@@ -6905,6 +6905,17 @@ fn cpp_encode_name_part(part: &str) -> Option<String> {
 
 fn cpp_encode_template_argument(argument: &str) -> Option<String> {
     let argument = argument.trim();
+    if let Some((left, right)) = argument.split_once("!=") {
+        let left = left.trim();
+        let right = right.trim();
+        let digits = right.trim_start_matches('-');
+        if !left.is_empty()
+            && !digits.is_empty()
+            && digits.chars().all(|character| character.is_ascii_digit())
+        {
+            return Some(format!("Xne{}L{right}EE", cpp_encode_name(left)?));
+        }
+    }
     if !argument.is_empty()
         && argument
             .trim_start_matches('-')
@@ -6922,6 +6933,10 @@ fn split_cpp_parameters(parameters: &str) -> Vec<&str> {
 
 fn cpp_encode_type(parameter: &str) -> Option<String> {
     let parameter = crate::domains::strip_initializer(parameter).trim();
+    let parameter = parameter
+        .strip_prefix("typename ")
+        .unwrap_or(parameter)
+        .trim();
     let words = parameter.split_whitespace().collect::<Vec<_>>();
     let mut type_words = words.as_slice();
     let mut declarator = String::new();

@@ -923,6 +923,12 @@ covers function-template parameters, including a nested template-template
 parameter, in domain registration and xref resolution; continue adding the
 upstream template/constraint cases rather than considering template grammar
 complete.
+`cpp_template_argument_expression_table_matches_upstream` ports the dependent
+`typename func<F, B, G != 1>::type` argument from
+`breathe-doc/breathe#218` and the `enable_if_not_array_t` alias from
+`sphinx-doc/sphinx#3542` in
+`test_domain_cpp_ast_template_args`; it checks canonical IDs and resolved
+function/type references.
 
 `cpp_requires_clause_functions_register_and_resolve` ports the function
 registration and xref portion of `test_domain_cpp_ast_requires_clauses` for
@@ -1128,7 +1134,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 79
+**Verification (2026-12-09):** all 6 signature-helper unit tests, all 80
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

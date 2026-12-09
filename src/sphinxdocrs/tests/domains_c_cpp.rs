@@ -2373,6 +2373,54 @@ References: :cpp:func:`f`, :cpp:func:`g`, :cpp:func:`h`, and
 }
 
 #[test]
+fn cpp_template_argument_expression_table_matches_upstream() {
+    let source = "\
+.. cpp:function:: template<typename F> void allow(F *f, typename func<F, B, G != 1>::type tt)
+
+.. cpp:type:: template<typename T> using enable_if_not_array_t = std::enable_if_t<!is_array<T>::value, int>
+
+References: :cpp:func:`allow` and :cpp:type:`enable_if_not_array_t`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let function_anchor = env
+        .cpp_domain
+        .objects
+        .get(&("function".into(), "allow".into()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("function template should register");
+    let alias_anchor = env
+        .cpp_domain
+        .objects
+        .get(&("type".into(), "enable_if_not_array_t".into()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("using alias should register");
+    assert_eq!(
+        function_anchor,
+        "_CPPv4I0E5allowvP1FN4funcI1F1BXne1GL1EEE4typeE"
+    );
+    assert_eq!(alias_anchor, "_CPPv4I0E21enable_if_not_array_t");
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(links.contains(&format!("#{function_anchor}").as_str()));
+    assert!(links.contains(&format!("#{alias_anchor}").as_str()));
+    assert!(
+        unresolved_xrefs(&tree).is_empty(),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_template_and_const_member_ids_match_upstream_docs() {
     let (_src, _doctrees, mut env) =
         make_env(include_str!("../../sphinx/doc/usage/domains/cpp.rst"));

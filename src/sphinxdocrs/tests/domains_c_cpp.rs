@@ -1733,6 +1733,31 @@ fn cpp_function_id_matches_upstream() {
 }
 
 #[test]
+fn cpp_global_scope_nested_names_match_upstream() {
+    let source = "\
+.. cpp:class:: ::A
+
+.. cpp:class:: ::A::B
+
+.. cpp:function:: void f(::A a)
+
+.. cpp:function:: void g(::A::B a)
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+
+    for expected in ["_CPPv41A", "_CPPv4N1A1BE", "_CPPv41f1A", "_CPPv41gN1A1BE"] {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "expected canonical global-scope name anchor {expected}, got {ids:?}"
+        );
+    }
+}
+
+#[test]
 fn cpp_type_definition_matrix_matches_upstream() {
     let declarations = [
         ("public bool public_b", "_CPPv48public_b"),

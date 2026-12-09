@@ -1010,6 +1010,9 @@ pointer/reference/array, nested-template, `std::function`, callback-pointer,
 visibility, and absolute-scope name cases from
 `test_domain_cpp_ast_type_definitions`; leading `::` is stripped before
 canonical name encoding.
+`cpp_global_scope_nested_names_match_upstream` ports class and function
+parameter cases from `test_domain_cpp_ast_nested_name`, including absolute
+`::A` and `::A::B` names.
 `cpp_placeholder_type_parameters_match_upstream` ports all five cases from
 `test_domain_cpp_ast_placeholder_types`, including constrained `auto`,
 `decltype(auto)`, const references, and whitespace normalization.
@@ -1184,8 +1187,8 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 **Verification (2026-12-09):** `cargo test -p sphinxdocrs` passed 1,254
 library tests plus all default integration/binary targets (including the then
 92 C/C++ integration tests). After expanding both fundamental-type matrices
-and the C++ type-definition and placeholder matrices,
-`cargo test -p sphinxdocrs --test domains_c_cpp` passes all 95 C/C++
+and the C++ type-definition, placeholder, and nested-name matrices,
+`cargo test -p sphinxdocrs --test domains_c_cpp` passes all 96 C/C++
 integration tests. `cargo test -p docutilsrs` passes all
 library and integration targets, including 69 library tests and 88 parser
 integration tests.
@@ -1234,7 +1237,11 @@ are mapped to native tests and remaining grammar gaps are closed. The new
 parameter regression extends the upstream C
 `test_domain_c_build_function_param_target` contract with nested
 function-pointer parameters; the call-operator regression extends the upstream
-`test_domain_cpp.py` operator and role fixtures.
+`test_domain_cpp.py` operator and role fixtures. The full
+`test_domain_c_ast_expressions` and `test_domain_cpp_ast_expressions` AST/ID
+matrices remain outstanding: current expression-role tests verify identifier
+links, not expression parsing, canonical IDs, literals, casts, folds, or
+user-defined literals.
 The native flat-map equivalent of the merge portion of
 `test_domain_cpp_normalize_unspecialized_template_args` is covered; the
 upstream hierarchical symbol-tree dump and full environment merge lifecycle

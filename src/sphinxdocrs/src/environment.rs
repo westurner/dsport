@@ -7639,7 +7639,7 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
     }
     let encoded = cpp_fundamental_type_code(&ty)
         .map(str::to_string)
-        .or_else(|| cpp_encode_name(&ty))?;
+        .or_else(|| cpp_encode_name(ty.trim_start_matches("::")))?;
     Some(format!("{prefix}{encoded}"))
 }
 

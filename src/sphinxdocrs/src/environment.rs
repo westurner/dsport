@@ -1025,13 +1025,25 @@ impl BuildEnvironment {
     /// correct as long as no domain has registered a transform.
     pub fn get_and_resolve_doctree(&self, docname: &str) -> Result<Doctree, BuildError> {
         let mut tree = self.get_doctree(docname)?;
+        self.resolve_doctree_for_write(docname, &mut tree)?;
+        Ok(tree)
+    }
+
+    pub(crate) fn resolve_doctree_for_write(
+        &self,
+        docname: &str,
+        tree: &mut Doctree,
+    ) -> Result<(), BuildError> {
         if crate::extensions::bibtex_enabled() {
             #[cfg(feature = "csl-citeproc")]
-            self.resolve_bibtex_doctree(docname, &mut tree)?;
+            self.resolve_bibtex_doctree(docname, tree)?;
             #[cfg(not(feature = "csl-citeproc"))]
-            Self::resolve_bibtex_placeholders_without_csl(&mut tree);
+            {
+                let _ = docname;
+                Self::resolve_bibtex_placeholders_without_csl(tree);
+            }
         }
-        Ok(tree)
+        Ok(())
     }
 
     #[cfg(feature = "csl-citeproc")]
@@ -1344,9 +1356,24 @@ impl BuildEnvironment {
             }
         }
         for node_id in bibliography_nodes {
-            tree.set_kind(node_id, NodeKind::BulletList { bullet: '*' });
+            tree.set_kind(
+                node_id,
+                NodeKind::Container {
+                    classes: "bibtex-bibliography".into(),
+                },
+            );
+            let list = tree.append(node_id, NodeKind::BulletList { bullet: '*' });
             for entry in &rendered.bibliography {
-                let item = tree.append(node_id, NodeKind::ListItem);
+                let item = tree.append(list, NodeKind::ListItem);
+                tree.append(
+                    item,
+                    NodeKind::Target {
+                        ids: format!("bibtex-{}", entry.key),
+                        names: entry.key.clone(),
+                        refuri: String::new(),
+                        anonymous: false,
+                    },
+                );
                 let paragraph = tree.append(item, NodeKind::Paragraph);
                 tree.append(paragraph, NodeKind::Text(entry.value.clone()));
             }

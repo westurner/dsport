@@ -129,11 +129,17 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
                 }
             }
         }
-        NodeKind::Citation { .. } | NodeKind::Footnote { .. } | NodeKind::Label { .. } => {
+        NodeKind::Citation { .. } | NodeKind::Footnote { .. } | NodeKind::Label => {
             // Rendered inline by their references; suppress definitions.
         }
-        NodeKind::CitationReference { .. } | NodeKind::FootnoteReference { .. } => {
-            out.push_str("\\footnotemark{}");
+        NodeKind::CitationReference { refid, .. } | NodeKind::FootnoteReference { refid, .. } => {
+            if let Some(body) = find_footnote_or_citation_body(tree, refid, section_depth) {
+                out.push_str("\\footnote{");
+                out.push_str(&body);
+                out.push('}');
+            } else {
+                out.push_str("\\footnotemark{}");
+            }
         }
         NodeKind::Container { .. } => {
             for &c in &node.children {
@@ -375,6 +381,40 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
         NodeKind::Toctree { .. } => {}
         NodeKind::Transition => out.push_str("\\hrulefill\n"),
     }
+}
+
+fn find_footnote_or_citation_body(
+    tree: &Doctree,
+    refid: &str,
+    section_depth: usize,
+) -> Option<String> {
+    if refid.is_empty() {
+        return None;
+    }
+    for id in 0..tree.nodes_len() {
+        let node = tree.node(id);
+        let matches_target = match &node.kind {
+            NodeKind::Footnote { ids, .. } | NodeKind::Citation { ids, .. } => {
+                ids.split_whitespace().any(|candidate| candidate == refid)
+            }
+            _ => false,
+        };
+        if !matches_target {
+            continue;
+        }
+        let mut body = String::new();
+        for &child in &node.children {
+            if matches!(tree.node(child).kind, NodeKind::Label) {
+                continue;
+            }
+            emit(tree, child, section_depth, &mut body);
+        }
+        let trimmed = body.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
 }
 
 fn wrap_cmd(

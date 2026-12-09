@@ -394,20 +394,29 @@ fn docindex_document(
 
 #[cfg(feature = "csl-citeproc")]
 fn bibliography_tex(entries: &[super::csl::RenderedBibliographyEntry]) -> String {
+    let pairs: Vec<(String, String)> = entries
+        .iter()
+        .map(|e| (e.key.clone(), e.value.clone()))
+        .collect();
+    let body = render_thebibliography_body(&pairs, "thebibliography");
+    format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n")
+}
+
+pub(crate) fn render_thebibliography_body(
+    entries: &[(String, String)],
+    environment: &str,
+) -> String {
     let width = entries.len().max(1).to_string();
-    let mut output = format!(
-        "\\documentclass{{article}}\n\\begin{{document}}\n\\begin{{thebibliography}}{{{width}}}\n"
-    );
+    let mut output = format!("\\begin{{{environment}}}{{{width}}}\n");
     let mut labels = std::collections::HashSet::new();
-    for (index, entry) in entries.iter().enumerate() {
-        let label = if !entry.key.is_empty()
-            && entry
-                .key
+    for (index, (key, value)) in entries.iter().enumerate() {
+        let label = if !key.is_empty()
+            && key
                 .chars()
                 .all(|character| character.is_ascii_alphanumeric() || "-_.:".contains(character))
-            && labels.insert(entry.key.clone())
+            && labels.insert(key.clone())
         {
-            entry.key.clone()
+            key.clone()
         } else {
             let mut fallback = format!("sfref{}", index + 1);
             while !labels.insert(fallback.clone()) {
@@ -417,15 +426,14 @@ fn bibliography_tex(entries: &[super::csl::RenderedBibliographyEntry]) -> String
         };
         output.push_str(&format!(
             "\\bibitem{{{label}}} {}\n",
-            latex_escape(&entry.value)
+            latex_escape(value)
         ));
     }
-    output.push_str("\\end{thebibliography}\n\\end{document}\n");
+    output.push_str(&format!("\\end{{{environment}}}\n"));
     output
 }
 
-#[cfg(feature = "csl-citeproc")]
-fn latex_escape(value: &str) -> String {
+pub(crate) fn latex_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
         escaped.push_str(match character {

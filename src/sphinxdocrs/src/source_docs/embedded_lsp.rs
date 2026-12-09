@@ -1590,6 +1590,7 @@ fn unique_file_count(decls: &[&SourceDeclaration]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::model::SourceLanguage;
     #[cfg(feature = "lsp-source-analysis")]
     use std::io::Cursor;
 

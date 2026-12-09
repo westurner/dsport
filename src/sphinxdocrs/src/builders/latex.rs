@@ -283,8 +283,14 @@ impl LatexBuilder {
         srcdir: &Path,
         env: &BuildEnvironment,
         docname: &str,
+        documentclass: &str,
     ) -> Result<String, BuildError> {
-        let tree = self.load_document(srcdir, env, docname)?;
+        let mut tree = self.load_document(srcdir, env, docname)?;
+        let use_sphinx_env = matches!(
+            documentclass,
+            "manual" | "howto" | "sphinxmanual" | "sphinxhowto"
+        );
+        rewrite_bibtex_bibliographies_for_latex(&mut tree, use_sphinx_env);
         Ok(docutilsrs::latex_body(&tree, &self.options, &self.common))
     }
 
@@ -297,6 +303,16 @@ impl LatexBuilder {
         let tree = match env.get_and_resolve_doctree(docname) {
             Ok(tree) => tree,
             Err(_) => {
+                if env.config.extensions().iter().any(|name| {
+                    matches!(
+                        name.as_str(),
+                        "sphinxdocrs::extensions::bibtex"
+                            | "sphinxdocrs.extensions.bibtex"
+                            | "sphinxcontrib.bibtex"
+                    )
+                }) {
+                    crate::extensions::bibtex::register_parser_components();
+                }
                 let src_path =
                     super::html::src_path_for_docname_with_suffixes(srcdir, docname, &env.config)?;
                 let source =
@@ -304,7 +320,9 @@ impl LatexBuilder {
                         .map_err(|e| {
                             BuildError::Other(format!("failed to read {}: {e}", src_path.display()))
                         })?;
-                docutilsrs::parse_rst_with_source(&source, docname)
+                let mut tree = env.parse_source(docname, &source)?;
+                env.resolve_doctree_for_write(docname, &mut tree)?;
+                tree
             }
         };
         Ok(tree)
@@ -420,12 +438,12 @@ impl Builder for LatexBuilder {
             Self::write_support_files(outdir)?;
             let mut result = BuildResult::default();
             for (docname, targetname, title, author, documentclass) in configured {
-                let mut body = self.render_document_body(srcdir, env, &docname)?;
+                let mut body = self.render_document_body(srcdir, env, &docname, &documentclass)?;
                 for child in Self::project_document_order(env, &docname)
                     .into_iter()
                     .skip(1)
                 {
-                    body.push_str(&self.render_document_body(srcdir, env, &child)?);
+                    body.push_str(&self.render_document_body(srcdir, env, &child, &documentclass)?);
                 }
                 let output = Self::configure_master(&body, &title, &author, &documentclass);
                 let rel: PathBuf = targetname
@@ -442,19 +460,107 @@ impl Builder for LatexBuilder {
             return Ok(result);
         }
         for docname in &docnames {
-            // Use string append, not with_extension — the latter strips any
-            // existing dot in the final component (e.g. "0.1" → "0.rst").
-            let src_path =
-                super::html::src_path_for_docname_with_suffixes(srcdir, docname, &env.config)?;
-            let source =
-                crate::environment::read_source_file(&src_path, &env.config.source_encoding())
-                    .map_err(|e| {
-                        BuildError::Other(format!("failed to read {}: {e}", src_path.display()))
-                    })?;
-            self.build_doc(docname, &source, outdir)?;
+            let mut tree = self.load_document(srcdir, env, docname)?;
+            rewrite_bibtex_bibliographies_for_latex(&mut tree, false);
+            let output = latex(&tree, &self.options, &self.common);
+            let rel: PathBuf = docname
+                .split('/')
+                .collect::<PathBuf>()
+                .with_extension("tex");
+            let out_path = outdir.join(rel);
+            if let Some(parent) = out_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&out_path, output.as_bytes())?;
             result.written += 1;
         }
         Ok(result)
+    }
+}
+
+fn rewrite_bibtex_bibliographies_for_latex(tree: &mut docutilsrs::Doctree, use_sphinx_env: bool) {
+    use docutilsrs::doctree::{NodeId, NodeKind};
+
+    fn collect_text(tree: &docutilsrs::Doctree, id: NodeId, out: &mut String) {
+        if let NodeKind::Text(t) = &tree.node(id).kind {
+            out.push_str(t);
+        }
+        for &child in &tree.node(id).children {
+            collect_text(tree, child, out);
+        }
+    }
+
+    fn collect_entries(tree: &docutilsrs::Doctree, container_id: NodeId) -> Vec<(String, String)> {
+        let mut entries = Vec::new();
+        let mut list_items = Vec::new();
+        for &child in &tree.node(container_id).children {
+            if matches!(tree.node(child).kind, NodeKind::BulletList { .. }) {
+                list_items.extend(tree.node(child).children.iter().copied());
+            } else if matches!(tree.node(child).kind, NodeKind::ListItem) {
+                list_items.push(child);
+            }
+        }
+        for item_id in list_items {
+            if !matches!(tree.node(item_id).kind, NodeKind::ListItem) {
+                continue;
+            }
+            let mut key = String::new();
+            let mut text = String::new();
+            for &child in &tree.node(item_id).children {
+                match &tree.node(child).kind {
+                    NodeKind::Target { names, ids, .. } => {
+                        if !names.is_empty() {
+                            key = names.clone();
+                        } else if let Some(stripped) = ids.strip_prefix("bibtex-") {
+                            key = stripped.to_string();
+                        }
+                    }
+                    _ => collect_text(tree, child, &mut text),
+                }
+            }
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                entries.push((key, trimmed.to_string()));
+            }
+        }
+        entries
+    }
+
+    let container_ids: Vec<NodeId> = (0..tree.nodes_len())
+        .filter(|&id| {
+            matches!(
+                &tree.node(id).kind,
+                NodeKind::Container { classes } if classes == "bibtex-bibliography"
+            )
+        })
+        .collect();
+
+    let env_name = if use_sphinx_env {
+        "sphinxthebibliography"
+    } else {
+        "thebibliography"
+    };
+
+    for cid in container_ids {
+        let entries = collect_entries(tree, cid);
+        tree.node_mut(cid).children.clear();
+        if entries.is_empty() {
+            tree.set_kind(
+                cid,
+                NodeKind::Container {
+                    classes: "bibtex-bibliography".into(),
+                },
+            );
+            continue;
+        }
+        let tex = crate::extensions::bibtex::render_thebibliography_body(&entries, env_name);
+        tree.set_kind(
+            cid,
+            NodeKind::Raw {
+                format: "latex".into(),
+            },
+        );
+        tree.append(cid, NodeKind::Text(tex));
     }
 }
 

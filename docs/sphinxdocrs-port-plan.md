@@ -1135,6 +1135,33 @@ malformed `paren_attr` delimiters from that fixture and verifies that native
 C domain processing warns and declines to register those declarations.
 Full parser-level `DefinitionError` parity and support for configured
 `c_paren_attributes` remain pending.
+**Next implementation plan — configured C user attributes:** upstream
+`DefinitionParser.id_attributes` and `.paren_attributes` read
+`c_id_attributes` and `c_paren_attributes` from configuration; the native
+config does not yet register either option. The delimiter-only integration
+test above is not a substitute for these configured grammar cases. Proceed
+test-first:
+
+1. Register both options with empty-list defaults and verify values supplied
+   through `SphinxConfig` are available to C declaration processing.
+2. Extend the upstream-derived C attribute table to cover configured
+   identifier attributes (`id_attr`, `LIGHTGBM_C_EXPORT`) and configured
+   parenthesized attributes (`paren_attr()`, `(a)`, `("")`, and nested
+   `(()[{}][]{})`), checking that the declared identifier and signature
+   rendering remain stable.
+3. Exercise the six already-ported malformed `paren_attr` inputs with the
+   configured parser path. Require a diagnostic and no C-domain registration;
+   preserve quote-aware delimiter handling and reject mismatched nesting.
+4. Implement a config-driven C attribute scanner that recognizes only the
+   configured user attributes, consumes balanced arguments without changing
+   displayed signatures, and feeds the same cleaned declaration to canonical
+   ID and function-parameter extraction. Keep the existing GNU and `[[...]]`
+   handling intact; `c_extra_keywords` and full C AST/`DefinitionError`
+   parity are separate work.
+5. Run the focused attribute tests, `domains_c_cpp`, and the Sphinx/docutilsrs
+   library suites, then update this map with the actual compatibility
+   boundary.
+
 `cpp_member_and_function_attribute_table_preserves_declared_names_and_ids`
 ports bracket, GNU, and user-defined member attributes plus trailing function
 and declaration-specifier attributes from `test_domain_cpp_ast_attributes`,

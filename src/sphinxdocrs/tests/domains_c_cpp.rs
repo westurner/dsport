@@ -514,6 +514,68 @@ fn cpp_member_and_function_attribute_table_preserves_declared_names_and_ids() {
 }
 
 #[test]
+fn cpp_declarator_attribute_positions_keep_member_ids() {
+    let declarations = [
+        ("pointer", "int *[[attr1]] [[attr2]] pointer"),
+        (
+            "qualified_pointer",
+            "int *const [[attr1]] [[attr2]] volatile qualified_pointer",
+        ),
+        ("reference", "int &[[attr1]] [[attr2]] reference"),
+        (
+            "pointer_to_pointer",
+            "int *[[attr1]] [[attr2]] *pointer_to_pointer",
+        ),
+    ];
+    let source = format!(
+        ".. cpp:class:: AttributePositions\n\n{}\nReferences: {}.\n",
+        declarations
+            .iter()
+            .map(|(_, declaration)| format!("   .. cpp:member:: {declaration}\n\n"))
+            .collect::<String>(),
+        declarations
+            .iter()
+            .map(|(name, _)| format!(":cpp:member:`AttributePositions::{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (name, _) in declarations {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&("member".into(), format!("AttributePositions::{name}"))),
+            "missing member {name}: {:?}",
+            env.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+        let expected = format!(
+            "_CPPv4N{}AttributePositions{}{}E",
+            "AttributePositions".len(),
+            name.len(),
+            name
+        );
+        assert!(
+            ids.contains(&expected),
+            "missing {expected}: {ids:?}\n{}",
+            docutilsrs::pseudo_xml(&tree)
+        );
+    }
+
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn c_macro_definition_table_registers_fixed_and_variadic_names() {
     let definitions = [
         "M0",

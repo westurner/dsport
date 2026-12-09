@@ -289,6 +289,111 @@ fn auto_source_mode_rejects_mixed_rust_and_lean_roots() {
     assert!(error.to_string().contains("mixed Rust and Lean"));
 }
 
+#[test]
+fn lakefile_toml_discovers_libraries_orders_default_targets_and_excludes_dot_lake() {
+    let root = TempDir::new().unwrap();
+    let out_grouped = TempDir::new().unwrap();
+    let out_separate = TempDir::new().unwrap();
+
+    std::fs::write(
+        root.path().join("lakefile.toml"),
+        r#"
+name = "signals"
+defaultTargets = ["CoreLib"]
+srcDir = "lean"
+
+[[lean_lib]]
+name = "ExtraLib"
+
+[[lean_lib]]
+name = "CoreLib"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.path().join("lean/CoreLib")).unwrap();
+    std::fs::create_dir_all(root.path().join("lean/ExtraLib")).unwrap();
+    std::fs::create_dir_all(root.path().join(".lake/packages/Mathlib")).unwrap();
+    std::fs::write(
+        root.path().join("lean/CoreLib/Basic.lean"),
+        "def coreVal : Nat := 1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("lean/ExtraLib/Helper.lean"),
+        "def extraVal : Nat := 2\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join(".lake/packages/Mathlib/Hidden.lean"),
+        "def hidden : Nat := 0\n",
+    )
+    .unwrap();
+
+    let template_set = templates();
+    let opts_grouped = ApidocOptions {
+        source_mode: SourceMode::Auto,
+        force: true,
+        quiet: true,
+        ..ApidocOptions::new(root.path().to_path_buf(), out_grouped.path().to_path_buf())
+    };
+    let (written, entries) = recurse_tree(root.path(), &[], &opts_grouped, &template_set).unwrap();
+    assert_eq!(entries, vec!["CoreLib-lib", "ExtraLib-lib"]);
+    assert!(written.iter().any(|p| p.ends_with("CoreLib.Basic.rst")));
+    assert!(written.iter().any(|p| p.ends_with("ExtraLib.Helper.rst")));
+    assert!(!written.iter().any(|p| p.to_string_lossy().contains("Hidden")));
+    let core_rst = std::fs::read_to_string(out_grouped.path().join("CoreLib.Basic.rst")).unwrap();
+    assert!(core_rst.contains(".. lean:module:: CoreLib.Basic"));
+
+    let opts_separate = ApidocOptions {
+        source_mode: SourceMode::Lean,
+        separate_modules: true,
+        force: true,
+        quiet: true,
+        ..ApidocOptions::new(root.path().to_path_buf(), out_separate.path().to_path_buf())
+    };
+    let (_, sep_entries) = recurse_tree(root.path(), &[], &opts_separate, &template_set).unwrap();
+    assert_eq!(sep_entries, vec!["CoreLib.Basic", "ExtraLib.Helper"]);
+}
+
+#[test]
+fn lakefile_lean_discovers_default_target_and_excludes_lakefile_module() {
+    let root = TempDir::new().unwrap();
+    let output = TempDir::new().unwrap();
+    std::fs::write(
+        root.path().join("lakefile.lean"),
+        r#"import Lake
+open Lake DSL
+
+package «my_pkg» where
+
+lean_lib «Secondary» where
+  srcDir := "src"
+
+@[default_target]
+lean_lib «Primary» where
+  srcDir := "src"
+  roots := #[`Primary]
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.path().join("src/Primary")).unwrap();
+    std::fs::create_dir_all(root.path().join("src/Secondary")).unwrap();
+    std::fs::write(root.path().join("src/Primary/Main.lean"), "def a := 1\n").unwrap();
+    std::fs::write(root.path().join("src/Secondary/Sub.lean"), "def b := 2\n").unwrap();
+
+    let template_set = templates();
+    let opts = ApidocOptions {
+        source_mode: SourceMode::Lean,
+        separate_modules: true,
+        force: true,
+        quiet: true,
+        ..ApidocOptions::new(root.path().to_path_buf(), output.path().to_path_buf())
+    };
+    let (written, entries) = recurse_tree(root.path(), &[], &opts, &template_set).unwrap();
+    assert_eq!(entries, vec!["Primary", "Secondary.Sub"]);
+    assert!(!written.iter().any(|p| p.to_string_lossy().contains("lakefile")));
+}
+
 // ── module/package file content snapshots ────────────────────────────────────
 
 #[rstest]

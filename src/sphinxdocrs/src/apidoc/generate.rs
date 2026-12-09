@@ -391,8 +391,11 @@ pub fn effective_source_mode(
             let has_rust = opts.cargo_manifest.is_some()
                 || root_path.join("Cargo.toml").is_file()
                 || !source_files(root_path, "rs", opts, &[]).is_empty();
-            let has_lean = (root_path.is_file()
-                && root_path.extension().is_some_and(|ext| ext == "lean"))
+            let has_lean = opts.source_mode == SourceMode::Lean
+                || root_path.join("lakefile.toml").is_file()
+                || root_path.join("lakefile.lean").is_file()
+                || (root_path.is_file()
+                    && root_path.extension().is_some_and(|ext| ext == "lean"))
                 || !source_files(root_path, "lean", opts, &[]).is_empty();
             match (has_rust, has_lean) {
                 (true, true) => Err(ApidocError::InvalidSource(
@@ -424,6 +427,7 @@ fn source_files(
     }
 
     fn visit(
+        root_path: &Path,
         current: &Path,
         extension: &str,
         opts: &ApidocOptions,
@@ -452,17 +456,18 @@ fn source_files(
                 if name.starts_with('.') || (!opts.include_private && name.starts_with('_')) {
                     continue;
                 }
-                visit(&path, extension, opts, excludes, files);
+                visit(root_path, &path, extension, opts, excludes, files);
             } else if file_type.is_file()
                 && path.extension().is_some_and(|ext| ext == extension)
                 && (opts.include_private || !name.starts_with('_'))
+                && !(extension == "lean" && name == "lakefile.lean" && current == root_path)
             {
                 files.push(path);
             }
         }
     }
 
-    visit(root_path, extension, opts, excludes, &mut files);
+    visit(root_path, root_path, extension, opts, excludes, &mut files);
     files.sort();
     files
 }
@@ -556,6 +561,288 @@ fn create_source_file(
     Ok((written, docname))
 }
 
+/// Parsed Lean 4 Lake library metadata from `lakefile.toml` or `lakefile.lean`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LakeLibrary {
+    pub name: String,
+    pub src_dir: PathBuf,
+    pub roots: Vec<String>,
+    pub is_default: bool,
+}
+
+/// Discovered Lake project layout (`lakefile.toml` or `lakefile.lean`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LakeManifest {
+    pub root_dir: PathBuf,
+    pub package_name: Option<String>,
+    pub libraries: Vec<LakeLibrary>,
+}
+
+/// Discover and parse `lakefile.toml` or `lakefile.lean` from `root_path`.
+///
+/// Mirrors `leanblueprint.client.LakefileToml` / `LakefileLean` while also
+/// extracting `srcDir` and `roots` so apidoc maps module names cleanly.
+pub fn discover_lake_manifest(root_path: &Path) -> Option<LakeManifest> {
+    let root_dir = if root_path.is_file() {
+        root_path.parent()?
+    } else {
+        root_path
+    };
+    let toml_path = if root_path.is_file()
+        && root_path.file_name().and_then(|n| n.to_str()) == Some("lakefile.toml")
+    {
+        root_path.to_path_buf()
+    } else {
+        root_dir.join("lakefile.toml")
+    };
+    if toml_path.is_file()
+        && let Ok(text) = std::fs::read_to_string(&toml_path)
+        && let Some(manifest) = parse_lakefile_toml(root_dir, &text)
+    {
+        return Some(manifest);
+    }
+    let lean_path = if root_path.is_file()
+        && root_path.file_name().and_then(|n| n.to_str()) == Some("lakefile.lean")
+    {
+        root_path.to_path_buf()
+    } else {
+        root_dir.join("lakefile.lean")
+    };
+    if lean_path.is_file()
+        && let Ok(text) = std::fs::read_to_string(&lean_path)
+    {
+        return parse_lakefile_lean(root_dir, &text);
+    }
+    None
+}
+
+fn parse_lakefile_toml(root_dir: &Path, text: &str) -> Option<LakeManifest> {
+    let doc: toml::Value = toml::from_str(text).ok()?;
+    let package_name = doc
+        .get("name")
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned);
+    let default_src_dir = doc
+        .get("srcDir")
+        .and_then(toml::Value::as_str)
+        .unwrap_or(".");
+    let defaults: Vec<String> = doc
+        .get("defaultTargets")
+        .and_then(toml::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(toml::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut libraries = Vec::new();
+    if let Some(libs) = doc.get("lean_lib").and_then(toml::Value::as_array) {
+        for lib in libs {
+            let Some(name) = lib.get("name").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let lib_src_dir = lib
+                .get("srcDir")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(default_src_dir);
+            let src_dir = if lib_src_dir.is_empty() || lib_src_dir == "." {
+                root_dir.to_path_buf()
+            } else {
+                root_dir.join(lib_src_dir)
+            };
+            let roots = lib
+                .get("roots")
+                .and_then(toml::Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(toml::Value::as_str)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|r| !r.is_empty())
+                .unwrap_or_else(|| vec![name.to_owned()]);
+            let is_default = defaults.iter().any(|d| d == name);
+            libraries.push(LakeLibrary {
+                name: name.to_owned(),
+                src_dir,
+                roots,
+                is_default,
+            });
+        }
+    }
+    libraries.sort_by_key(|lib| !lib.is_default);
+    Some(LakeManifest {
+        root_dir: root_dir.to_path_buf(),
+        package_name,
+        libraries,
+    })
+}
+
+fn parse_lakefile_lean(root_dir: &Path, text: &str) -> Option<LakeManifest> {
+    let mut package_name = None;
+    let mut libraries: Vec<LakeLibrary> = Vec::new();
+    let mut pending_default = false;
+    let mut current_lib_idx: Option<usize> = None;
+
+    for raw_line in text.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("--") {
+            continue;
+        }
+        if trimmed.starts_with("@[default_target]") {
+            pending_default = true;
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("package ") {
+            let pkg = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c| c == '«' || c == '»');
+            if !pkg.is_empty() {
+                package_name = Some(pkg.to_owned());
+            }
+            current_lib_idx = None;
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("lean_lib ") {
+            let lib_name = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c| c == '«' || c == '»');
+            if !lib_name.is_empty() {
+                libraries.push(LakeLibrary {
+                    name: lib_name.to_owned(),
+                    src_dir: root_dir.to_path_buf(),
+                    roots: vec![lib_name.to_owned()],
+                    is_default: pending_default,
+                });
+                current_lib_idx = Some(libraries.len() - 1);
+            }
+            pending_default = false;
+            continue;
+        }
+        if let Some(idx) = current_lib_idx {
+            if let Some(val) = trimmed.strip_prefix("srcDir") {
+                if let Some((_, quoted)) = val.split_once('"')
+                    && let Some((dir, _)) = quoted.split_once('"')
+                {
+                    libraries[idx].src_dir = root_dir.join(dir);
+                }
+            } else if let Some(val) = trimmed.strip_prefix("roots")
+                && let Some((_, inner)) = val.split_once('[')
+                && let Some((list, _)) = inner.split_once(']')
+            {
+                let parsed: Vec<String> = list
+                    .split(',')
+                    .map(|item| item.trim().trim_start_matches('`').trim_matches('«').trim_matches('»'))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if !parsed.is_empty() {
+                    libraries[idx].roots = parsed;
+                }
+            }
+        }
+    }
+    if libraries.is_empty() && package_name.is_none() {
+        return None;
+    }
+    libraries.sort_by_key(|lib| !lib.is_default);
+    Some(LakeManifest {
+        root_dir: root_dir.to_path_buf(),
+        package_name,
+        libraries,
+    })
+}
+
+fn lean_file_matches_library_roots(file: &Path, src_dir: &Path, roots: &[String]) -> bool {
+    let Ok(rel) = file.strip_prefix(src_dir) else {
+        return false;
+    };
+    let mut comps = rel
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let Some(last) = comps.last_mut() else {
+        return false;
+    };
+    *last = last.strip_suffix(".lean").unwrap_or(last).to_owned();
+    let mod_name = comps.join(".");
+    roots.iter().any(|root| {
+        mod_name == *root || mod_name.starts_with(&format!("{root}."))
+    })
+}
+
+fn recurse_lean_lake_tree(
+    manifest: &LakeManifest,
+    excludes: &[regex::Regex],
+    opts: &ApidocOptions,
+) -> Result<Option<(Vec<PathBuf>, Vec<String>)>, ApidocError> {
+    if manifest.libraries.is_empty() {
+        return Ok(None);
+    }
+    let mut written = Vec::new();
+    let mut top_entries = Vec::new();
+    let mut seen_files = std::collections::BTreeSet::new();
+    let multi_lib = manifest.libraries.len() > 1;
+
+    for lib in &manifest.libraries {
+        if !lib.src_dir.exists() {
+            continue;
+        }
+        let all_files = source_files(&lib.src_dir, "lean", opts, excludes);
+        let mut lib_files: Vec<PathBuf> = all_files
+            .iter()
+            .filter(|file| lean_file_matches_library_roots(file, &lib.src_dir, &lib.roots))
+            .cloned()
+            .collect();
+        if lib_files.is_empty() && !multi_lib {
+            lib_files = all_files;
+        }
+        if lib_files.is_empty() {
+            continue;
+        }
+        let mut lib_modules = Vec::new();
+        for path in lib_files {
+            if !seen_files.insert(path.clone()) {
+                continue;
+            }
+            let (file, module) =
+                create_source_file(&path, &lib.src_dir, SourceMode::Lean, &lib.name, opts)?;
+            written.push(file);
+            lib_modules.push(module);
+        }
+        lib_modules.sort();
+        lib_modules.dedup();
+        if multi_lib && !opts.separate_modules && !lib_modules.is_empty() {
+            let mut group_rst = format!("{}\n{}\n\n.. toctree::\n   :maxdepth: {}\n\n",
+                lib.name,
+                "=".repeat(lib.name.chars().count()),
+                opts.max_depth
+            );
+            for module in &lib_modules {
+                group_rst.push_str(&format!("   {module}\n"));
+            }
+            let group_doc = format!("{}-lib", lib.name);
+            let group_file = write_file(&group_doc, &group_rst, opts)?;
+            written.push(group_file);
+            top_entries.push(group_doc);
+        } else {
+            top_entries.extend(lib_modules);
+        }
+    }
+
+    if written.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((written, top_entries)))
+}
+
 /// Discover Rust or Lean source files and generate one native module
 /// directive per source file. The returned names are suitable for a toctree.
 pub fn recurse_source_tree(
@@ -564,6 +851,12 @@ pub fn recurse_source_tree(
     opts: &ApidocOptions,
 ) -> Result<(Vec<PathBuf>, Vec<String>), ApidocError> {
     let mode = effective_source_mode(root_path, opts)?;
+    if mode == SourceMode::Lean
+        && let Some(manifest) = discover_lake_manifest(root_path)
+        && let Some(result) = recurse_lean_lake_tree(&manifest, excludes, opts)?
+    {
+        return Ok(result);
+    }
     let (root, extension, crate_name) = match mode {
         SourceMode::Rust => {
             let root = rust_root(root_path, opts);

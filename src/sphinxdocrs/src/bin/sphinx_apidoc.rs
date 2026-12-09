@@ -127,10 +127,7 @@ fn main() {
     }
 }
 
-#[cfg(all(
-    feature = "lsp-source-analysis",
-    any(feature = "rust-source-analysis", feature = "lean-source-analysis")
-))]
+#[cfg(feature = "lsp-source-analysis")]
 fn generate_lsp_source_page(
     opts: &sphinxdocrs::apidoc::ApidocOptions,
 ) -> Result<(std::path::PathBuf, String), String> {
@@ -267,10 +264,7 @@ fn generate_lsp_source_page(
     Ok((path, "lsp-api".into()))
 }
 
-#[cfg(not(all(
-    feature = "lsp-source-analysis",
-    any(feature = "rust-source-analysis", feature = "lean-source-analysis")
-)))]
+#[cfg(not(feature = "lsp-source-analysis"))]
 fn generate_lsp_source_page(
     _opts: &sphinxdocrs::apidoc::ApidocOptions,
 ) -> Result<(std::path::PathBuf, String), String> {

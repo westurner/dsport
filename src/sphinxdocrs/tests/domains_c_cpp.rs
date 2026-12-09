@@ -2442,6 +2442,8 @@ fn cpp_member_arrays_and_bit_fields_register_the_declared_names() {
 
    .. cpp:member:: const std::vector<unsigned int, long> &vector_ref
 
+   .. cpp:member:: module::myclass qualified_array[n]
+
    .. cpp:member:: int *const pointer
 
    .. cpp:member:: extern int external
@@ -2465,6 +2467,7 @@ References: :cpp:member:`Storage::name` and :cpp:member:`Storage::b`.
         "b",
         "default_name",
         "vector_ref",
+        "qualified_array",
         "pointer",
         "external",
         "thread_local_member",

@@ -948,9 +948,10 @@ not represented.
 
 `cpp_member_arrays_and_bit_fields_register_the_declared_names` ports
 `test_domain_cpp_ast_member_definitions` cases for const-reference members,
-nested template types, pointer qualifiers, `extern`, `thread_local`, `inline`,
-`constinit`, arrays, and bit-fields. It checks canonical names/IDs and renders
-`thread_local extern` in upstream order as `extern thread_local`.
+nested template and qualified array types, pointer qualifiers, `extern`,
+`thread_local`, `inline`, `constinit`, arrays, and bit-fields. It checks
+canonical names/IDs and renders `thread_local extern` in upstream order as
+`extern thread_local`.
 `cpp_bit_field_widths_with_compact_syntax_register_member_names` and
 `extracts_bit_field_names_with_compact_and_initialized_widths` add compact,
 braced, and expression-width variants from the same upstream matrix.

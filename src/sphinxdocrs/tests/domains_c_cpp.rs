@@ -4303,6 +4303,68 @@ Expression: :cpp:expr:`a * f(a)`. Text expression: :cpp:texpr:`a * f(a)`.
 }
 
 #[test]
+fn c_and_cpp_expression_roles_ignore_quoted_identifier_text() {
+    let source = r#"
+.. c:var:: int a
+.. c:var:: int b
+.. c:var:: int c
+.. c:var:: int u8
+.. c:var:: int U
+.. c:var:: int L
+.. c:function:: int f(int i)
+
+.. cpp:var:: int a
+.. cpp:var:: int b
+.. cpp:var:: int c
+.. cpp:var:: int u8
+.. cpp:var:: int U
+.. cpp:var:: int L
+.. cpp:function:: int f(int i)
+
+C: :c:expr:`a + "b" + 'c' + u8'd' + U"e" + L'f' + f(a)`.
+Text: :c:texpr:`a + "b" + 'c' + u8'd' + U"e" + L'f' + f(a)`.
+C++: :cpp:expr:`a + "b" + 'c' + u8'd' + U"e" + L'f' + f(a)`.
+Text: :cpp:texpr:`a + "b" + 'c' + u8'd' + U"e" + L'f' + f(a)`.
+"#;
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for (target, count) in [
+        ("#c.a", 4),
+        ("#c.f", 2),
+        ("#c.b", 0),
+        ("#c.c", 0),
+        ("#c.u8", 0),
+        ("#c.U", 0),
+        ("#c.L", 0),
+        ("#_CPPv41a", 4),
+        ("#_CPPv41fi", 2),
+        ("#_CPPv41b", 0),
+        ("#_CPPv41c", 0),
+        ("#_CPPv42u8", 0),
+        ("#_CPPv41U", 0),
+        ("#_CPPv41L", 0),
+    ] {
+        assert_eq!(
+            links.iter().filter(|uri| **uri == target).count(),
+            count,
+            "unexpected expression-role link count for {target}: {links:?}\n{}",
+            docutilsrs::pseudo_xml(&tree)
+        );
+    }
+}
+
+#[test]
 fn cpp_xref_consistency_fixture_matches_upstream_role_class_contracts() {
     let source = include_str!("../../sphinx/tests/roots/test-domain-cpp/xref_consistency.rst");
     let (_src, _doctrees, mut env) = make_env(source);

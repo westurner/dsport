@@ -1197,12 +1197,13 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-09):** `cargo test -p sphinxdocrs` passed 1,254
-library tests plus all default integration/binary targets (including the then
-92 C/C++ integration tests). After expanding both fundamental-type matrices
-and the C++ type-definition, placeholder, nested-name, class-definition, and
-literal-expression matrices, `cargo test -p sphinxdocrs --test domains_c_cpp`
-passes all 101 C/C++
+**Verification (2026-12-09):** `cargo test -p sphinxdocrs` passed 1,255
+library tests plus all default integration/binary targets (including the
+latest 102 C/C++ integration tests). After expanding both fundamental-type
+matrices and the C++ type-definition, placeholder, nested-name,
+class-definition, and literal-expression matrices,
+`cargo test -p sphinxdocrs --test domains_c_cpp`
+passes all 102 C/C++
 integration tests. `cargo test -p docutilsrs` passes all
 library and integration targets, including 70 library tests and 88 parser
 integration tests.
@@ -1211,7 +1212,7 @@ guards the root TOC anchor when a document preamble directive precedes its
 title section.
 `rustfmt --check` passes for `signature.rs` and `tests/domains_c_cpp.rs`;
 `environment.rs`, `html5_writer.rs`, and `text_writer.rs` have unrelated
-pre-existing formatting differences outside the changed C++ logic.
+pre-existing formatting differences outside the changed C/C++ logic.
 `cargo fmt --package sphinxdocrs -- --check` and
 `cargo fmt --package docutilsrs -- --check` still report unrelated existing
 formatting differences elsewhere in both crates; the changed C/C++ and RST
@@ -1250,6 +1251,11 @@ nested `@a.A` case from `test_domain_c_ast_anon_definitions`;
 `@a::A` class case from `test_domain_cpp_ast_anon_definitions`. C++ signature
 display replaces anonymous scope tokens without losing linked signature
 spans, covered by `cpp_anonymous_signature_reference_tracks_display_replacement`.
+`c_and_cpp_expression_roles_ignore_quoted_identifier_text` ports literal
+handling from the C and C++ `test_domain_*_ast_expressions` suites, ensuring
+string/character contents and literal prefixes are not linked as identifiers.
+The native scanners now preserve ASCII quoting through smartquote processing;
+full expression AST/stringification and numeric literal matrices remain open.
 
 **Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
 `test_domain_c_build_*`/`test_domain_c_parse_*` cases in

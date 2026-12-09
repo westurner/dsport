@@ -4888,6 +4888,10 @@ fn cpp_expression_identifier_ranges(expression: &str) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut cursor = 0;
     while cursor < bytes.len() {
+        if let Some(end) = expression_literal_end(bytes, cursor) {
+            cursor = end;
+            continue;
+        }
         if !matches!(bytes[cursor], b'_' | b'a'..=b'z' | b'A'..=b'Z') {
             cursor += 1;
             continue;
@@ -4943,7 +4947,25 @@ fn local_section_entries(env: &BuildEnvironment, docname: &str) -> Vec<crate::to
 
 fn apply_smartquotes(tree: &mut Doctree) {
     fn visit(tree: &mut Doctree, id: NodeId, literal: bool) {
+        let expression_role = match &tree.node(id).kind {
+            NodeKind::PendingXref {
+                refdomain, reftype, ..
+            } if matches!(refdomain.as_str(), "c" | "cpp")
+                && matches!(reftype.as_str(), "expr" | "texpr") =>
+            {
+                true
+            }
+            NodeKind::Inline { classes } => classes.split_whitespace().any(|class| {
+                matches!(
+                    class,
+                    "c:expr" | "c:texpr" | "cpp:expr" | "cpp:texpr" | "c-expr" | "c-texpr"
+                        | "cpp-expr" | "cpp-texpr"
+                )
+            }),
+            _ => false,
+        };
         let literal = literal
+            || expression_role
             || matches!(
                 tree.node(id).kind,
                 NodeKind::Literal
@@ -8356,19 +8378,53 @@ fn cpp_reference_candidates(expression: &str) -> Vec<String> {
 }
 
 fn c_expression_identifier_ranges(expression: &str) -> Vec<(usize, usize)> {
+    let bytes = expression.as_bytes();
     let mut ranges = Vec::new();
-    let mut start = None;
-    for (index, character) in expression.char_indices() {
-        if character.is_ascii_alphanumeric() || character == '_' {
-            start.get_or_insert(index);
-        } else if let Some(start) = start.take() {
-            ranges.push((start, index));
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        if let Some(end) = expression_literal_end(bytes, cursor) {
+            cursor = end;
+            continue;
+        }
+        if bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_' {
+            let start = cursor;
+            cursor += 1;
+            while cursor < bytes.len()
+                && (bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_')
+            {
+                cursor += 1;
+            }
+            ranges.push((start, cursor));
+        } else {
+            cursor += 1;
         }
     }
-    if let Some(start) = start {
-        ranges.push((start, expression.len()));
-    }
     ranges
+}
+
+fn expression_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let quote_start = if matches!(bytes.get(start), Some(b'\'' | b'"')) {
+        start
+    } else {
+        [b"u8".as_slice(), b"u", b"U", b"L"]
+            .into_iter()
+            .find_map(|prefix| {
+                let quote = start.checked_add(prefix.len())?;
+                (bytes.get(start..quote) == Some(prefix)
+                    && matches!(bytes.get(quote), Some(b'\'' | b'"')))
+                .then_some(quote)
+            })?
+    };
+    let quote = bytes[quote_start];
+    let mut cursor = quote_start + 1;
+    while cursor < bytes.len() {
+        match bytes[cursor] {
+            b'\\' => cursor = (cursor + 2).min(bytes.len()),
+            byte if byte == quote => return Some(cursor + 1),
+            _ => cursor += 1,
+        }
+    }
+    Some(bytes.len())
 }
 
 fn c_signature_type_references(signature: &str) -> Vec<crate::autodoc::SignatureTypeReference> {
@@ -12766,6 +12822,21 @@ chapters:
             }),
             "quoted int annotations should resolve externally: {forward_references:?}"
         );
+    }
+
+    #[test]
+    fn c_and_cpp_expression_identifier_ranges_skip_quoted_literals() {
+        let expression = "a + \"b\" + 'c' + u8'd' + U\"e\" + L'f' + f(a)";
+        for ranges in [
+            c_expression_identifier_ranges(expression),
+            cpp_expression_identifier_ranges(expression),
+        ] {
+            let names = ranges
+                .iter()
+                .map(|(start, end)| &expression[*start..*end])
+                .collect::<Vec<_>>();
+            assert_eq!(names, ["a", "f", "a"]);
+        }
     }
 
     #[test]

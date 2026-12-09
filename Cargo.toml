@@ -8,6 +8,7 @@ members = [
     "src/docindexrs-wasm",
     "src/sustainablefactory/src/transform_md",
     "src/jinja2rs",
+    "src/leanblueprintrs",
     "src/markupsafers",
     "src/mathrenderrs",
     "src/myst-md-rs",

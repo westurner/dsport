@@ -951,6 +951,10 @@ impl BuildEnvironment {
                     &registered_roles,
                 ))
             }
+            "tex" | "latex" => Ok(docutilsrs::parse_tex_to_doctree(
+                source,
+                &path.to_string_lossy(),
+            )),
             parser => Err(BuildError::Other(format!(
                 "unknown source parser {parser:?} configured for {docname:?}"
             ))),
@@ -13117,6 +13121,26 @@ chapters:
         let project = EnvProject::new("/tmp/src", &[(".rst", "restructuredtext")]);
         let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
         assert!(env.parse_source("guide", "body").is_err());
+    }
+
+    #[test]
+    fn parse_source_supports_tex_document_format() {
+        let mut config = SphinxConfig::new_defaults();
+        config.set(
+            "source_suffix",
+            ConfigVal::Map(vec![(".tex".into(), ConfigVal::Str("tex".into()))]),
+        );
+        let project = EnvProject::new("/tmp/src", &[(".tex", "tex")]);
+        let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
+        let tree = env
+            .parse_source(
+                "content",
+                "\\title{Blueprint}\n\\section{Intro}\nHello world.\n",
+            )
+            .unwrap();
+        let xml = docutilsrs::pseudo_xml(&tree);
+        assert!(xml.contains("Intro"), "{xml}");
+        assert!(xml.contains("Hello world."), "{xml}");
     }
 
     #[test]

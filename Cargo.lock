@@ -3277,6 +3277,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "leanblueprintrs"
+version = "0.0.1"
+dependencies = [
+ "blake3",
+ "clap",
+ "docutilsrs",
+ "insta",
+ "pyo3",
+ "rayon",
+ "rstest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.19",
+]
+
+[[package]]
 name = "lexical-sort"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

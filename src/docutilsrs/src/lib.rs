@@ -10,6 +10,7 @@ pub mod code_block;
 pub mod doctree;
 pub mod encoding;
 pub mod html5_writer;
+pub mod latex_ast;
 pub mod latex_writer;
 pub mod manpage_writer;
 pub mod odt_writer;
@@ -27,6 +28,10 @@ pub mod zip_writer;
 pub use doctree::{Doctree, NodeAttributeValue, NodeKind};
 pub use encoding::{SourceDecodeError, decode_source, decode_source_auto};
 pub use html5_writer::html5;
+pub use latex_ast::{
+    LatexDocumentAst, LatexItem, LatexMetadata, LatexSectionNode, parse_tex_file, parse_tex_str,
+    parse_tex_to_doctree,
+};
 pub use latex_writer::{latex, latex_body};
 pub use manpage_writer::manpage;
 pub use odt_writer::odt;
@@ -34,6 +39,37 @@ pub use parser::{
     TitlePromotion, command_option_id, parse_rst, parse_rst_for_sphinx, parse_rst_with_options,
     parse_rst_with_options_and_docutils_links, parse_rst_with_source,
 };
+
+/// Input document formats supported by `docutilsrs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentFormat {
+    Rst,
+    Tex,
+}
+
+impl DocumentFormat {
+    /// Detect document format from file path extension (`.tex`/`.latex` -> [`Self::Tex`],
+    /// otherwise [`Self::Rst`]).
+    pub fn from_path(path: &std::path::Path) -> Self {
+        match path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("tex" | "latex") => Self::Tex,
+            _ => Self::Rst,
+        }
+    }
+}
+
+/// Parse source text into a [`Doctree`] according to [`DocumentFormat`].
+pub fn parse_document(source: &str, source_path: &str, format: DocumentFormat) -> Doctree {
+    match format {
+        DocumentFormat::Rst => parse_rst_with_source(source, source_path),
+        DocumentFormat::Tex => parse_tex_to_doctree(source, source_path),
+    }
+}
 pub use text_writer::text;
 pub use writer::pseudo_xml;
 pub use xml_writer::to_xml;

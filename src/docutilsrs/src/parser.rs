@@ -5037,7 +5037,7 @@ fn recognized_bibliographic(name: &str) -> Option<&'static str> {
     }
 }
 
-fn normalize_id(name: &str) -> String {
+pub(crate) fn normalize_id(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
     let mut out = String::with_capacity(lower.len());
     let mut last_dash = true;

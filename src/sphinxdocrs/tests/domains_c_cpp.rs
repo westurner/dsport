@@ -1733,6 +1733,88 @@ fn cpp_function_id_matches_upstream() {
 }
 
 #[test]
+fn cpp_type_definition_matrix_matches_upstream() {
+    let declarations = [
+        ("public bool public_b", "_CPPv48public_b"),
+        ("typedef bool A::b", "_CPPv4N1A1bE"),
+        ("typedef bool *b", "_CPPv41b"),
+        ("typedef bool *const const_b", "_CPPv47const_b"),
+        ("typedef bool *volatile const cv_b", "_CPPv44cv_b"),
+        (
+            "typedef bool *volatile const *pointer_b",
+            "_CPPv49pointer_b",
+        ),
+        ("typedef bool &reference_b", "_CPPv411reference_b"),
+        ("typedef bool array_b[]", "_CPPv47array_b"),
+        ("typedef std::pair<int, int> coord", "_CPPv45coord"),
+        ("typedef long long int foo", "_CPPv43foo"),
+        (
+            "typedef std::vector<std::pair<std::string, long long>> module::blah",
+            "_CPPv4N6module4blahE",
+        ),
+        ("typedef std::function<void()> F0", "_CPPv42F0"),
+        ("typedef std::function<R(A1, A2)> F1", "_CPPv42F1"),
+        ("typedef std::function<R(A1, A2, A3)> F2", "_CPPv42F2"),
+        (
+            "typedef std::function<R(A1, A2, A3, As...)> F3",
+            "_CPPv42F3",
+        ),
+        (
+            "MyContainer::const_iterator",
+            "_CPPv4N11MyContainer14const_iteratorE",
+        ),
+        (
+            "public MyContainer::iterator",
+            "_CPPv4N11MyContainer8iteratorE",
+        ),
+        ("typedef bool const right_const", "_CPPv411right_const"),
+        ("typedef bool ::B::b", "_CPPv4N1B1bE"),
+        ("using Alias0 = B", "_CPPv46Alias0"),
+        ("using Alias1 = decltype(b)", "_CPPv46Alias1"),
+        (
+            "typedef void (*gpio_callback_t)(struct device *port, uint32_t pin)",
+            "_CPPv415gpio_callback_t",
+        ),
+        (
+            "typedef void (*function_pointer)(std::function<void(int i)> g)",
+            "_CPPv416function_pointer",
+        ),
+        (
+            "using TemplateAlias = A::template B<int>::template C<double>",
+            "_CPPv413TemplateAlias",
+        ),
+        (
+            "using OperatorAlias0 = Q<A::operator()>",
+            "_CPPv414OperatorAlias0",
+        ),
+        (
+            "using OperatorAlias1 = Q<A::operator()<int>>",
+            "_CPPv414OperatorAlias1",
+        ),
+        (
+            "using OperatorAlias2 = Q<A::operator bool>",
+            "_CPPv414OperatorAlias2",
+        ),
+    ];
+    let source = declarations
+        .iter()
+        .map(|(declaration, _)| format!(".. cpp:type:: {declaration}\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (_, expected) in declarations {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "expected canonical C++ type anchor {expected}, got {ids:?}"
+        );
+    }
+}
+
+#[test]
 fn cpp_fundamental_parameter_type_ids_match_upstream() {
     let source = "\
 .. cpp:function:: void fw(wchar_t value)

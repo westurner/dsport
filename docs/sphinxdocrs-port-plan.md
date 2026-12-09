@@ -1005,9 +1005,19 @@ encodings for `wchar_t`, `char8_t`, `char16_t`, `char32_t`, and
 fundamental-type ID table and all token-order permutations for multi-word
 types. It verifies `std::nullptr_t` is encoded as the qualified name
 `NSt9nullptr_tE`, not the fundamental-type code `Dn`.
+`cpp_type_definition_matrix_matches_upstream` ports the typedef, using-alias,
+pointer/reference/array, nested-template, `std::function`, callback-pointer,
+visibility, and absolute-scope name cases from
+`test_domain_cpp_ast_type_definitions`; leading `::` is stripped before
+canonical name encoding.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.
+`cpp_type_definition_matrix_matches_upstream` ports
+`test_domain_cpp_ast_type_definitions` across qualified typedefs, pointer and
+reference declarators, arrays, nested template types, `std::function` aliases,
+`using` declarations, callback pointers, and globally qualified names. Leading
+`::` is removed before canonical Itanium-name encoding.
 `cpp_function_pointer_to_member_parameter_ids_match_upstream` ports data
 pointer-to-member parameter IDs with `const`/`volatile` qualifiers and
 globally qualified member classes from `test_domain_cpp_ast_function_definitions`.
@@ -1170,11 +1180,11 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 
 **Verification (2026-12-09):** `cargo test -p sphinxdocrs` passed 1,254
 library tests plus all default integration/binary targets (including the then
-92 C/C++ integration tests). After expanding both fundamental-type matrices,
-`cargo test -p sphinxdocrs --test domains_c_cpp` passes all 93 C/C++
-integration tests. `cargo test -p docutilsrs` passes all library and
-integration targets, including 69 library tests and 88 parser integration
-tests.
+92 C/C++ integration tests). After expanding both fundamental-type matrices
+and the C++ type-definition matrix, `cargo test -p sphinxdocrs --test domains_c_cpp`
+passes all 94 C/C++ integration tests. `cargo test -p docutilsrs` passes all
+library and integration targets, including 69 library tests and 88 parser
+integration tests.
 `theme_render::tests::local_toc_document_title_uses_page_anchor_after_leading_target`
 guards the root TOC anchor when a document preamble directive precedes its
 title section.

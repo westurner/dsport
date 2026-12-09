@@ -6998,7 +6998,7 @@ fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> O
     } else {
         name
     };
-    let mut encoded_name = cpp_encode_name(&name)?;
+    let mut encoded_name = cpp_encode_name(name.trim_start_matches("::"))?;
     let mut member_qualifiers = String::new();
     if qualifiers
         .split_whitespace()

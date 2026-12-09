@@ -380,9 +380,10 @@ Execute only after Tracks 1–4 are verified and green:
    - `leanblueprint-rs pdf` delegates to `latexmk` by default, supports
      `--pdf-backend ratex` (with `preflight_print_tex_for_ratex` checking
      `unicode-math`, `expl3`, `mathtools`, `hyperref`, `geometry`, local
-     macros, and rejecting `\write18`), and supports `--pdf-backend tectonic`
-     behind the `tectonic` Cargo feature (invoking `tectonic -X compile` or
-     in-tree `src/tectonic/Cargo.toml`).
+     macros, and rejecting `\write18`), and      supports `--pdf-backend tectonic` behind the `tectonic_cli` Cargo feature
+     (subprocess-only `tectonic -X compile` with zero coupling to `src/tectonic`)
+     or `tectonic` (which implies `tectonic_cli` and adds `src/tectonic/Cargo.toml`
+     fallback).
    - **Why `docutilsrs` keeps its native `.tex` parser rather than Tectonic's XeTeX parser:**
      `src/tectonic` parses TeX via C/C++ Web2C XeTeX (`tectonic_engine_xetex`),
      requiring C/C++ system libraries (`freetype2`, `harfbuzz`, `graphite2`,

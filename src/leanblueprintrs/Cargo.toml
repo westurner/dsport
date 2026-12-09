@@ -14,8 +14,11 @@ crate-type = ["cdylib", "rlib"]
 default = ["doc-gen4-sqlite"]
 doc-gen4-sqlite = ["dep:rusqlite"]
 extension-module = ["dep:pyo3", "pyo3/extension-module"]
+# Subprocess-only Tectonic CLI support without coupling to `src/tectonic`.
+tectonic_cli = ["docutilsrs/tectonic_cli"]
+
 # Enable Tectonic (src/tectonic) PDF backend support alongside latexmk and ratex.
-tectonic = ["docutilsrs/tectonic"]
+tectonic = ["docutilsrs/tectonic", "tectonic_cli"]
 
 [dependencies]
 blake3 = "1"

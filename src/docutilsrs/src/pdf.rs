@@ -169,7 +169,7 @@ pub fn compile_tex_to_pdf_with_runner(
     }
 }
 
-#[cfg(feature = "tectonic")]
+#[cfg(any(feature = "tectonic", feature = "tectonic_cli"))]
 fn run_tectonic_pdf(
     tex_path: &Path,
     outdir: &Path,
@@ -185,25 +185,30 @@ fn run_tectonic_pdf(
     match runner.run("tectonic", &args, None) {
         Ok(_) => Ok(format!("built PDF with tectonic in {}", outdir.display())),
         Err(first_err) => {
-            let manifest = in_tree_tectonic_manifest();
-            if manifest.is_file() {
-                let mut cargo_args = vec![
-                    "run".into(),
-                    "--manifest-path".into(),
-                    manifest.to_string_lossy().into_owned(),
-                    "--".into(),
-                ];
-                cargo_args.extend(args);
-                runner.run("cargo", &cargo_args, None)?;
-                Ok(format!("built PDF with src/tectonic in {}", outdir.display()))
-            } else {
-                Err(first_err)
+            #[cfg(feature = "tectonic")]
+            {
+                let manifest = in_tree_tectonic_manifest();
+                if manifest.is_file() {
+                    let mut cargo_args = vec![
+                        "run".into(),
+                        "--manifest-path".into(),
+                        manifest.to_string_lossy().into_owned(),
+                        "--".into(),
+                    ];
+                    cargo_args.extend(args);
+                    runner.run("cargo", &cargo_args, None)?;
+                    return Ok(format!(
+                        "built PDF with src/tectonic in {}",
+                        outdir.display()
+                    ));
+                }
             }
+            Err(first_err)
         }
     }
 }
 
-#[cfg(not(feature = "tectonic"))]
+#[cfg(not(any(feature = "tectonic", feature = "tectonic_cli")))]
 fn run_tectonic_pdf(
     tex_path: &Path,
     _outdir: &Path,
@@ -211,7 +216,7 @@ fn run_tectonic_pdf(
 ) -> Result<String, PdfError> {
     Err(PdfError {
         path: tex_path.display().to_string(),
-        message: "tectonic PDF backend requires compiling docutilsrs with `--features tectonic`"
+        message: "tectonic PDF backend requires compiling docutilsrs with `--features tectonic_cli` or `--features tectonic`"
             .to_string(),
     })
 }
@@ -299,7 +304,7 @@ mod tests {
 
         let tectonic_res =
             compile_tex_to_pdf_with_runner(&tex, &tmp, PdfBackend::Tectonic, &runner);
-        #[cfg(feature = "tectonic")]
+        #[cfg(any(feature = "tectonic", feature = "tectonic_cli"))]
         {
             assert!(tectonic_res.unwrap().contains("tectonic"));
 
@@ -321,13 +326,14 @@ mod tests {
                     }
                 }
             }
-            assert!(
-                compile_tex_to_pdf_with_runner(&tex, &tmp, PdfBackend::Tectonic, &FallbackRunner)
-                    .unwrap()
-                    .contains("src/tectonic")
-            );
+            let fallback_res =
+                compile_tex_to_pdf_with_runner(&tex, &tmp, PdfBackend::Tectonic, &FallbackRunner);
+            #[cfg(feature = "tectonic")]
+            assert!(fallback_res.unwrap().contains("src/tectonic"));
+            #[cfg(all(feature = "tectonic_cli", not(feature = "tectonic")))]
+            assert!(fallback_res.is_err());
         }
-        #[cfg(not(feature = "tectonic"))]
+        #[cfg(not(any(feature = "tectonic", feature = "tectonic_cli")))]
         {
             assert!(tectonic_res.is_err());
         }

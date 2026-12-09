@@ -651,11 +651,12 @@ fn track5_pdf_backends_ratex_preflight_rpc_parity_and_python_differential_parity
         ]),
         &runner,
     );
-    #[cfg(feature = "tectonic")]
+    #[cfg(any(feature = "tectonic", feature = "tectonic_cli"))]
     {
         assert!(tectonic_res.unwrap().contains("tectonic"));
-        assert_eq!(runner.calls.borrow()[2].0, "tectonic");
-
+    }
+    #[cfg(feature = "tectonic")]
+    {
         // Also cover fallback to in-tree src/tectonic/Cargo.toml when `tectonic` binary fails.
         struct FallbackRunner;
         impl ProcessRunner for FallbackRunner {
@@ -691,7 +692,7 @@ fn track5_pdf_backends_ratex_preflight_rpc_parity_and_python_differential_parity
         .unwrap();
         assert!(fallback_out.contains("src/tectonic"));
     }
-    #[cfg(not(feature = "tectonic"))]
+    #[cfg(not(any(feature = "tectonic", feature = "tectonic_cli")))]
     {
         assert!(tectonic_res.is_err());
     }

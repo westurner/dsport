@@ -59,8 +59,11 @@ sqlite-error-db = ["dep:rusqlite"]
 # Default feature set.
 default = ["syntax-highlighting", "search-stemming"]
 
+# Forward subprocess-only Tectonic CLI support without coupling to `src/tectonic`.
+tectonic_cli = ["docutilsrs/tectonic_cli", "leanblueprintrs/tectonic_cli"]
+
 # Forward optional Tectonic PDF backend support to docutilsrs and leanblueprintrs.
-tectonic = ["docutilsrs/tectonic", "leanblueprintrs/tectonic"]
+tectonic = ["docutilsrs/tectonic", "leanblueprintrs/tectonic", "tectonic_cli"]
 
 # Source-aware documentation backends. The language-neutral declaration model
 # remains available without either backend; these features only add the

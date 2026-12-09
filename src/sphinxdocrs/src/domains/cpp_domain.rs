@@ -305,6 +305,29 @@ impl CPPDomain {
         None
     }
 
+    pub(crate) fn object_type_for_target(&self, target: &str) -> Option<&'static str> {
+        const OBJECT_TYPES: &[&str] = &[
+            "class",
+            "struct",
+            "union",
+            "function",
+            "member",
+            "var",
+            "type",
+            "concept",
+            "enum",
+            "enumerator",
+            "functionParam",
+            "templateParam",
+        ];
+        for &object_type in OBJECT_TYPES {
+            if self.lookup(&[object_type], target).is_some() {
+                return Some(object_type);
+            }
+        }
+        None
+    }
+
     fn lookup_function(&self, target: &str) -> Option<(String, String)> {
         if let Some(name) = call_operator_reference(target)
             && let Some(target) = self.lookup(&["function"], &name)

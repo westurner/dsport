@@ -1531,6 +1531,53 @@ impl BuildEnvironment {
         std::mem::take(&mut self.domain_warnings)
     }
 
+    fn cpp_role_target_warnings(&self, docname: &str) -> Vec<String> {
+        fn role_accepts_target_type(reftype: &str, object_type: &str) -> bool {
+            match object_type {
+                "class" | "struct" => matches!(reftype, "class" | "struct" | "type"),
+                "union" => matches!(reftype, "union" | "type"),
+                "function" => matches!(reftype, "func" | "type"),
+                "member" | "var" => matches!(reftype, "member" | "var"),
+                "type" => reftype == "type",
+                "concept" => reftype == "concept",
+                "enum" => matches!(reftype, "enum" | "type"),
+                "enumerator" => reftype == "enumerator",
+                "functionParam" => matches!(reftype, "member" | "var"),
+                "templateParam" => {
+                    matches!(
+                        reftype,
+                        "class" | "struct" | "union" | "member" | "var" | "type"
+                    )
+                }
+                _ => true,
+            }
+        }
+
+        self.pending_xrefs
+            .get(docname)
+            .into_iter()
+            .flatten()
+            .filter_map(|xref| {
+                if xref.domain != "cpp" {
+                    return None;
+                }
+                let object_type = self.cpp_domain.object_type_for_target(&xref.target)?;
+                let object_type = if object_type == "var" {
+                    "member"
+                } else {
+                    object_type
+                };
+                if role_accepts_target_type(&xref.reftype, object_type) {
+                    return None;
+                }
+                Some(format!(
+                    "{docname}:{}: WARNING: cpp:{} targets a {object_type} ({}).",
+                    xref.line, xref.reftype, xref.target
+                ))
+            })
+            .collect()
+    }
+
     fn read_all_impl(
         &mut self,
         docnames: Vec<String>,
@@ -1582,6 +1629,8 @@ impl BuildEnvironment {
         stored_docnames.sort();
         for docname in stored_docnames {
             let mut tree = self.get_doctree(&docname)?;
+            let role_warnings = self.cpp_role_target_warnings(&docname);
+            self.domain_warnings.extend(role_warnings);
             self.resolve_xref_nodes(&mut tree, &docname);
             self.store_doctree(&docname, &tree)?;
         }
@@ -1653,6 +1702,8 @@ impl BuildEnvironment {
                 qualify_primary_domain_data_directives(source, value.as_str().unwrap_or_default())
             });
         let source = primary_domain_source.as_deref().unwrap_or(source);
+        let default_domain_source = qualify_cpp_default_domain(source);
+        let source = default_domain_source.as_deref().unwrap_or(source);
         let expanded_source = self.expand_autodoc(source);
         let autodoc_source = expanded_source.as_deref().unwrap_or(source);
         let expanded_attribute_docs = self.expand_autoattribute_docs(autodoc_source);
@@ -5662,6 +5713,256 @@ fn qualify_primary_domain_data_directives(source: &str, primary_domain: &str) ->
         }
         rewritten
     })
+}
+
+fn qualify_cpp_default_domain(source: &str) -> Option<String> {
+    const CPP_DIRECTIVES: &[&str] = &[
+        "alias",
+        "class",
+        "concept",
+        "enum",
+        "enum-class",
+        "enum-struct",
+        "enumerator",
+        "function",
+        "member",
+        "namespace",
+        "namespace-pop",
+        "namespace-push",
+        "struct",
+        "type",
+        "union",
+        "var",
+    ];
+    const CPP_ROLES: &[&str] = &[
+        "any",
+        "class",
+        "concept",
+        "enum",
+        "enumerator",
+        "expr",
+        "func",
+        "function",
+        "member",
+        "struct",
+        "templateparam",
+        "texpr",
+        "type",
+        "union",
+        "var",
+    ];
+
+    let scan_lines = strip_opaque_literal_blocks(source);
+    let scan_lines = scan_lines.lines().collect::<Vec<_>>();
+    if cpp_default_domain_has_multiline_signatures(&scan_lines, CPP_DIRECTIVES) {
+        return None;
+    }
+    let source_lines = source.lines().collect::<Vec<_>>();
+    let mut output = Vec::with_capacity(source_lines.len());
+    let mut changed = false;
+    let mut has_cpp_default_domain = false;
+    let mut default_domain = None;
+
+    for (line, scan_line) in source_lines.iter().zip(scan_lines) {
+        let trimmed = scan_line.trim_start();
+        let indent = scan_line.len() - trimmed.len();
+        if let Some(argument) = trimmed.strip_prefix(".. default-domain::") {
+            default_domain = Some(argument.trim().to_ascii_lowercase());
+            has_cpp_default_domain |= default_domain.as_deref() == Some("cpp");
+            output.push(String::new());
+            changed = true;
+            continue;
+        }
+
+        let mut qualified_line = (*line).to_string();
+        if default_domain.as_deref() == Some("cpp") {
+            if let Some(directive) = trimmed
+                .strip_prefix(".. ")
+                .and_then(|directive| directive.split_once("::"))
+                .map(|(name, _)| name)
+                .filter(|name| CPP_DIRECTIVES.contains(name))
+            {
+                let prefix = &line[..indent];
+                qualified_line = format!(
+                    "{prefix}.. cpp:{directive}::{}",
+                    trimmed
+                        .strip_prefix(".. ")
+                        .and_then(|value| value.split_once("::"))
+                        .map_or("", |(_, args)| args)
+                );
+            }
+
+            for role in CPP_ROLES {
+                let unqualified = format!(":{role}:`");
+                let qualified = format!(":cpp:{role}:`");
+                let mut cursor = 0;
+                while let Some(offset) = qualified_line[cursor..].find(&unqualified) {
+                    let start = cursor + offset;
+                    let preceding = qualified_line[..start].chars().next_back();
+                    if preceding.is_some_and(|character| {
+                        character == ':' || character == '_' || character.is_ascii_alphanumeric()
+                    }) {
+                        cursor = start + 1;
+                        continue;
+                    }
+                    qualified_line.replace_range(start..start + unqualified.len(), &qualified);
+                    cursor = start + qualified.len();
+                }
+            }
+        }
+        changed |= qualified_line != *line;
+        output.push(qualified_line);
+    }
+
+    if has_cpp_default_domain {
+        changed |= expand_cpp_default_role_shorthands(&mut output);
+    }
+
+    changed.then(|| {
+        let mut rewritten = output.join("\n");
+        if source.ends_with('\n') {
+            rewritten.push('\n');
+        }
+        rewritten
+    })
+}
+
+fn cpp_default_domain_has_multiline_signatures(
+    lines: &[&str],
+    cpp_directives: &[&str],
+) -> bool {
+    let mut default_domain = "";
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        if let Some(argument) = trimmed.strip_prefix(".. default-domain::") {
+            default_domain = argument.trim();
+            continue;
+        }
+        if default_domain != "cpp" {
+            continue;
+        }
+        let indent = line.len() - trimmed.len();
+        let Some((directive, arguments)) = trimmed
+            .strip_prefix(".. ")
+            .and_then(|value| value.split_once("::"))
+        else {
+            continue;
+        };
+        if !cpp_directives.contains(&directive) || arguments.trim_end().ends_with('\\') {
+            continue;
+        }
+        let signature_indent = indent + ".. ".len() + directive.len() + ":: ".len();
+        if lines.get(index + 1).is_some_and(|next| {
+            let next_trimmed = next.trim_start();
+            !next_trimmed.is_empty() && next.len() - next_trimmed.len() >= signature_indent
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+fn expand_cpp_default_role_shorthands(lines: &mut [String]) -> bool {
+    const CPP_OBJECT_DIRECTIVES: &[&str] = &[
+        "alias",
+        "class",
+        "concept",
+        "enum",
+        "enum-class",
+        "enum-struct",
+        "enumerator",
+        "function",
+        "member",
+        "struct",
+        "type",
+        "union",
+        "var",
+    ];
+    const CPP_ROLES: &[&str] = &[
+        "any",
+        "class",
+        "concept",
+        "enum",
+        "enumerator",
+        "expr",
+        "func",
+        "function",
+        "member",
+        "struct",
+        "templateparam",
+        "texpr",
+        "type",
+        "union",
+        "var",
+    ];
+
+    fn expand_paragraph(lines: &mut [String], paragraph: &mut Vec<usize>) -> bool {
+        let target = paragraph.iter().find_map(|&index| {
+            crate::domains::scan::scan_xref_roles(&lines[index])
+                .into_iter()
+                .find(|xref| xref.domain == "cpp")
+                .map(|xref| xref.target)
+        });
+        let Some(target) = target else {
+            paragraph.clear();
+            return false;
+        };
+
+        let mut changed = false;
+        for &index in paragraph.iter() {
+            let line = &lines[index];
+            let role = line.trim();
+            if !CPP_ROLES.contains(&role) {
+                continue;
+            }
+            let indent = line.len() - line.trim_start().len();
+            lines[index] = format!(
+                "{}:cpp:{role}:`{target}`",
+                &line[..indent]
+            );
+            changed = true;
+        }
+        paragraph.clear();
+        changed
+    }
+
+    let source = lines.join("\n");
+    let scan_lines = strip_opaque_literal_blocks(&source);
+    let scan_lines = scan_lines.lines().collect::<Vec<_>>();
+    let mut object_indent = None;
+    let mut paragraph = Vec::new();
+    let mut changed = false;
+
+    for (index, scan_line) in scan_lines.iter().enumerate() {
+        let trimmed = scan_line.trim_start();
+        let indent = scan_line.len() - trimmed.len();
+        if trimmed.is_empty() {
+            changed |= expand_paragraph(lines, &mut paragraph);
+            continue;
+        }
+
+        if let Some(directive) = trimmed.strip_prefix(".. cpp:") {
+            changed |= expand_paragraph(lines, &mut paragraph);
+            let name = directive
+                .split_once("::")
+                .map_or(directive, |(name, _)| name);
+            if CPP_OBJECT_DIRECTIVES.contains(&name) {
+                object_indent = Some(indent);
+            } else if object_indent.is_some_and(|outer_indent| indent <= outer_indent) {
+                object_indent = None;
+            }
+            continue;
+        }
+
+        if object_indent.is_some_and(|outer_indent| indent > outer_indent) {
+            paragraph.push(index);
+        } else {
+            changed |= expand_paragraph(lines, &mut paragraph);
+            object_indent = None;
+        }
+    }
+    changed |= expand_paragraph(lines, &mut paragraph);
+    changed
 }
 
 fn expand_rst_literalincludes(source: &str, base_dir: &Path, encoding: &str) -> String {

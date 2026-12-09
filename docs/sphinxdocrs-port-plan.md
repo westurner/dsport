@@ -1202,7 +1202,7 @@ library tests plus all default integration/binary targets (including the then
 92 C/C++ integration tests). After expanding both fundamental-type matrices
 and the C++ type-definition, placeholder, nested-name, class-definition, and
 literal-expression matrices, `cargo test -p sphinxdocrs --test domains_c_cpp`
-passes all 98 C/C++
+passes all 99 C/C++
 integration tests. `cargo test -p docutilsrs` passes all
 library and integration targets, including 69 library tests and 88 parser
 integration tests.
@@ -1233,6 +1233,13 @@ The separate feature-gated parity target's latest recorded result is 95/106,
 with an unresolved role in `_modules/sphinx/directives.html` and snapshot
 assertions still to review. No snapshots were refreshed; H11 and the complete
 H3f grammar/parity gate remain open.
+`cpp_misuse_of_roles_warns_for_incompatible_target_types` ports
+`test_domain_cpp_build_misuse_of_roles` with the upstream
+`roles-targets-warn.rst` fixture and its 86-warning role/target matrix.
+Warnings are collected after C++ declarations are registered and before xref
+resolution; the fixture's default-domain directives and shorthand role lines
+are normalized without changing the existing multi-signature path. This
+closes that diagnostics case, not the broader H3f grammar or parity gates.
 
 **Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
 `test_domain_c_build_*`/`test_domain_c_parse_*` cases in

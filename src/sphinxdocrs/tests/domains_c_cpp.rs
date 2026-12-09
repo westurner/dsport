@@ -4346,6 +4346,70 @@ fn cpp_xref_consistency_fixture_matches_upstream_role_class_contracts() {
 }
 
 #[test]
+fn cpp_misuse_of_roles_warns_for_incompatible_target_types() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-cpp/roles-targets-warn.rst");
+    let (_src, _doctrees, mut env) = make_env_with_file("roles-targets-warn.rst", source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let warnings = env.take_domain_warnings();
+
+    let all_roles = [
+        "class",
+        "struct",
+        "union",
+        "func",
+        "member",
+        "var",
+        "type",
+        "concept",
+        "enum",
+        "enumerator",
+    ];
+    let allowed_roles = [
+        ("class", &["class", "struct", "type"][..]),
+        ("union", &["union", "type"][..]),
+        ("function", &["func", "type"][..]),
+        ("member", &["member", "var"][..]),
+        ("type", &["type"][..]),
+        ("concept", &["concept"][..]),
+        ("enum", &["type", "enum"][..]),
+        ("enumerator", &["enumerator"][..]),
+        ("functionParam", &["member", "var"][..]),
+        (
+            "templateParam",
+            &["class", "struct", "union", "member", "var", "type"][..],
+        ),
+    ];
+    let mut expected = Vec::new();
+    for (target_type, roles) in allowed_roles {
+        for role in all_roles {
+            if !roles.contains(&role) {
+                let count = if target_type == "templateParam" { 3 } else { 1 };
+                expected.extend(std::iter::repeat_n(
+                    format!("cpp:{role} targets a {target_type}"),
+                    count,
+                ));
+            }
+        }
+    }
+    let mut actual = warnings
+        .iter()
+        .filter_map(|warning| warning.split_once("WARNING:").map(|(_, message)| message))
+        .filter(|message| message.trim_start().starts_with("cpp:") && message.contains("targets a"))
+        .map(|message| {
+            message
+                .split_once('(')
+                .map_or(message, |(prefix, _)| prefix)
+                .trim()
+                .to_string()
+        })
+        .collect::<Vec<_>>();
+    expected.sort();
+    actual.sort();
+    assert_eq!(actual, expected, "{warnings:?}");
+}
+
+#[test]
 fn cpp_local_class_xref_and_domain_data_survive_persistence() {
     let source = ".. cpp:class:: Widget\n\nSee :cpp:class:`Widget`.\n";
     let (src, doctrees, mut env) = make_env(source);

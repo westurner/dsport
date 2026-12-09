@@ -349,6 +349,14 @@ pub struct ManOptions {
 
     #[arg(long = "text-references", num_args = 0..=1)]
     pub text_references: Option<String>,
+
+    /// Optional command/page name used in `.TH <TITLE> <SECTION>`.
+    #[arg(skip)]
+    pub title: Option<String>,
+
+    /// Optional section string used in `.TH <TITLE> <SECTION>` (defaults to `"1"`).
+    #[arg(skip)]
+    pub section: Option<String>,
 }
 
 #[derive(Args, Debug, Clone, Default)]

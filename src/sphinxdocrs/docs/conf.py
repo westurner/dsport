@@ -43,7 +43,7 @@ man_pages = [
     ('cli', 'sphinx-build-rs', 'Sphinx documentation builder', [author], 1),
     ('cli', 'sphinx-outline-rs', 'Sphinx graph outline and index search tool', [author], 1),
     ('cli', 'sphinxgrep', 'Conf-aware Sphinx search runner', [author], 1),
-    ('cli', 'sg', 'Short alias for sphinxgrep', [author], 1),
+    ('cli', 'sg', 'Short alias for sphinxgrep', [author], '1rs'),
 ]
 
 

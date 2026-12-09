@@ -72,6 +72,8 @@ impl ManpageBuilder {
         srcdir: &Path,
         env: &BuildEnvironment,
         docname: &str,
+        title: Option<&str>,
+        section: Option<&str>,
     ) -> Result<String, BuildError> {
         let tree = match env.get_and_resolve_doctree(docname) {
             Ok(tree) => tree,
@@ -86,7 +88,14 @@ impl ManpageBuilder {
                 docutilsrs::parse_rst_with_source(&source, docname)
             }
         };
-        Ok(manpage(&tree, &self.options, &self.common))
+        let mut opts = self.options.clone();
+        if let Some(t) = title {
+            opts.title = Some(t.to_string());
+        }
+        if let Some(s) = section {
+            opts.section = Some(s.to_string());
+        }
+        Ok(manpage(&tree, &opts, &self.common))
     }
 }
 
@@ -107,7 +116,11 @@ impl Builder for ManpageBuilder {
 
     fn build_doc(&self, docname: &str, source: &str, outdir: &Path) -> Result<(), BuildError> {
         let tree = parse_rst_with_source(source, docname);
-        let output = manpage(&tree, &self.options, &self.common);
+        let mut opts = self.options.clone();
+        if opts.title.is_none() {
+            opts.title = Some(docname.to_string());
+        }
+        let output = manpage(&tree, &opts, &self.common);
         let rel: PathBuf = docname.split('/').collect::<PathBuf>();
         let out_path = outdir.join(rel).with_extension("1");
         if let Some(parent) = out_path.parent() {
@@ -128,7 +141,8 @@ impl Builder for ManpageBuilder {
         if let Some(configured) = Self::configured_pages(env)? {
             let mut result = BuildResult::default();
             for (docname, name, section) in configured {
-                let output = self.render_document(srcdir, env, &docname)?;
+                let output =
+                    self.render_document(srcdir, env, &docname, Some(&name), Some(&section))?;
                 let rel: PathBuf = format!("{name}.{section}").split('/').collect();
                 let out_path = outdir.join(rel);
                 if let Some(parent) = out_path.parent() {
@@ -281,6 +295,8 @@ mod tests {
             .unwrap();
         assert_eq!(result.written, 1);
         assert!(out.path().join("tool.1").is_file());
+        let tool_man = std::fs::read_to_string(out.path().join("tool.1")).unwrap();
+        assert!(tool_man.starts_with(".TH TOOL 1\n"));
 
         let mut default_config = crate::config::SphinxConfig::new_defaults();
         default_config.set("project", ConfigVal::Str("Parity Matrix".into()));
@@ -329,5 +345,38 @@ mod tests {
             .build_all(src.path(), out.path(), &env)
             .unwrap();
         assert_eq!(result.written, 1);
+    }
+
+    #[test]
+    fn build_all_renders_tbl_tables_and_subsection_name() {
+        let src = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        std::fs::write(
+            src.path().join("cli.md"),
+            "# CLI\n\n| Flag | Meaning |\n| --- | --- |\n| `--no-sandbox` | Disable sandbox |\n",
+        )
+        .unwrap();
+        let mut config = man_pages_config(vec![valid_man_page("cli", "sg", "1rs")]);
+        config.set(
+            "source_suffix",
+            ConfigVal::Map(vec![(
+                ".md".to_string(),
+                ConfigVal::Str("myst".to_string()),
+            )]),
+        );
+        let project = crate::environment::EnvProject::new(src.path(), &[(".md", "myst")]);
+        let mut env = BuildEnvironment::new(config, project, src.path(), out.path());
+        env.find_files().unwrap();
+        let tree = env.parse_doc("cli").unwrap();
+        env.store_doctree("cli", &tree).unwrap();
+
+        let result = ManpageBuilder::new()
+            .build_all(src.path(), out.path(), &env)
+            .unwrap();
+        assert_eq!(result.written, 1);
+        let rendered = std::fs::read_to_string(out.path().join("sg.1rs")).unwrap();
+        assert!(rendered.starts_with("'\\\" t\n.TH SG 1rs\n"), "{rendered}");
+        assert!(rendered.contains(".TS\nbox;\n"));
+        assert!(rendered.contains(".TE\n"));
     }
 }

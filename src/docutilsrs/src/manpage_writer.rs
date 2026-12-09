@@ -44,30 +44,49 @@ fn schedule_children(node: &Node, depth: usize, tasks: &mut Vec<Task>) {
 
 pub fn manpage(
     tree: &Doctree,
-    _options: &crate::cli::ManOptions,
+    options: &crate::cli::ManOptions,
     _common: &crate::cli::CommonOptions,
 ) -> String {
-    let mut out = String::new();
+    let mut body = String::new();
     let root = tree.root();
-    let title = if let NodeKind::Document { title, .. } = &tree.node(root).kind {
+    let doc_title = if let NodeKind::Document { title, .. } = &tree.node(root).kind {
         title.clone()
     } else {
         String::new()
     };
-    let header_title = if title.is_empty() {
-        "UNTITLED".to_string()
+    let explicit_title = options
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let header_title = if let Some(t) = explicit_title {
+        t.to_uppercase()
+    } else if !doc_title.is_empty() {
+        doc_title.to_uppercase()
+    } else if let Some(first_heading) = find_first_title(tree, root) {
+        first_heading.to_uppercase()
     } else {
-        title.to_uppercase()
+        "UNTITLED".to_string()
     };
-    let _ = writeln!(out, ".TH {} 1", header_title);
+    let section = options
+        .section
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("1");
+    let _ = writeln!(body, ".TH {} {}", header_title, section);
+
+    let mut has_table = false;
     let mut tasks: Vec<Task> = Vec::new();
     for &c in tree.node(root).children.iter().rev() {
         tasks.push(Task::Enter(c, 0));
     }
     while let Some(task) = tasks.pop() {
         match task {
-            Task::Append(s) => out.push_str(&s),
-            Task::Enter(id, depth) => emit_enter(tree, id, depth, &mut out, &mut tasks),
+            Task::Append(s) => body.push_str(&s),
+            Task::Enter(id, depth) => {
+                emit_enter(tree, id, depth, &mut body, &mut tasks, &mut has_table);
+            }
             Task::EnterListItemChild(id, depth) => {
                 // Inside an `.IP`, the first paragraph should not
                 // introduce its own `.PP` (which resets indentation).
@@ -78,12 +97,45 @@ pub fn manpage(
                         tasks.push(Task::Enter(c, depth));
                     }
                 } else {
-                    emit_enter(tree, id, depth, &mut out, &mut tasks);
+                    emit_enter(tree, id, depth, &mut body, &mut tasks, &mut has_table);
                 }
             }
         }
     }
-    out
+    if has_table {
+        format!("'\\\" t\n{body}")
+    } else {
+        body
+    }
+}
+
+fn find_first_title(tree: &Doctree, root: NodeId) -> Option<String> {
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        let node = tree.node(id);
+        if matches!(node.kind, NodeKind::Title) {
+            let mut text = String::new();
+            collect_plain_text(tree, id, &mut text);
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        for &c in node.children.iter().rev() {
+            stack.push(c);
+        }
+    }
+    None
+}
+
+fn collect_plain_text(tree: &Doctree, id: NodeId, out: &mut String) {
+    let node = tree.node(id);
+    if let NodeKind::Text(s) = &node.kind {
+        out.push_str(s);
+    }
+    for &c in &node.children {
+        collect_plain_text(tree, c, out);
+    }
 }
 
 fn emit_enter(
@@ -92,6 +144,7 @@ fn emit_enter(
     section_depth: usize,
     out: &mut String,
     tasks: &mut Vec<Task>,
+    has_table: &mut bool,
 ) {
     let node = tree.node(id);
     match &node.kind {
@@ -104,7 +157,7 @@ fn emit_enter(
             schedule(node, section_depth, "\\fR", tasks);
         }
         NodeKind::Literal => {
-            out.push_str("\\fC");
+            out.push_str("\\fB");
             schedule(node, section_depth, "\\fR", tasks);
         }
         NodeKind::Abbreviation { .. }
@@ -297,7 +350,11 @@ fn emit_enter(
         }
         NodeKind::SubstitutionDefinition { .. } | NodeKind::Target { .. } => {}
         NodeKind::SubstitutionReference { refname } => out.push_str(&escape(refname)),
-        NodeKind::Table => schedule_children(node, section_depth, tasks),
+        NodeKind::Table => {
+            if emit_tbl_table(tree, id, section_depth, out) {
+                *has_table = true;
+            }
+        }
         NodeKind::Tgroup { .. } | NodeKind::Thead | NodeKind::Tbody => {
             schedule_children(node, section_depth, tasks)
         }
@@ -314,6 +371,147 @@ fn emit_enter(
             push_all(tasks, sub);
         }
     }
+}
+
+struct TableRowData {
+    is_header: bool,
+    cells: Vec<(String, usize)>,
+}
+
+fn collect_table_rows(
+    tree: &Doctree,
+    table_id: NodeId,
+    section_depth: usize,
+) -> Vec<TableRowData> {
+    let mut rows = Vec::new();
+    let mut stack = vec![(table_id, false)];
+    while let Some((id, in_thead)) = stack.pop() {
+        let node = tree.node(id);
+        match &node.kind {
+            NodeKind::Thead => {
+                for &c in node.children.iter().rev() {
+                    stack.push((c, true));
+                }
+            }
+            NodeKind::Row => {
+                let mut cells = Vec::with_capacity(node.children.len());
+                for &entry_id in &node.children {
+                    let rendered = render_cell_troff(tree, entry_id, section_depth);
+                    let mut plain = String::new();
+                    collect_plain_text(tree, entry_id, &mut plain);
+                    cells.push((rendered, plain.trim().chars().count()));
+                }
+                rows.push(TableRowData {
+                    is_header: in_thead,
+                    cells,
+                });
+            }
+            _ => {
+                for &c in node.children.iter().rev() {
+                    stack.push((c, in_thead));
+                }
+            }
+        }
+    }
+    rows
+}
+
+fn render_cell_troff(tree: &Doctree, entry_id: NodeId, section_depth: usize) -> String {
+    let mut raw = String::new();
+    let mut dummy_table = false;
+    let mut tasks = vec![Task::Enter(entry_id, section_depth)];
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Append(s) => raw.push_str(&s),
+            Task::Enter(id, depth) => {
+                emit_enter(tree, id, depth, &mut raw, &mut tasks, &mut dummy_table);
+            }
+            Task::EnterListItemChild(id, depth) => {
+                emit_enter(tree, id, depth, &mut raw, &mut tasks, &mut dummy_table);
+            }
+        }
+    }
+    let cleaned = raw.replace('\t', " ");
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return "\\ ".to_string();
+    }
+    let mut lines_out = Vec::new();
+    for line in trimmed.lines() {
+        let line_trimmed = line.trim_end();
+        if line_trimmed.starts_with('.') || line_trimmed.starts_with('\'') {
+            lines_out.push(format!("\\&{line_trimmed}"));
+        } else {
+            lines_out.push(line_trimmed.to_string());
+        }
+    }
+    lines_out.join("\n")
+}
+
+fn emit_tbl_table(
+    tree: &Doctree,
+    table_id: NodeId,
+    section_depth: usize,
+    out: &mut String,
+) -> bool {
+    let rows = collect_table_rows(tree, table_id, section_depth);
+    let ncols = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
+    if rows.is_empty() || ncols == 0 {
+        return false;
+    }
+
+    let mut col_max = vec![0usize; ncols];
+    for row in &rows {
+        for (idx, (_, len)) in row.cells.iter().enumerate() {
+            col_max[idx] = col_max[idx].max(*len);
+        }
+    }
+
+    let mut any_expand = false;
+    let mut col_specs = Vec::with_capacity(ncols);
+    for (idx, &max_len) in col_max.iter().enumerate() {
+        if max_len > 20 || (idx + 1 == ncols && !any_expand) {
+            any_expand = true;
+            col_specs.push("lx");
+        } else {
+            col_specs.push("l");
+        }
+    }
+
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(".PP\n.TS\nbox;\n");
+    out.push_str(&col_specs.join("|"));
+    out.push_str(".\n");
+
+    for (r_idx, row) in rows.iter().enumerate() {
+        for c_idx in 0..ncols {
+            if c_idx > 0 {
+                out.push('\t');
+            }
+            let cell_text = row
+                .cells
+                .get(c_idx)
+                .map(|(t, _)| t.as_str())
+                .unwrap_or("\\ ");
+            if row.is_header {
+                let _ = write!(out, "T{{\n.na\n\\fB{cell_text}\\fR\nT}}");
+            } else {
+                let _ = write!(out, "T{{\n.na\n{cell_text}\nT}}");
+            }
+        }
+        out.push('\n');
+        if r_idx + 1 < rows.len() {
+            if row.is_header && !rows[r_idx + 1].is_header {
+                out.push_str("=\n");
+            } else {
+                out.push_str("_\n");
+            }
+        }
+    }
+    out.push_str(".TE\n");
+    true
 }
 
 fn escape(s: &str) -> String {

@@ -33,7 +33,7 @@ sphinx-build-rs diff [SOURCE_DIR] [OPTIONS]
 | --- | --- |
 | `-b, --builder <BUILDER>` | Select builder (`html`, `singlehtml`, `dirhtml`, `text`, `gettext`, `changes`, `latex`, `man`, `texinfo`, `xml`, `pseudoxml`, `json`, `epub`, `linkcheck`) |
 | `-M <TARGET>` | Run Sphinx make-mode target (`html`, `latex`, `clean`, `help`, etc.) |
-| `-j, --jobs <N|auto>` | Number of parallel worker threads |
+| `-j, --jobs <N\|auto>` | Number of parallel worker threads |
 | `-a, --write-all`, `-E, --fresh-env` | Rebuild every document or discard cached environment |
 | `-d, --doctree-dir <DIR>`, `-c, --conf-dir <DIR>`, `-C, --isolated` | Override doctrees directory, `conf.py` directory, or disable config |
 | `-D <k=v>`, `-A <k=v>`, `-t, --tag <TAG>`, `-n, --nitpicky` | Config/HTML overrides, build tags, and nitpicky warnings |
@@ -42,7 +42,7 @@ sphinx-build-rs diff [SOURCE_DIR] [OPTIONS]
 | `--scan-requirements` | Inspect `conf.py` for required packages and exit |
 | `--error-db <SQLITE_FILE>` | Persist diagnostics into SQLite (`sqlite-error-db` feature) |
 | `--use-python-impl` | Delegate to Python `sphinx.cmd.build` |
-| `diff [SOURCE_DIR]` | Compare current sources against `environment.json` (`--count`, `--stat`, `--diff`, `--hashes all|changed`, `--read-diff`, `--output`) |
+| `diff [SOURCE_DIR]` | Compare sources against `environment.json` (`--count`, `--stat`, `--diff`, `--hashes all\|changed`, `--read-diff`, `--output`) |
 
 ## `sphinx-outline-rs`
 
@@ -56,10 +56,10 @@ sphinx-outline-rs docindex [ARGS...]   # requires `--features docindex-search`
 
 | Option / Subcommand | Description |
 | --- | --- |
-| `--kind <all|doctrees|autodoc|apidoc|lsp>` | Select outline graph(s) to emit (default `all`) |
-| `-f, --format <tree|grep|rg|json|yaml|yml|markdown|rst>` | Output format (inferred from `-o` extension if omitted) |
+| `--kind <all\|doctrees\|autodoc\|apidoc\|lsp>` | Select outline graph(s) to emit (default `all`) |
+| `-f, --format <tree\|grep\|rg\|json\|yaml\|yml\|markdown\|rst>` | Output format (inferred from `-o` extension if omitted) |
 | `--srcdir <DIR>`, `--doctreedir <DIR>`, `--source-root <DIR>` | Override documentation, doctree, or source roots |
-| `--language <auto|python|rust|lean>` | Restrict source language discovery |
+| `--language <auto\|python\|rust\|lean>` | Restrict source language discovery |
 | `--max-depth <N>`, `--filter <SUBSTR>` | Depth limit and case-insensitive substring filter |
 | `--include-hidden`, `--include-private` | Include `:hidden:` toctrees and private symbols |
 | `-o, --output <PATH>`, `-q, --quiet` | Write report to disk and optionally suppress stdout |
@@ -86,8 +86,8 @@ sg {grep|ripgrep|rg|searchindex|docindex} [OPTIONS] [--] [TOOL_ARGS...]
 | --- | --- | --- |
 | `-c, --conf <PATH>` | auto-detect | Path to Sphinx `conf.py` (reads `exclude_patterns`, `html_static_path`, `html_downloads_path` / `downloads_path` / `download_dir`, `language`, `docindex_artifact_path`) |
 | `--srcdir <DIR>`, `--doctreedir <DIR>` | `.` / `conf.py` dir | Sphinx documentation source and doctree roots |
-| `--sandbox <auto|mxc|ai-sandbox|off>`, `--no-sandbox` | `auto` (on) | Run `grep`/`rg` inside an isolated sandbox (network denied, read-only paths, allowlisted env; disable with `--no-sandbox`, `SPHINXDOCRS_SANDBOXING=off`, or `--no-default-features`) |
-| `--sandbox-containment <process|bubblewrap|seatbelt>`, `--sandbox-read-only-root <PATH>`, `--sandbox-env <KEY=VALUE>`, `--sandbox-timeout <MS>` | `process` / `30000` | Configure sandbox containment, extra read-only paths, allowlisted environment entries, and timeout |
+| `--sandbox <auto\|mxc\|ai-sandbox\|off>`, `--no-sandbox` | `auto` (on) | Run `grep`/`rg` inside an isolated sandbox (network denied, read-only paths, allowlisted env; disable with `--no-sandbox`, `SPHINXDOCRS_SANDBOXING=off`, or `--no-default-features`) |
+| `--sandbox-containment <process\|bubblewrap\|seatbelt>`, `--sandbox-read-only-root <PATH>`, `--sandbox-env <KEY=VALUE>`, `--sandbox-timeout <MS>` | `process` / `30000` | Configure sandbox containment, extra read-only paths, allowlisted environment entries, and timeout |
 | `--search-index`, `--index <PATH>`, `--language <LANG>`, `--limit <N>` | off / auto-detect | Search `searchindex.js` / `searchindex.json` if present (or via `searchindex` subcommand) |
 | `--docindex`, `--docindex-path <PATH>`, `--docindex-type <TYPE>` | off / auto-detect | Search `_static/docindex.json` via `docindexrs` (requires `--features docindex-search` / `docindexrs`) |
 | `--json` | off | Emit JSON matches on `searchindex` / `docindex` subcommands |

@@ -1,12 +1,26 @@
-# Sphinxdocrs Command-Line Tools
+# Sphinxdocrs CLI Reference
 
-`sphinxdocrs` provides native Rust CLI entry points alongside optional Python
-Sphinx fallbacks.
+Build these docs with the `sphinxdocrs` Makefile builder:
+
+```console
+make -C src/sphinxdocrs/docs html
+```
+
+## Overview
+
+| Command | Purpose |
+| --- | --- |
+| `sphinx-build-rs` | Build Sphinx projects natively or via `-M` make mode |
+| `sphinx-outline-rs` | Dump or diff doctree, autodoc/apidoc, and LSP symbol graphs |
+| `sphinxgrep` / `sg` | Search docs via `grep` or `ripgrep` with `conf.py` exclusions |
+| `sphinx-quickstart-rs` | Scaffold a new Sphinx project (`conf.py`, `Makefile`, `index`) |
+| `sphinx-apidoc-rs` | Generate API stub pages for Python, Rust, or Lean 4 |
+| `sphinx-autodoc-rs` | Render Rust or Lean 4 source documentation as RST |
+| `sphinx-autogen-rs` | Expand `.. autosummary::` tables into stub `.rst` pages |
+| `sphinx-errors-rs` | Import and review Sphinx diagnostics in SQLite |
+| `sphinx-source-status` | Inspect source-docs manifest, embedded LSP, and parity reports |
 
 ## `sphinx-build-rs`
-
-Build Sphinx documentation projects natively in Rust (with Python fallback for
-non-native builders or `--use-python-impl`).
 
 ```text
 sphinx-build-rs [OPTIONS] SOURCEDIR OUTPUTDIR [FILENAMES...]
@@ -14,59 +28,41 @@ sphinx-build-rs -M TARGET SOURCEDIR OUTPUTDIR [OPTIONS...]
 sphinx-build-rs diff [SOURCE_DIR] [OPTIONS]
 ```
 
-Key options:
-
-- `-b, --builder <BUILDER>`: builder name (`html`, `singlehtml`, `dirhtml`,
-  `text`, `gettext`, `changes`, `latex`, `man`, `texinfo`, `xml`, `pseudoxml`,
-  `json`, `epub`, `linkcheck`, etc.)
-- `-j, --jobs <N|auto>`: worker count
-- `-a, --write-all` / `-E, --fresh-env`: rebuild all files or discard cached environment
-- `-d, --doctree-dir <DIR>`, `-c, --conf-dir <DIR>`, `-C, --isolated`
-- `-D <setting=value>`, `-A <name=value>`, `-t, --tag <TAG>`, `-n, --nitpicky`
-- `-v`, `-q`, `-Q, --silent`, `-w, --warning-file <FILE>`, `-W, --fail-on-warning`
-- `--stat`, `--diff`, `--diff-output <FILE>`: capture before/after output diffs
-  and write `.sphinxdocrs-last.diff`
-- `--scan-requirements`: inspect `conf.py` for required packages and exit
-- `--error-db <SQLITE_FILE>`: record build diagnostics (requires `sqlite-error-db` feature)
-- `--use-python-impl`: delegate to Python `sphinx.cmd.build`
-
-`diff` subcommand options:
-
-- `--source-dir <PATH>`, `--build-dir <PATH>` (default `_build`), `-b <BUILDER>`, `-d <DOCTREE_DIR>`
-- `--count`: print outdated source count
-- `--stat`: print Git-style `diffstat`
-- `--diff` / `--unified-diff`: print unified diffs against saved `_sources` copies
-- `--hashes all|changed`: print SHA-256 digests
-- `--read-diff <PATCH>`: inspect a saved `.diff` patch file
-- `--output <FILE>`: write report to disk while printing to stdout
+| Option / Subcommand | Description |
+| --- | --- |
+| `-b, --builder <BUILDER>` | Select builder (`html`, `singlehtml`, `dirhtml`, `text`, `gettext`, `changes`, `latex`, `man`, `texinfo`, `xml`, `pseudoxml`, `json`, `epub`, `linkcheck`) |
+| `-M <TARGET>` | Run Sphinx make-mode target (`html`, `latex`, `clean`, `help`, etc.) |
+| `-j, --jobs <N|auto>` | Number of parallel worker threads |
+| `-a, --write-all`, `-E, --fresh-env` | Rebuild every document or discard cached environment |
+| `-d, --doctree-dir <DIR>`, `-c, --conf-dir <DIR>`, `-C, --isolated` | Override doctrees directory, `conf.py` directory, or disable config |
+| `-D <k=v>`, `-A <k=v>`, `-t, --tag <TAG>`, `-n, --nitpicky` | Config/HTML overrides, build tags, and nitpicky warnings |
+| `-v`, `-q`, `-Q, --silent`, `-w, --warning-file <FILE>`, `-W` | Verbosity, quiet modes, warning log file, and warnings-as-errors |
+| `--stat`, `--diff`, `--diff-output <FILE>` | Capture before/after build diffstat and unified diff (`.sphinxdocrs-last.diff`) |
+| `--scan-requirements` | Inspect `conf.py` for required packages and exit |
+| `--error-db <SQLITE_FILE>` | Persist diagnostics into SQLite (`sqlite-error-db` feature) |
+| `--use-python-impl` | Delegate to Python `sphinx.cmd.build` |
+| `diff [SOURCE_DIR]` | Compare current sources against `environment.json` (`--count`, `--stat`, `--diff`, `--hashes all|changed`, `--read-diff`, `--output`) |
 
 ## `sphinx-outline-rs`
-
-Dump graph outlines for Sphinx doctree filenames, autodoc/apidoc source
-hierarchies, and LSP `DocumentSymbol` trees, diff against prior builds, or
-pass through to `sphinxgrep`.
 
 ```text
 sphinx-outline-rs [PATH] [OPTIONS]
 sphinx-outline-rs diff [PATH] [OPTIONS]
-sphinx-outline-rs {sg|rg|grep} [PASSTHROUGH_ARGS...]
+sphinx-outline-rs {sg|rg|grep} [ARGS...]
 ```
 
-Key options:
-
-- `--kind <all|doctrees|autodoc|apidoc|lsp>` (default `all`)
-- `-f, --format <tree|grep|rg|json|yaml|yml|markdown|rst>` (default `tree`;
-  auto-inferred from `--output` extension when omitted)
-- `--srcdir <DIR>`, `--doctreedir <DIR>`, `--source-root <DIR>`
-- `--language <auto|python|rust|lean>`
-- `--max-depth <N>`, `--filter <SUBSTR>`, `--include-hidden`, `--include-private`
-- `-o, --output <PATH>`, `-q, --quiet`
-- `--diff`, `--stat`: compare the current outline against `<doctreedir>/.sphinxdocrs-outline.json`
-  (when saved via `--save-baseline` or `--baseline`) or reconstructed from
-  `<doctreedir>/environment.json`
-- `--baseline <PATH>`, `--save-baseline`
-- `--lsp-server <BIN>`, `--lsp-arg <ARG>`, `--lsp-sandbox <off|trusted-local|protected-lsp>`,
-  `--lsp-timeout <MS>`, `--lsp-read-only-root <PATH>`, `--lsp-sandbox-env <K=V>`
+| Option / Subcommand | Description |
+| --- | --- |
+| `--kind <all|doctrees|autodoc|apidoc|lsp>` | Select outline graph(s) to emit (default `all`) |
+| `-f, --format <tree|grep|rg|json|yaml|yml|markdown|rst>` | Output format (inferred from `-o` extension if omitted) |
+| `--srcdir <DIR>`, `--doctreedir <DIR>`, `--source-root <DIR>` | Override documentation, doctree, or source roots |
+| `--language <auto|python|rust|lean>` | Restrict source language discovery |
+| `--max-depth <N>`, `--filter <SUBSTR>` | Depth limit and case-insensitive substring filter |
+| `--include-hidden`, `--include-private` | Include `:hidden:` toctrees and private symbols |
+| `-o, --output <PATH>`, `-q, --quiet` | Write report to disk and optionally suppress stdout |
+| `--diff`, `--stat`, `--baseline <PATH>`, `--save-baseline` | Diff current outline against `.sphinxdocrs-outline.json` or `<doctreedir>/environment.json` |
+| `--lsp-server`, `--lsp-arg`, `--lsp-sandbox`, `--lsp-timeout`, `--lsp-read-only-root`, `--lsp-sandbox-env` | Query a live external LSP server for `textDocument/documentSymbol` trees |
+| `sg`, `rg`, `grep` | Pass arguments directly to `sphinxgrep` |
 
 Sphinx directives: `.. outline::`, `.. sphinx-outline::`, and `.. graph-outline::`
 with `:kind:`, `:format:`, `:source:`, `:doctrees:`, `:language:`, `:depth:`,
@@ -74,30 +70,25 @@ with `:kind:`, `:format:`, `:source:`, `:doctrees:`, `:language:`, `:depth:`,
 
 ## `sphinxgrep` and `sg`
 
-Search Sphinx documentation with `conf.py` exclusions (`exclude_patterns`,
-`html_static_path`), passing arguments through to `grep` or `ripgrep` (`rg`).
-Errors if the underlying search tool is not installed.
-
 ```text
 sphinxgrep {grep|ripgrep|rg} [OPTIONS] [--] [TOOL_ARGS...]
 sg {grep|ripgrep|rg} [OPTIONS] [--] [TOOL_ARGS...]
 ```
 
-Key options:
-
-- `-c, --conf <PATH>`: path to `conf.py` (auto-detected if omitted)
-- `--srcdir <DIR>`: Sphinx documentation source root
-- `--include-static` / `--exclude-static` (default: exclude `_static` and `html_static_path`)
-- `--include-build` / `--exclude-build` (default: exclude `_build`)
-- `--include-drafts` / `--exclude-drafts` (default: exclude `drafts`/`_drafts`,
-  overriding `conf.py` `exclude_patterns` when `--include-drafts` is set)
-- `--save <RST_FILE>`, `--overwrite`, `--header-rows <N>`: save a `.. sphinxgrep::`
-  directive with an RST grid table header, `N` preview rows, and a `...`
-  continuation row replaced during Sphinx builds
+| Option | Default | Description |
+| --- | --- | --- |
+| `-c, --conf <PATH>` | auto-detect | Path to Sphinx `conf.py` (reads `exclude_patterns`, `html_static_path`, `html_downloads_path` / `downloads_path` / `download_dir`) |
+| `--srcdir <DIR>` | `.` / `conf.py` dir | Sphinx documentation source root |
+| `--include-static` / `--exclude-static` | exclude | Control `_static` and `html_static_path` inclusion |
+| `--include-build` / `--exclude-build` | exclude | Control `_build` inclusion |
+| `--include-drafts` / `--exclude-drafts` | exclude | Control `drafts`/`_drafts` inclusion (overrides `conf.py` drafts exclusions) |
+| `--include-downloads` / `--exclude-downloads` | exclude | Control `_downloads` and `conf.py` downloads path inclusion |
+| `--save <RST_FILE>`, `--overwrite`, `--header-rows <N>` | off / `1` | Write a `.. sphinxgrep::` directive with an RST grid table header, `N` rows, and a `...` continuation row |
 
 Sphinx directives: `.. sphinxgrep:: <pattern>` and `.. sg:: <pattern>` with
 `:tool:`, `:format: table|text` (or `:table:`), `:conf:`, `:path:`,
-`:include-static:`, `:include-build:`, `:include-drafts:`, `:args:`, and `:limit:`.
+`:include-static:`, `:include-build:`, `:include-drafts:`, `:include-downloads:`,
+`:args:`, and `:limit:`.
 
 ## `sphinx-quickstart-rs`
 

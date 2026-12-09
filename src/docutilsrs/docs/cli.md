@@ -1,40 +1,35 @@
-# Docutilsrs Command-Line Tools
+# Docutilsrs CLI Reference
 
-`docutilsrs` builds standalone Docutils-compatible command-line tools for
-converting reStructuredText documents.
+Build these docs with the `sphinxdocrs` Makefile builder:
 
-## Native Rust Front Ends
+```console
+make -C src/docutilsrs/docs html
+```
 
-Each native tool accepts a standalone reStructuredText source file and writes
-output to a destination path or stdout:
+## Binaries
 
-- `rst2html5-rs`: convert RST to HTML5 (`docutilsrs::html5`)
-- `rst2latex-rs`: convert RST to LaTeX (`docutilsrs::latex`)
-- `rst2man-rs`: convert RST to troff/groff man pages (`docutilsrs::manpage`)
-- `rst2odt-rs`: convert RST to OpenDocument Text `.odt` (`docutilsrs::odt`)
-- `rst2pseudoxml-rs`: convert RST to Docutils pseudo-XML (`docutilsrs::pseudo_xml`)
+| Binary | Backend | Purpose |
+| --- | --- | --- |
+| `rst2html5-rs` | Native Rust (`docutilsrs::html5`) | Render RST to HTML5 |
+| `rst2latex-rs` | Native Rust (`docutilsrs::latex`) | Render RST to LaTeX |
+| `rst2man-rs` | Native Rust (`docutilsrs::manpage`) | Render RST to man pages |
+| `rst2odt-rs` | Native Rust (`docutilsrs::odt`) | Render RST to OpenDocument Text `.odt` |
+| `rst2pseudoxml-rs` | Native Rust (`docutilsrs::pseudo_xml`) | Render RST to Docutils pseudo-XML |
+| `docutils-rs` | Python fallback (`docutils.__main__`) | Generic Docutils front end |
+| `rst2html-rs` | Python fallback (`docutils.core.rst2html`) | HTML4 front end |
+| `rst2html4-rs` | Python fallback (`docutils.core.rst2html4`) | HTML4 front end |
+| `rst2s5-rs` | Python fallback (`docutils.core.rst2s5`) | S5 slideshow front end |
+| `rst2xetex-rs` | Python fallback (`docutils.core.rst2xetex`) | XeTeX front end |
 
-Common invocation:
+## Usage
 
 ```text
 <tool> [OPTIONS] [SOURCE] [DESTINATION]
 ```
 
-Key options across native front ends:
-
-- `-v, --verbose` / `-q, --quiet`
-- `--py [PYTHON_BIN_PATH]`: delegate to Python Docutils instead of the Rust API
-- `--generate-completion <SHELL>`: emit shell completions
-- Standard Docutils common and writer-specific flags (`--output-encoding`,
-  `--input-encoding`, `--halt`, `--report`, `--config`, `--no-doc-title`, etc.)
-
-## Python-Bridged Front Ends
-
-The following binaries currently forward arguments directly to Python
-`docutils`:
-
-- `docutils-rs` (`python -m docutils.__main__`)
-- `rst2html-rs` (`docutils.core.rst2html`)
-- `rst2html4-rs` (`docutils.core.rst2html4`)
-- `rst2s5-rs` (`docutils.core.rst2s5`)
-- `rst2xetex-rs` (`docutils.core.rst2xetex`)
+| Option | Applies to | Description |
+| --- | --- | --- |
+| `-v, --verbose`, `-q, --quiet` | Native tools | Control diagnostic verbosity |
+| `--py [PYTHON_BIN_PATH]` | Native tools | Delegate execution to Python Docutils |
+| `--generate-completion <SHELL>` | Native tools | Emit shell completion script |
+| `--input-encoding`, `--output-encoding`, `--halt`, `--report`, `--config`, `--no-doc-title` | Native tools | Standard Docutils common and writer options |

@@ -83,9 +83,10 @@ pub struct GrepCommandConfig {
     pub tool: SearchTool,
     pub conf: Option<PathBuf>,
     pub srcdir: Option<PathBuf>,
-    pub include_static: bool,
     pub include_build: bool,
+    pub include_downloads: bool,
     pub include_drafts: bool,
+    pub include_static: bool,
     pub passthrough_args: Vec<String>,
     pub executable_override: Option<PathBuf>,
     /// Force machine-parseable `file:line:text` flags (used by `--save` and directives).
@@ -101,6 +102,7 @@ impl Default for GrepCommandConfig {
             include_static: false,
             include_build: false,
             include_drafts: false,
+            include_downloads: false,
             passthrough_args: Vec::new(),
             executable_override: None,
             machine_format: false,
@@ -182,6 +184,7 @@ struct ConfContext {
     srcdir: PathBuf,
     exclude_patterns: Vec<String>,
     static_dirs: Vec<String>,
+    download_dirs: Vec<String>,
 }
 
 fn load_conf_context(cfg: &GrepCommandConfig) -> Result<ConfContext, GrepError> {
@@ -240,6 +243,7 @@ fn load_conf_context(cfg: &GrepCommandConfig) -> Result<ConfContext, GrepError> 
 
     let mut exclude_patterns = Vec::new();
     let mut static_dirs = vec!["_static".to_string()];
+    let mut download_dirs = vec!["_downloads".to_string()];
 
     if let Some(conf) = conf_path.as_ref()
         && let Ok(raw) = raw_config_from_conf_py(conf)
@@ -258,6 +262,32 @@ fn load_conf_context(cfg: &GrepCommandConfig) -> Result<ConfContext, GrepError> 
                 }
             }
         }
+        for key in ["html_downloads_path", "downloads_path", "download_dir"] {
+            if let Some(val) = sphinx_cfg
+                .get(key)
+                .or_else(|| sphinx_cfg.raw_config().get(key).cloned())
+            {
+                if let Some(paths) = val.as_list() {
+                    for item in paths {
+                        if let Some(s) = item.as_str() {
+                            let clean = s.trim().trim_matches('/');
+                            if !clean.is_empty()
+                                && !download_dirs.iter().any(|existing| existing == clean)
+                            {
+                                download_dirs.push(clean.to_string());
+                            }
+                        }
+                    }
+                } else if let Some(s) = val.as_str() {
+                    let clean = s.trim().trim_matches('/');
+                    if !clean.is_empty()
+                        && !download_dirs.iter().any(|existing| existing == clean)
+                    {
+                        download_dirs.push(clean.to_string());
+                    }
+                }
+            }
+        }
     }
 
     Ok(ConfContext {
@@ -265,6 +295,7 @@ fn load_conf_context(cfg: &GrepCommandConfig) -> Result<ConfContext, GrepError> 
         srcdir,
         exclude_patterns,
         static_dirs,
+        download_dirs,
     })
 }
 
@@ -311,6 +342,14 @@ pub fn build_tool_args(cfg: &GrepCommandConfig) -> Result<(PathBuf, Vec<String>)
                     args.push(format!("!**/{dir}/**"));
                 }
             }
+            if !cfg.include_downloads {
+                for dir in &ctx.download_dirs {
+                    args.push("--glob".into());
+                    args.push(format!("!{dir}"));
+                    args.push("--glob".into());
+                    args.push(format!("!**/{dir}/**"));
+                }
+            }
             if !cfg.include_drafts {
                 for dir in ["drafts", "_drafts"] {
                     args.push("--glob".into());
@@ -331,6 +370,13 @@ pub fn build_tool_args(cfg: &GrepCommandConfig) -> Result<(PathBuf, Vec<String>)
                     .static_dirs
                     .iter()
                     .any(|s| clean == s || clean.starts_with(&format!("{s}/")))
+                {
+                    continue;
+                }
+                if ctx
+                    .download_dirs
+                    .iter()
+                    .any(|d| clean == d || clean.starts_with(&format!("{d}/")))
                 {
                     continue;
                 }
@@ -378,6 +424,11 @@ pub fn build_tool_args(cfg: &GrepCommandConfig) -> Result<(PathBuf, Vec<String>)
                     args.push(format!("--exclude-dir={dir}"));
                 }
             }
+            if !cfg.include_downloads {
+                for dir in &ctx.download_dirs {
+                    args.push(format!("--exclude-dir={dir}"));
+                }
+            }
             if !cfg.include_drafts {
                 for dir in ["drafts", "_drafts"] {
                     args.push(format!("--exclude-dir={dir}"));
@@ -390,6 +441,7 @@ pub fn build_tool_args(cfg: &GrepCommandConfig) -> Result<(PathBuf, Vec<String>)
                     || clean == "drafts"
                     || clean == "_drafts"
                     || ctx.static_dirs.iter().any(|s| s == clean)
+                    || ctx.download_dirs.iter().any(|d| d == clean)
                 {
                     continue;
                 }
@@ -596,6 +648,7 @@ pub struct SaveDirectiveSpec<'a> {
     pub include_static: bool,
     pub include_build: bool,
     pub include_drafts: bool,
+    pub include_downloads: bool,
     pub extra_args: &'a [String],
     pub header_rows: usize,
     pub matches: &'a [GrepMatch],
@@ -622,6 +675,9 @@ pub fn format_saved_directive(spec: &SaveDirectiveSpec<'_>) -> String {
     }
     if spec.include_drafts {
         out.push_str("   :include-drafts:\n");
+    }
+    if spec.include_downloads {
+        out.push_str("   :include-downloads:\n");
     }
     if !spec.extra_args.is_empty() {
         out.push_str(&format!("   :args: {}\n", spec.extra_args.join(" ")));
@@ -800,6 +856,12 @@ struct ToolArgs {
     /// Exclude drafts / _drafts directories (default).
     #[arg(long = "exclude-drafts")]
     exclude_drafts: bool,
+    /// Include _downloads (and conf.py downloads path) directories in search.
+    #[arg(long = "include-downloads", conflicts_with = "exclude_downloads")]
+    include_downloads: bool,
+    /// Exclude _downloads (and conf.py downloads path) directories (default).
+    #[arg(long = "exclude-downloads")]
+    exclude_downloads: bool,
     /// Save a `.. sphinxgrep::` directive block with table header + N rows + continuation row to FILE.
     #[arg(long = "save", value_name = "RST_FILE")]
     save: Option<PathBuf>,
@@ -849,6 +911,7 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
         include_static: tool_args.include_static && !tool_args.exclude_static,
         include_build: tool_args.include_build && !tool_args.exclude_build,
         include_drafts: tool_args.include_drafts && !tool_args.exclude_drafts,
+        include_downloads: tool_args.include_downloads && !tool_args.exclude_downloads,
         passthrough_args: tool_args.passthrough.clone(),
         executable_override: None,
         machine_format: save_mode,
@@ -889,6 +952,7 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
             include_static: cfg.include_static,
             include_build: cfg.include_build,
             include_drafts: cfg.include_drafts,
+            include_downloads: cfg.include_downloads,
             extra_args: &extra_args,
             header_rows: tool_args.header_rows,
             matches: &exec.matches,

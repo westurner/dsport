@@ -2882,9 +2882,10 @@ impl BuildEnvironment {
                 let mut format_opt: Option<crate::grep::GrepDirectiveFormat> = None;
                 let mut conf_opt: Option<String> = None;
                 let mut path_opt: Option<String> = None;
-                let mut include_static = false;
                 let mut include_build = false;
+                let mut include_downloads = false;
                 let mut include_drafts = false;
+                let mut include_static = false;
                 let mut extra_args: Vec<String> = Vec::new();
                 let mut limit_opt: Option<usize> = None;
                 let mut body_has_table = false;
@@ -2920,18 +2921,22 @@ impl BuildEnvironment {
                             conf_opt = Some(rest.trim().to_string());
                         } else if let Some(rest) = opt_line.strip_prefix(":path:") {
                             path_opt = Some(rest.trim().to_string());
-                        } else if opt_line == ":include-static:" {
-                            include_static = true;
-                        } else if opt_line == ":exclude-static:" {
-                            include_static = false;
                         } else if opt_line == ":include-build:" {
                             include_build = true;
                         } else if opt_line == ":exclude-build:" {
                             include_build = false;
+                        } else if opt_line == ":include-downloads:" {
+                            include_downloads = true;
+                        } else if opt_line == ":exclude-downloads:" {
+                            include_downloads = false;
                         } else if opt_line == ":include-drafts:" {
                             include_drafts = true;
                         } else if opt_line == ":exclude-drafts:" {
                             include_drafts = false;
+                        } else if opt_line == ":include-static:" {
+                            include_static = true;
+                        } else if opt_line == ":exclude-static:" {
+                            include_static = false;
                         } else if let Some(rest) = opt_line.strip_prefix(":args:") {
                             extra_args.extend(rest.split_whitespace().map(str::to_string));
                         } else if let Some(rest) = opt_line.strip_prefix(":limit:") {
@@ -2999,9 +3004,10 @@ impl BuildEnvironment {
                     tool,
                     conf: conf_path,
                     srcdir: Some(self.srcdir.clone()),
-                    include_static,
                     include_build,
+                    include_downloads,
                     include_drafts,
+                    include_static,
                     passthrough_args: passthrough,
                     executable_override: None,
                     machine_format: true,
@@ -3105,14 +3111,14 @@ impl BuildEnvironment {
     fn note_domain_data(&mut self, docname: &str, source: &str) {
         use crate::domains::Domain as _;
 
-        self.std_domain.clear_doc(docname);
-        self.rst_domain.clear_doc(docname);
-        self.py_domain.clear_doc(docname);
-        self.js_domain.clear_doc(docname);
         self.c_domain.clear_doc(docname);
         self.cpp_domain.clear_doc(docname);
-        self.rust_domain.clear_doc(docname);
+        self.js_domain.clear_doc(docname);
         self.lean_domain.clear_doc(docname);
+        self.py_domain.clear_doc(docname);
+        self.rst_domain.clear_doc(docname);
+        self.rust_domain.clear_doc(docname);
+        self.std_domain.clear_doc(docname);
         self.source_snapshots.remove(docname);
 
         for (name, sectionname) in scan::scan_labels(source) {
@@ -3214,26 +3220,26 @@ impl BuildEnvironment {
         for entry in self.std_domain.get_objects() {
             out.push(("std".to_string(), entry));
         }
-        for entry in self.rst_domain.get_objects() {
-            out.push(("rst".to_string(), entry));
-        }
-        for entry in self.py_domain.get_objects() {
-            out.push(("py".to_string(), entry));
-        }
-        for entry in self.js_domain.get_objects() {
-            out.push(("js".to_string(), entry));
-        }
         for entry in self.c_domain.get_objects() {
             out.push(("c".to_string(), entry));
         }
         for entry in self.cpp_domain.get_objects() {
             out.push(("cpp".to_string(), entry));
         }
-        for entry in self.rust_domain.get_objects() {
-            out.push(("rust".to_string(), entry));
+        for entry in self.js_domain.get_objects() {
+            out.push(("js".to_string(), entry));
         }
         for entry in self.lean_domain.get_objects() {
             out.push(("lean".to_string(), entry));
+        }
+        for entry in self.py_domain.get_objects() {
+            out.push(("py".to_string(), entry));
+        }
+        for entry in self.rst_domain.get_objects() {
+            out.push(("rst".to_string(), entry));
+        }
+        for entry in self.rust_domain.get_objects() {
+            out.push(("rust".to_string(), entry));
         }
         out
     }
@@ -3259,10 +3265,6 @@ impl BuildEnvironment {
             .iter()
             .map(|xref| {
                 let resolved = match xref.domain.as_str() {
-                    "rst" => {
-                        self.rst_domain
-                            .resolve_xref(self, docname, &xref.reftype, &xref.target)
-                    }
                     "std" if xref.reftype == "any" => self
                         .c_domain
                         .resolve_xref(self, docname, &xref.reftype, &xref.target)
@@ -3289,12 +3291,6 @@ impl BuildEnvironment {
                         &xref.target,
                         xref.explicit_title.is_some(),
                     ),
-                    "py" => self
-                        .py_domain
-                        .resolve_xref(self, docname, &xref.reftype, &xref.target),
-                    "js" => self
-                        .js_domain
-                        .resolve_xref(self, docname, &xref.reftype, &xref.target),
                     "c" => self
                         .c_domain
                         .resolve_xref(self, docname, &xref.reftype, &xref.target),
@@ -3302,12 +3298,22 @@ impl BuildEnvironment {
                         self.cpp_domain
                             .resolve_xref(self, docname, &xref.reftype, &xref.target)
                     }
-                    "rust" => {
-                        self.rust_domain
-                            .resolve_xref(self, docname, &xref.reftype, &xref.target)
-                    }
+                    "js" => self
+                        .js_domain
+                        .resolve_xref(self, docname, &xref.reftype, &xref.target),
                     "lean" => {
                         self.lean_domain
+                            .resolve_xref(self, docname, &xref.reftype, &xref.target)
+                    }
+                    "py" => self
+                        .py_domain
+                        .resolve_xref(self, docname, &xref.reftype, &xref.target),
+                    "rst" => {
+                        self.rst_domain
+                            .resolve_xref(self, docname, &xref.reftype, &xref.target)
+                    }
+                    "rust" => {
+                        self.rust_domain
                             .resolve_xref(self, docname, &xref.reftype, &xref.target)
                     }
                     _ => None,

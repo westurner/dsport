@@ -1,0 +1,8 @@
+project = 'jinja2rs'
+copyright = '2026, DSport contributors'
+author = 'DSport contributors'
+
+extensions = []
+exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
+source_suffix = {'.md': 'myst'}
+html_theme = 'alabaster'

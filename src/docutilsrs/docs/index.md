@@ -45,6 +45,14 @@ their status clearly marked.
 Architecture, testing, contribution policies, release procedures, and the
 porting roadmap.
 
+```{eval-rst}
+.. toctree::
+   :maxdepth: 2
+   :caption: Package documentation
+
+   cli
+```
+
 For the detailed source-to-page mapping and implementation sequence, see
 `src/COMPONENT-DOCS-PLAN.md`. The upstream structure is in
 `src/docutils/docutils/docs/index.rst`.

@@ -85,6 +85,7 @@ pub struct GrepCommandConfig {
     pub srcdir: Option<PathBuf>,
     pub include_static: bool,
     pub include_build: bool,
+    pub include_drafts: bool,
     pub passthrough_args: Vec<String>,
     pub executable_override: Option<PathBuf>,
     /// Force machine-parseable `file:line:text` flags (used by `--save` and directives).
@@ -99,6 +100,7 @@ impl Default for GrepCommandConfig {
             srcdir: None,
             include_static: false,
             include_build: false,
+            include_drafts: false,
             passthrough_args: Vec::new(),
             executable_override: None,
             machine_format: false,
@@ -309,6 +311,14 @@ pub fn build_tool_args(cfg: &GrepCommandConfig) -> Result<(PathBuf, Vec<String>)
                     args.push(format!("!**/{dir}/**"));
                 }
             }
+            if !cfg.include_drafts {
+                for dir in ["drafts", "_drafts"] {
+                    args.push("--glob".into());
+                    args.push(format!("!{dir}"));
+                    args.push("--glob".into());
+                    args.push(format!("!**/{dir}/**"));
+                }
+            }
             for pat in &ctx.exclude_patterns {
                 let clean = pat.trim().trim_start_matches("./");
                 if clean.is_empty() {
@@ -321,6 +331,12 @@ pub fn build_tool_args(cfg: &GrepCommandConfig) -> Result<(PathBuf, Vec<String>)
                     .static_dirs
                     .iter()
                     .any(|s| clean == s || clean.starts_with(&format!("{s}/")))
+                {
+                    continue;
+                }
+                if ["drafts", "_drafts"]
+                    .iter()
+                    .any(|d| clean == *d || clean.starts_with(&format!("{d}/")))
                 {
                     continue;
                 }
@@ -362,10 +378,17 @@ pub fn build_tool_args(cfg: &GrepCommandConfig) -> Result<(PathBuf, Vec<String>)
                     args.push(format!("--exclude-dir={dir}"));
                 }
             }
+            if !cfg.include_drafts {
+                for dir in ["drafts", "_drafts"] {
+                    args.push(format!("--exclude-dir={dir}"));
+                }
+            }
             for pat in &ctx.exclude_patterns {
                 let clean = pat.trim().trim_end_matches("/**").trim_end_matches('/');
                 if clean.is_empty()
                     || clean == "_build"
+                    || clean == "drafts"
+                    || clean == "_drafts"
                     || ctx.static_dirs.iter().any(|s| s == clean)
                 {
                     continue;
@@ -572,6 +595,7 @@ pub struct SaveDirectiveSpec<'a> {
     pub path: Option<&'a Path>,
     pub include_static: bool,
     pub include_build: bool,
+    pub include_drafts: bool,
     pub extra_args: &'a [String],
     pub header_rows: usize,
     pub matches: &'a [GrepMatch],
@@ -595,6 +619,9 @@ pub fn format_saved_directive(spec: &SaveDirectiveSpec<'_>) -> String {
     }
     if spec.include_build {
         out.push_str("   :include-build:\n");
+    }
+    if spec.include_drafts {
+        out.push_str("   :include-drafts:\n");
     }
     if !spec.extra_args.is_empty() {
         out.push_str(&format!("   :args: {}\n", spec.extra_args.join(" ")));
@@ -767,6 +794,12 @@ struct ToolArgs {
     /// Exclude _build directory (default).
     #[arg(long = "exclude-build")]
     exclude_build: bool,
+    /// Include drafts / _drafts directories in search (overrides conf.py drafts exclusions).
+    #[arg(long = "include-drafts", conflicts_with = "exclude_drafts")]
+    include_drafts: bool,
+    /// Exclude drafts / _drafts directories (default).
+    #[arg(long = "exclude-drafts")]
+    exclude_drafts: bool,
     /// Save a `.. sphinxgrep::` directive block with table header + N rows + continuation row to FILE.
     #[arg(long = "save", value_name = "RST_FILE")]
     save: Option<PathBuf>,
@@ -815,6 +848,7 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
         srcdir: tool_args.srcdir.clone(),
         include_static: tool_args.include_static && !tool_args.exclude_static,
         include_build: tool_args.include_build && !tool_args.exclude_build,
+        include_drafts: tool_args.include_drafts && !tool_args.exclude_drafts,
         passthrough_args: tool_args.passthrough.clone(),
         executable_override: None,
         machine_format: save_mode,
@@ -854,6 +888,7 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
             path: search_path.as_deref().or(tool_args.srcdir.as_deref()),
             include_static: cfg.include_static,
             include_build: cfg.include_build,
+            include_drafts: cfg.include_drafts,
             extra_args: &extra_args,
             header_rows: tool_args.header_rows,
             matches: &exec.matches,

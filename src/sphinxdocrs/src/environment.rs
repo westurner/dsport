@@ -2884,6 +2884,7 @@ impl BuildEnvironment {
                 let mut path_opt: Option<String> = None;
                 let mut include_static = false;
                 let mut include_build = false;
+                let mut include_drafts = false;
                 let mut extra_args: Vec<String> = Vec::new();
                 let mut limit_opt: Option<usize> = None;
                 let mut body_has_table = false;
@@ -2927,6 +2928,10 @@ impl BuildEnvironment {
                             include_build = true;
                         } else if opt_line == ":exclude-build:" {
                             include_build = false;
+                        } else if opt_line == ":include-drafts:" {
+                            include_drafts = true;
+                        } else if opt_line == ":exclude-drafts:" {
+                            include_drafts = false;
                         } else if let Some(rest) = opt_line.strip_prefix(":args:") {
                             extra_args.extend(rest.split_whitespace().map(str::to_string));
                         } else if let Some(rest) = opt_line.strip_prefix(":limit:") {
@@ -2996,6 +3001,7 @@ impl BuildEnvironment {
                     srcdir: Some(self.srcdir.clone()),
                     include_static,
                     include_build,
+                    include_drafts,
                     passthrough_args: passthrough,
                     executable_override: None,
                     machine_format: true,

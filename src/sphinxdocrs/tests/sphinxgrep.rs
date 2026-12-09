@@ -87,7 +87,7 @@ fn sphinxgrep_and_sg_respect_conf_py_static_build_and_passthrough_flags() {
         assert!(!stdout.contains("_build"), "stdout:\n{stdout}");
     }
 
-    // 2. --include-static and --include-build override default exclusions.
+    // 2. --include-static and --include-build override default exclusions; drafts stay excluded unless --include-drafts.
     let out_inc = Command::new(sphinxgrep_bin)
         .args(["grep", "--conf"])
         .arg(docs.join("conf.py"))
@@ -101,6 +101,20 @@ fn sphinxgrep_and_sg_respect_conf_py_static_build_and_passthrough_flags() {
     assert!(stdout_inc.contains("custom_static/theme.css"), "stdout:\n{stdout_inc}");
     assert!(stdout_inc.contains("_build/html/index.html"), "stdout:\n{stdout_inc}");
     assert!(!stdout_inc.contains("drafts"), "stdout:\n{stdout_inc}");
+
+    // 2b. --include-drafts includes drafts/ (even when conf.py lists drafts/** in exclude_patterns).
+    let out_drafts = Command::new(sphinxgrep_bin)
+        .args(["ripgrep", "--conf"])
+        .arg(docs.join("conf.py"))
+        .args(["--include-drafts", "NEEDLE_TOKEN"])
+        .arg(&docs)
+        .output()
+        .unwrap();
+    assert!(out_drafts.status.success());
+    let stdout_drafts = String::from_utf8_lossy(&out_drafts.stdout);
+    assert!(stdout_drafts.contains("drafts/wip.rst"), "stdout:\n{stdout_drafts}");
+    assert!(!stdout_drafts.contains("_static"), "stdout:\n{stdout_drafts}");
+    assert!(!stdout_drafts.contains("_build"), "stdout:\n{stdout_drafts}");
 
     // 3. Explicit --exclude-static / --exclude-build flags build exclusion args cleanly.
     let (_exe, rg_args) = build_tool_args(&GrepCommandConfig {

@@ -47,6 +47,7 @@ remain available here:
    :maxdepth: 2
    :caption: Package documentation
 
+   cli
    libraries
    sphinxdocrs-bibtex
    bibliography

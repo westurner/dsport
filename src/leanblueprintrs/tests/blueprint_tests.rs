@@ -1310,4 +1310,66 @@ Plain env without label or optional arg.
     .unwrap();
     let m_html = fs::read_to_string(dir.path().join("prefixed_api/M.html")).unwrap();
     assert!(m_html.contains("mathlib4_docs/Mathlib/Algebra/Basic.lean"));
+
+    // 9. Nested subdirectory JSON discovery + unmatched RPC / external constant + unplaced nodes in sect0001.
+    let nested_mods = dir.path().join("nested_mods");
+    fs::create_dir_all(nested_mods.join("sub")).unwrap();
+    fs::write(
+        nested_mods.join("sub/Leaf.json"),
+        serde_json::json!({
+            "nodes": [
+                {
+                    "label": "thm:unplaced",
+                    "kind": "theorem",
+                    "statement": "Unplaced node",
+                    "proof": "rfl",
+                    "leanok": true,
+                    "leandecls": ["Leaf.unplaced"]
+                },
+                {
+                    "label": "thm:no_rpc",
+                    "kind": "theorem",
+                    "statement": "No rpc",
+                    "uses": ["thm:unplaced"],
+                    "leandecls": ["Leaf.no_rpc"]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let nested_snap = import_leanarchitect_dir(&nested_mods, None).unwrap();
+    let rpc_partial = vec![RpcDeclarationSemantics {
+        decl_name: "Leaf.unplaced".into(),
+        has_sorry: false,
+        used_constants: vec!["Nat.add".into(), "Leaf.unplaced".into()],
+    }];
+    let partial_report = compare_rpc_with_blueprint_snapshot(&nested_snap, &rpc_partial);
+    assert!(partial_report.is_exact_parity());
+    assert_eq!(partial_report.checked_nodes, 1);
+
+    let unplaced_out = dir.path().join("unplaced_out");
+    let unplaced_tex = dir.path().join("empty_content.tex");
+    fs::write(&unplaced_tex, "\\chapter{Only Heading}\n").unwrap();
+    build_blueprint_site(&BuildRequest {
+        blueprint_json_dir: nested_mods,
+        content_tex: Some(unplaced_tex),
+        docgen_sqlite: None,
+        outdir: unplaced_out.clone(),
+        cache_manifest: dir.path().join("unplaced_cache.json"),
+        toolchain: None,
+        force_rebuild: false,
+    })
+    .unwrap();
+    assert!(fs::read_to_string(unplaced_out.join("sect0001.html")).unwrap().contains("Unplaced node"));
+    assert!(build_blueprint_site(&BuildRequest {
+        blueprint_json_dir: dir.path().join("no_such_json_dir"),
+        content_tex: None,
+        docgen_sqlite: None,
+        outdir: unplaced_out,
+        cache_manifest: dir.path().join("unplaced_cache2.json"),
+        toolchain: None,
+        force_rebuild: false,
+    })
+    .is_err());
 }

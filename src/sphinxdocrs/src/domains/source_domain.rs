@@ -620,6 +620,58 @@ mod tests {
         assert!(ext.resolve_xref(&environment, "index", "syntax", "Demo.stx").is_some());
         assert!(ext.resolve_xref(&environment, "index", "tactic", "Demo.tac").is_some());
         assert!(ext.resolve_xref(&environment, "index", "attr", "Demo.attr").is_some());
+        assert!(ext.resolve_xref(&environment, "index", "unknown_role", "Demo.ex").is_none());
+
+        // `super.` context resolution, `reference_roles_for_kind`, and `clear_doc` on LeanDomain.
+        let mut nested = LeanDomain::new();
+        nested.note_snapshot(
+            "lean",
+            &[
+                declaration(SourceLanguage::Lean, "Demo.Top", DeclarationKind::Definition),
+                declaration(
+                    SourceLanguage::Lean,
+                    "Demo.Inner.Leaf",
+                    DeclarationKind::Theorem,
+                ),
+            ],
+        );
+        let mut ctx_env = env();
+        ctx_env
+            .ref_context
+            .insert("lean:namespace".into(), "Demo.Inner".into());
+        assert!(
+            nested
+                .resolve_xref(&ctx_env, "index", "def", "super.Top")
+                .is_some()
+        );
+        assert!(
+            nested
+                .resolve_xref(&ctx_env, "index", "def", "")
+                .is_none()
+        );
+        assert!(
+            nested
+                .0
+                .reference_roles_for_kind(&DeclarationKind::Theorem)
+                .contains(&"thm")
+        );
+        assert!(
+            SourceDomain::new(SourceLanguage::Rust)
+                .reference_roles_for_kind(&DeclarationKind::Function)
+                .contains(&"func")
+        );
+        assert!(
+            SourceDomain::new(SourceLanguage::Python)
+                .reference_roles_for_kind(&DeclarationKind::Function)
+                .is_empty()
+        );
+        assert!(
+            !SourceDomain::new(SourceLanguage::Python)
+                .accepts("func", &DeclarationKind::Function)
+        );
+        assert!(!nested.get_objects().is_empty());
+        nested.clear_doc("lean");
+        assert!(nested.get_objects().is_empty());
     }
 
     #[test]

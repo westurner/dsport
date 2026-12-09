@@ -761,5 +761,21 @@ end Demo
             kind_for_keyword("other_kw"),
             DeclarationKind::Other("other_kw".into())
         );
+
+        // Additional branches: non-declaration keywords clearing pending docs,
+        // `end` without target, `macro` unnamed, `abbrev`/`class`/`inductive`/`structure`/`notation`/`opaque`.
+        let all_kw = dir.path().join("AllKw.lean");
+        fs::write(
+            &all_kw,
+            "/-- ignored doc -/\nopen Nat\n-- normal comment\n/-- valid doc -/\nnamespace Outer\nsection Inner\nend\nabbrev A := Nat\nend Outer\n",
+        )
+        .unwrap();
+        let snap_all = PygmentsLeanAnalyzer
+            .analyze(&SourceAnalysisRequest::new(&all_kw))
+            .unwrap();
+        assert!(snap_all.declarations.iter().any(|d| d.qualified_name == "Outer.A"));
+        assert_eq!(kind_for_keyword("attribute"), DeclarationKind::Attribute);
+        assert_eq!(kind_for_keyword("syntax"), DeclarationKind::Syntax);
+        assert_eq!(kind_for_keyword("elab"), DeclarationKind::Tactic);
     }
 }

@@ -931,7 +931,7 @@ impl BuildEnvironment {
             ));
         }
         let mut tree = match self.parser_for_path(&path).as_str() {
-            "restructuredtext" => {
+            "rst" | "rest" | "restructuredtext" => {
                 crate::roles::register_builtin_roles();
                 Ok(docutilsrs::parse_rst_for_sphinx(
                     source,
@@ -11368,6 +11368,88 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             demo_html.contains(&format!(r#"id="{}""#, thm_target.anchor)),
             "expected anchor {} in rendered HTML:\n{demo_html}",
             thm_target.anchor
+        );
+
+        // Exercise multiple `.. lean:module::` directives, `:noindex:` option skipping,
+        // `self.srcdir` fallback when doc is in a subdir, missing `:source:`, absolute `:source:`,
+        // and hand-written `.. lean:theorem::` mixed with `:source:` expansion.
+        let sub_dir = srcdir.join("sub");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let extra_lean = srcdir.join("Extra.lean");
+        std::fs::write(&extra_lean, "def extraFn : Nat := 7\n").unwrap();
+        let multi_rst = format!(
+            "\
+.. lean:module:: Demo
+   :noindex:
+   :source: Demo.lean
+
+.. lean:module:: Extra
+   :source: {}
+
+.. lean:module:: Missing
+   :source: does_not_exist.lean
+
+.. lean:theorem:: ManualExtra
+
+   Hand-written theorem alongside module snapshots.
+",
+            extra_lean.display()
+        );
+        std::fs::write(sub_dir.join("multi.rst"), multi_rst).unwrap();
+        env.read_one("sub/multi").unwrap();
+        use crate::domains::Domain as _;
+        assert!(
+            env.lean_domain
+                .resolve_xref(&env, "index", "def", "Extra.extraFn")
+                .is_some()
+        );
+        assert!(
+            env.lean_domain
+                .resolve_xref(&env, "index", "thm", "ManualExtra")
+                .is_some()
+        );
+    }
+
+    #[cfg(all(feature = "lsp-source-analysis", unix))]
+    #[test]
+    fn expand_lean_module_supports_hybrid_lsp_backend_setting() {
+        use crate::domains::Domain as _;
+        let dir = tempfile::tempdir().unwrap();
+        let srcdir = dir.path().join("src");
+        let doctreedir = dir.path().join("doctrees");
+        std::fs::create_dir_all(&srcdir).unwrap();
+        std::fs::write(srcdir.join("Demo.lean"), "def answer : Nat := 42\n").unwrap();
+        std::fs::write(
+            srcdir.join("api.rst"),
+            ".. lean:module:: Demo\n\n   :source: Demo.lean\n",
+        )
+        .unwrap();
+        let fake_lsp = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h14/fake_lsp.py");
+        let mut raw = HashMap::new();
+        raw.insert("source_backend".into(), ConfigVal::Str("hybrid".into()));
+        raw.insert(
+            "source_lsp_sandbox".into(),
+            ConfigVal::Str("trusted-local".into()),
+        );
+        raw.insert(
+            "source_lsp_servers".into(),
+            ConfigVal::Map(vec![(
+                "lean".into(),
+                ConfigVal::List(vec![
+                    ConfigVal::Str("python3".into()),
+                    ConfigVal::Str(fake_lsp.to_string_lossy().into_owned()),
+                    ConfigVal::Str("lean-progress".into()),
+                ]),
+            )]),
+        );
+        let config = SphinxConfig::new(raw, HashMap::new());
+        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(config, project, &srcdir, &doctreedir);
+        env.read_one("api").unwrap();
+        assert!(
+            env.lean_domain
+                .resolve_xref(&env, "index", "def", "Demo.answer")
+                .is_some()
         );
     }
 

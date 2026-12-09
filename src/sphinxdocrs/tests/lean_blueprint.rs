@@ -130,6 +130,38 @@ lean_blueprint_json_dir = "does_not_exist"
     .unwrap();
     let outdir2 = dir.path().join("out2");
     let doctreedir2 = dir.path().join("doctrees2");
-    let mut app2 = SphinxApp::new(srcdir, outdir2, doctreedir2, "html", HashMap::new()).unwrap();
+    let mut app2 = SphinxApp::new(srcdir.clone(), outdir2, doctreedir2, "html", HashMap::new()).unwrap();
     app2.build().unwrap();
+
+    // Verify absolute json_dir + docgen_sqlite + custom outdir + node without title fallback.
+    let abs_json = dir.path().join("abs_json");
+    fs::create_dir_all(&abs_json).unwrap();
+    fs::write(
+        abs_json.join("Abs.json"),
+        serde_json::json!({
+            "nodes": [{
+                "label": "def:abs_node",
+                "kind": "definition",
+                "statement": "Absolute json node",
+                "leanok": true
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let db_path = dir.path().join("docgen.db");
+    fs::write(
+        srcdir.join("conf.py"),
+        format!(
+            "extensions = [\"sphinxcontrib.lean_blueprint\"]\nlean_blueprint_json_dir = {:?}\nlean_blueprint_docgen_sqlite = {:?}\nlean_blueprint_outdir = \"custom_bp\"\nlean_blueprint_docname = \"custom_bp/sect0001\"\n",
+            abs_json.to_string_lossy(),
+            db_path.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let outdir3 = dir.path().join("out3");
+    let doctreedir3 = dir.path().join("doctrees3");
+    let mut app3 = SphinxApp::new(srcdir, outdir3.clone(), doctreedir3, "html", HashMap::new()).unwrap();
+    app3.build().unwrap();
+    assert!(outdir3.join("custom_bp/sect0001.html").is_file());
 }

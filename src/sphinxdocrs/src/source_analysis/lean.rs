@@ -1330,6 +1330,38 @@ end DocAttrs
             ArboriumLeanAnalyzer.analyze(&SourceAnalysisRequest::new(empty_dir.path())),
             Err(AnalysisError::BackendUnavailable { .. })
         ));
+
+        // Additional branches: single-file root, non-lean selected filter, bracket without `@`,
+        // `--` comment without trailing newline, `end` scope pops, `kind_for_keyword` all variants.
+        let single = empty_dir.path().join("Single.lean");
+        fs::write(&single, "namespace A.B\ndef x := 1\nend A.B\n").unwrap();
+        let single_snap = ArboriumLeanAnalyzer
+            .analyze(&SourceAnalysisRequest::new(&single))
+            .unwrap();
+        assert!(single_snap.declarations.iter().any(|d| d.qualified_name == "A.B.x"));
+        assert_eq!(attributes_before("[not_attr]\ndef f := 1", 11), None);
+        assert_eq!(strip_leading_trivia("-- eof comment without newline"), "");
+        for (kw, kind) in [
+            ("abbrev", DeclarationKind::Abbrev),
+            ("attribute", DeclarationKind::Attribute),
+            ("axiom", DeclarationKind::Axiom),
+            ("class", DeclarationKind::Class),
+            ("def", DeclarationKind::Definition),
+            ("elab", DeclarationKind::Tactic),
+            ("example", DeclarationKind::Example),
+            ("inductive", DeclarationKind::Inductive),
+            ("instance", DeclarationKind::Instance),
+            ("lemma", DeclarationKind::Lemma),
+            ("module", DeclarationKind::Module),
+            ("namespace", DeclarationKind::Namespace),
+            ("notation", DeclarationKind::Notation),
+            ("opaque", DeclarationKind::Opaque),
+            ("section", DeclarationKind::Namespace),
+            ("structure", DeclarationKind::Structure),
+            ("syntax", DeclarationKind::Syntax),
+        ] {
+            assert_eq!(kind_for_keyword(kw), kind);
+        }
     }
 
     #[test]

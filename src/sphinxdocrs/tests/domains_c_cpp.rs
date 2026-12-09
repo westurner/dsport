@@ -2438,13 +2438,41 @@ fn cpp_member_arrays_and_bit_fields_register_the_declared_names() {
 
    .. cpp:member:: int b : 8 = 42
 
+   .. cpp:member:: const std::string &default_name = 42
+
+   .. cpp:member:: const std::vector<unsigned int, long> &vector_ref
+
+   .. cpp:member:: int *const pointer
+
+   .. cpp:member:: extern int external
+
+   .. cpp:member:: thread_local int thread_local_member
+
+   .. cpp:member:: thread_local extern int thread_local_extern
+
+   .. cpp:member:: inline int inline_member
+
+   .. cpp:member:: constinit int constinit_member
+
 References: :cpp:member:`Storage::name` and :cpp:member:`Storage::b`.
 ";
     let (_src, _doctrees, mut env) = make_env(source);
     env.find_files().unwrap();
     env.read_all().unwrap();
 
-    for member in ["name", "b"] {
+    let members = [
+        "name",
+        "b",
+        "default_name",
+        "vector_ref",
+        "pointer",
+        "external",
+        "thread_local_member",
+        "thread_local_extern",
+        "inline_member",
+        "constinit_member",
+    ];
+    for member in members {
         assert!(
             env.cpp_domain
                 .objects
@@ -2456,11 +2484,11 @@ References: :cpp:member:`Storage::name` and :cpp:member:`Storage::b`.
 
     let mut tree = env.get_doctree("index").unwrap();
     let ids = object_ids(&tree);
-    for expected in ["_CPPv4N7Storage4nameE", "_CPPv4N7Storage1bE"] {
-        assert!(
-            ids.contains(&expected.to_string()),
-            "missing {expected}: {ids:?}"
-        );
+    for expected in members
+        .iter()
+        .map(|member| format!("_CPPv4N7Storage{}{}E", member.len(), member))
+    {
+        assert!(ids.contains(&expected), "missing {expected}: {ids:?}");
     }
 
     env.resolve_xref_nodes(&mut tree, "index");
@@ -2469,6 +2497,11 @@ References: :cpp:member:`Storage::name` and :cpp:member:`Storage::b`.
         unresolved.is_empty(),
         "{unresolved:?}\n{}",
         docutilsrs::pseudo_xml(&tree)
+    );
+    let text = docutilsrs::text(&tree);
+    assert!(
+        text.contains("extern thread_local int thread_local_extern"),
+        "{text}"
     );
 }
 

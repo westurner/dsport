@@ -2341,14 +2341,25 @@ fn cpp_requires_clause_functions_register_and_resolve() {
 
 .. cpp:function:: void h() requires A || B || C
 
-References: :cpp:func:`f`, :cpp:func:`g`, :cpp:func:`h`, and
+.. cpp:function:: Foo() requires A || B || C
+
+.. cpp:function:: template<typename T> requires A && B || C and D void k()
+
+References: :cpp:func:`f`, :cpp:func:`g`, :cpp:func:`h`, :cpp:func:`Foo`,
+:cpp:func:`k`, and
 :cpp:templateparam:`f::T`.
 ";
     let (_src, _doctrees, mut env) = make_env(source);
     env.find_files().unwrap();
     env.read_all().unwrap();
 
-    for (name, objtype) in [("f", "function"), ("g", "function"), ("h", "function")] {
+    for (name, objtype) in [
+        ("f", "function"),
+        ("g", "function"),
+        ("h", "function"),
+        ("Foo", "function"),
+        ("k", "function"),
+    ] {
         assert!(
             env.cpp_domain
                 .objects
@@ -2363,6 +2374,19 @@ References: :cpp:func:`f`, :cpp:func:`g`, :cpp:func:`h`, and
     );
 
     let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for expected in [
+        "_CPPv4I0EIQaa1A1BE1fvv",
+        "_CPPv4I0EIQoo1Aoo1B1CE1gvv",
+        "_CPPv4IQoo1Aoo1B1CE1hv",
+        "_CPPv4IQoo1Aoo1B1CE3Foov",
+        "_CPPv4I0EIQooaa1A1Baa1C1DE1kvv",
+    ] {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "missing constrained-function ID {expected}: {ids:?}"
+        );
+    }
     env.resolve_xref_nodes(&mut tree, "index");
     let unresolved = unresolved_xrefs(&tree);
     assert!(
@@ -2370,6 +2394,45 @@ References: :cpp:func:`f`, :cpp:func:`g`, :cpp:func:`h`, and
         "{unresolved:?}\n{}",
         docutilsrs::pseudo_xml(&tree)
     );
+}
+
+#[test]
+fn cpp_requires_clause_nonfunction_ids_match_upstream() {
+    for (directive, declaration, expected) in [
+        (
+            "type",
+            "template<typename T> requires IsValid<T> using T = true_type",
+            "_CPPv4I0EIQ7IsValidI1TEE1T",
+        ),
+        (
+            "class",
+            "template<typename T> requires IsValid<T> class T : Base",
+            "_CPPv4I0EIQ7IsValidI1TEE1T",
+        ),
+        (
+            "union",
+            "template<typename T> requires IsValid<T> union T",
+            "_CPPv4I0EIQ7IsValidI1TEE1T",
+        ),
+        (
+            "member",
+            "template<typename T> requires IsValid<T> int Val = 7",
+            "_CPPv4I0EIQ7IsValidI1TEE3Val",
+        ),
+    ] {
+        let source = format!(".. cpp:{directive}:: {declaration}\n");
+        let (_src, _doctrees, mut env) = make_env(&source);
+        env.find_files().unwrap();
+        env.read_all().unwrap();
+
+        let tree = env.get_doctree("index").unwrap();
+        assert!(
+            object_ids(&tree).contains(&expected.to_string()),
+            "missing constrained {directive} ID {expected}: {:?}\n{}",
+            object_ids(&tree),
+            docutilsrs::pseudo_xml(&tree)
+        );
+    }
 }
 
 #[test]

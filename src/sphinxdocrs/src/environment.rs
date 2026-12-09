@@ -6577,28 +6577,202 @@ fn c_function_declaration_name(declaration: &str) -> Option<&str> {
         .find(|word| !word.is_empty())
 }
 
+fn cpp_split_leading_requires(prefix: &str) -> (Option<&str>, &str) {
+    let prefix = prefix.trim();
+    let Some(expression_and_type) = prefix.strip_prefix("requires ") else {
+        return (None, prefix);
+    };
+    let Some(return_type_start) = cpp_return_type_start(expression_and_type) else {
+        return (None, prefix);
+    };
+    let expression = expression_and_type[..return_type_start].trim();
+    if expression.is_empty() {
+        return (None, prefix);
+    }
+    (
+        Some(expression),
+        expression_and_type[return_type_start..].trim(),
+    )
+}
+
+fn cpp_return_type_start(source: &str) -> Option<usize> {
+    const RETURN_TYPE_STARTS: &[&str] = &[
+        "auto", "bool", "char", "char8_t", "char16_t", "char32_t", "class", "const", "double",
+        "enum", "float", "int", "long", "short", "signed", "std::", "struct", "typename",
+        "union", "unsigned", "using", "void", "volatile", "wchar_t",
+    ];
+    let mut at_token_start = true;
+    for (index, character) in source.char_indices() {
+        if character.is_whitespace() {
+            at_token_start = true;
+            continue;
+        }
+        if at_token_start {
+            let token = source[index..].split_whitespace().next()?;
+            if RETURN_TYPE_STARTS.iter().any(|ty| token.starts_with(ty)) {
+                return Some(index);
+            }
+            at_token_start = false;
+        }
+    }
+    None
+}
+
+fn cpp_split_trailing_requires(suffix: &str) -> (&str, Option<&str>, Option<&str>) {
+    let suffix = suffix.trim();
+    let (before, constraint) = if let Some(constraint) = suffix.strip_prefix("requires ") {
+        ("", Some(constraint.trim()))
+    } else if let Some((before, constraint)) = suffix.split_once(" requires ") {
+        (before.trim(), Some(constraint.trim()))
+    } else {
+        (suffix, None)
+    };
+    let trailing_return = before
+        .strip_prefix("->")
+        .map(str::trim)
+        .filter(|return_type| !return_type.is_empty());
+    let qualifiers = if trailing_return.is_some() {
+        ""
+    } else {
+        before
+    };
+    (qualifiers, trailing_return, constraint)
+}
+
+fn cpp_split_constraint_operator<'a>(
+    source: &'a str,
+    symbol: &str,
+    alternative: &str,
+) -> Option<(&'a str, &'a str)> {
+    let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
+    let mut quote = None;
+    let mut escaped = false;
+
+    for (index, character) in source.char_indices() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+
+        if angle == 0 && paren == 0 && bracket == 0 && brace == 0 {
+            let rest = &source[index..];
+            if let Some(stripped) = rest.strip_prefix(symbol) {
+                return Some((&source[..index], stripped));
+            }
+            let before_is_boundary = source[..index]
+                .chars()
+                .next_back()
+                .is_none_or(char::is_whitespace);
+            if rest.starts_with(alternative) && before_is_boundary {
+                let after = &rest[alternative.len()..];
+                if after
+                    .chars()
+                    .next()
+                    .is_none_or(char::is_whitespace)
+                {
+                    return Some((&source[..index], after));
+                }
+            }
+        }
+
+        match character {
+            '"' | '\'' => quote = Some(character),
+            '<' => angle += 1,
+            '>' => angle = angle.saturating_sub(1),
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn cpp_encode_constraint_expression(expression: &str) -> Option<String> {
+    let expression = expression.trim();
+    if let Some((left, right)) = cpp_split_constraint_operator(expression, "||", "or") {
+        return Some(format!(
+            "oo{}{}",
+            cpp_encode_constraint_expression(left)?,
+            cpp_encode_constraint_expression(right)?
+        ));
+    }
+    if let Some((left, right)) = cpp_split_constraint_operator(expression, "&&", "and") {
+        return Some(format!(
+            "aa{}{}",
+            cpp_encode_constraint_expression(left)?,
+            cpp_encode_constraint_expression(right)?
+        ));
+    }
+    if expression.starts_with('(')
+        && expression
+            .len()
+            .checked_sub(1)
+            .is_some_and(|last| cpp_matching_paren(expression, 0) == Some(last))
+    {
+        return cpp_encode_constraint_expression(&expression[1..expression.len() - 1]);
+    }
+    cpp_encode_name(expression)
+}
+
 fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> Option<String> {
     let (template_id, declaration) = cpp_template_prefix(declaration);
     let declaration = crate::domains::strip_cpp_attributes(declaration);
-    let (name, parameters, qualifiers) = if is_function {
+    let (name, parameters, qualifiers, leading_constraint, return_type, trailing_constraint) =
+        if is_function {
         let open = declaration.find('(')?;
         let close = cpp_matching_paren(&declaration, open)?;
+        let name = declaration[..open].split_whitespace().last()?;
+        let name_start = declaration[..open].rfind(name)?;
+        let (leading_constraint, return_type) =
+            cpp_split_leading_requires(&declaration[..name_start]);
+        let (qualifiers, trailing_return, trailing_constraint) =
+            cpp_split_trailing_requires(&declaration[close + 1..]);
         (
-            declaration[..open].split_whitespace().last()?,
+            name,
             Some(&declaration[open + 1..close]),
-            &declaration[close + 1..],
+            qualifiers,
+            leading_constraint,
+            trailing_return.or_else(|| (!return_type.is_empty()).then_some(return_type)),
+            trailing_constraint,
         )
     } else {
+        let (leading_constraint, _) = cpp_split_leading_requires(&declaration);
         (
             crate::domains::parameter_name(&declaration)
                 .or_else(|| crate::domains::last_top_level_word(&declaration))?,
             None,
             "",
+            leading_constraint,
+            None,
+            None,
         )
     };
     if name.contains("operator") {
         return None;
     }
+    let requirement = match (leading_constraint, trailing_constraint) {
+        (Some(leading), Some(trailing)) => Some(format!(
+            "IQaa{}{}E",
+            cpp_encode_constraint_expression(leading)?,
+            cpp_encode_constraint_expression(trailing)?
+        )),
+        (Some(constraint), None) | (None, Some(constraint)) => Some(format!(
+            "IQ{}E",
+            cpp_encode_constraint_expression(constraint)?
+        )),
+        (None, None) => None,
+    }
+    .unwrap_or_default();
 
     let name = if name.contains("::") || scope.is_none_or(str::is_empty) {
         name.to_string()
@@ -6648,19 +6822,16 @@ fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> O
         String::new()
     };
     let encoded_return_type = if is_function && !template_id.is_empty() {
-        let open = declaration.find('(')?;
-        let name_start = declaration[..open].rfind(name.as_str())?;
-        let return_type = declaration[..name_start].trim();
-        if return_type.is_empty() {
-            String::new()
-        } else {
+        if let Some(return_type) = return_type {
             cpp_encode_type(return_type)?
+        } else {
+            String::new()
         }
     } else {
         String::new()
     };
     Some(format!(
-        "_CPPv4{template_id}{encoded_name}{encoded_return_type}{encoded_parameters}"
+        "_CPPv4{template_id}{requirement}{encoded_name}{encoded_return_type}{encoded_parameters}"
     ))
 }
 

@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::application::{AppError, SphinxApp};
+use crate::domains::Domain as _;
 
 pub const METADATA: super::BuiltinMetadata = super::BuiltinMetadata {
     name: "sphinxdocrs::extensions::lean_blueprint",
@@ -87,18 +88,30 @@ pub fn build_finished(app: &SphinxApp) -> Result<(), AppError> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "blueprint".to_string());
-    let outdir = app.outdir.join(out_subdir);
+    let outdir = app.outdir.join(&out_subdir);
     let cache_manifest = app.doctreedir.join("leanblueprintrs-cache.json");
+    let docname = config_str(app, "lean_blueprint_docname")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("{out_subdir}/sect0001"));
 
-    leanblueprintrs::build_blueprint_site(&leanblueprintrs::BuildRequest {
-        blueprint_json_dir: json_dir,
-        content_tex,
-        docgen_sqlite,
-        outdir,
-        cache_manifest,
-        toolchain: None,
-        force_rebuild: false,
-    })
+    let env = app.env.borrow();
+    leanblueprintrs::build_blueprint_site_with_resolver(
+        &leanblueprintrs::BuildRequest {
+            blueprint_json_dir: json_dir,
+            content_tex,
+            docgen_sqlite,
+            outdir,
+            cache_manifest,
+            toolchain: None,
+            force_rebuild: false,
+        },
+        &|decl| {
+            env.lean_domain
+                .resolve_xref(&env, &docname, "decl", decl)
+                .map(|target| format!("../{}.html#{}", target.docname, target.anchor))
+        },
+    )
     .map_err(|e| AppError::Extension(e.to_string()))?;
 
     Ok(())

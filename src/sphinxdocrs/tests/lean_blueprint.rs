@@ -161,7 +161,69 @@ lean_blueprint_json_dir = "does_not_exist"
     .unwrap();
     let outdir3 = dir.path().join("out3");
     let doctreedir3 = dir.path().join("doctrees3");
-    let mut app3 = SphinxApp::new(srcdir, outdir3.clone(), doctreedir3, "html", HashMap::new()).unwrap();
+    let mut app3 = SphinxApp::new(srcdir.clone(), outdir3.clone(), doctreedir3, "html", HashMap::new()).unwrap();
     app3.build().unwrap();
     assert!(outdir3.join("custom_bp/sect0001.html").is_file());
+
+    // Verify blueprint `leandecls` resolve directly to LeanDomain HTML anchors when present,
+    // and MyST `.md` pages resolve `{ref}` / `:lean:thm:` alongside RST.
+    let myst_src = dir.path().join("myst_src");
+    let myst_out = dir.path().join("myst_out");
+    let myst_tree = dir.path().join("myst_tree");
+    let myst_json = myst_src.join("bp_json");
+    fs::create_dir_all(&myst_json).unwrap();
+    fs::write(
+        myst_src.join("conf.py"),
+        r#"
+extensions = ["sphinxcontrib.lean_blueprint"]
+source_suffix = {".rst": "restructuredtext", ".md": "myst"}
+lean_blueprint_json_dir = "bp_json"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        myst_src.join("Demo.lean"),
+        "/-- Add zero -/\ntheorem Demo.add_zero (n : Nat) : n + 0 = n := rfl\n",
+    )
+    .unwrap();
+    fs::write(
+        myst_src.join("api.rst"),
+        ".. lean:module:: Demo\n\n   :source: Demo.lean\n",
+    )
+    .unwrap();
+    fs::write(
+        myst_json.join("Demo.json"),
+        serde_json::json!({
+            "nodes": [{
+                "label": "thm:demo-add-zero",
+                "kind": "theorem",
+                "title": "Add zero",
+                "statement": "n + 0 = n",
+                "proof": "rfl",
+                "leanok": true,
+                "leandecls": ["Demo.add_zero"],
+                "module": "Demo"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        myst_src.join("index.rst"),
+        "Home\n====\n\n.. toctree::\n\n   api\n   guide\n\nSee :ref:`thm:demo-add-zero`.\n",
+    )
+    .unwrap();
+    fs::write(
+        myst_src.join("guide.md"),
+        "# MyST Guide\n\nSee {ref}`thm:demo-add-zero` and {lean:thm}`Demo.add_zero`.\n",
+    )
+    .unwrap();
+
+    let mut app4 = SphinxApp::new(myst_src, myst_out.clone(), myst_tree, "html", HashMap::new()).unwrap();
+    app4.build().unwrap();
+    let bp_html = fs::read_to_string(myst_out.join("blueprint/sect0001.html")).unwrap();
+    assert!(
+        bp_html.contains("../api.html#lean-demo-add-zero"),
+        "expected LeanDomain link in blueprint HTML:\n{bp_html}"
+    );
 }

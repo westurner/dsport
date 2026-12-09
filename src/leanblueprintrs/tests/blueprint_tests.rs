@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::Path;
+use std::sync::mpsc;
 
 use clap::Parser;
 use rusqlite::Connection;
@@ -8,6 +11,7 @@ use tempfile::tempdir;
 
 use leanblueprintrs::cli::{
     Cli, PdfBackend, ProcessRunner, preflight_print_tex_for_ratex, run_cli, run_cli_with_runner,
+    serve_directory,
 };
 use leanblueprintrs::docgen::{
     DocGenUrlResolver, read_docgen_sqlite, render_docgen_modules_incremental,
@@ -1366,10 +1370,80 @@ Plain env without label or optional arg.
         blueprint_json_dir: dir.path().join("no_such_json_dir"),
         content_tex: None,
         docgen_sqlite: None,
-        outdir: unplaced_out,
+        outdir: unplaced_out.clone(),
         cache_manifest: dir.path().join("unplaced_cache2.json"),
         toolchain: None,
         force_rebuild: false,
     })
     .is_err());
+
+    // 10. Checked-in fixtures + `serve` subcommand & `serve_directory` branches.
+    let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let fixture_out = dir.path().join("fixture_web");
+    let fixture_json_dir = dir.path().join("fixture_json");
+    fs::create_dir_all(&fixture_json_dir).unwrap();
+    fs::copy(fixture_root.join("Orbit.json"), fixture_json_dir.join("Orbit.json")).unwrap();
+    build_blueprint_site(&BuildRequest {
+        blueprint_json_dir: fixture_json_dir,
+        content_tex: Some(fixture_root.join("content.tex")),
+        docgen_sqlite: None,
+        outdir: fixture_out.clone(),
+        cache_manifest: dir.path().join("fixture_cache.json"),
+        toolchain: None,
+        force_rebuild: false,
+    })
+    .unwrap();
+    assert!(preflight_print_tex_for_ratex(&fixture_root.join("print.tex")).unwrap().compatible_candidate);
+
+    // Extra asset extensions for content_type_for coverage.
+    fs::write(fixture_out.join("style.css"), "body {}").unwrap();
+    fs::write(fixture_out.join("app.js"), "console.log(1)").unwrap();
+    fs::write(fixture_out.join("graph.svg"), "<svg/>").unwrap();
+    fs::write(fixture_out.join("raw.bin"), b"abc").unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    let serve_dir = fixture_out.clone();
+    let handle = std::thread::spawn(move || {
+        serve_directory(&serve_dir, "127.0.0.1:0", Some(8), |addr| {
+            let _ = tx.send(addr);
+        })
+        .unwrap()
+    });
+    let addr = rx.recv().unwrap();
+
+    let send_http = |req_path: &str| -> String {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        let req = format!("GET {req_path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).unwrap();
+        resp
+    };
+
+    assert!(send_http("/").contains("200 OK"));
+    assert!(send_http("/blueprint_summary.json").contains("application/json"));
+    assert!(send_http("/style.css").contains("text/css"));
+    assert!(send_http("/app.js").contains("application/javascript"));
+    assert!(send_http("/graph.svg").contains("image/svg+xml"));
+    assert!(send_http("/raw.bin").contains("application/octet-stream"));
+    assert!(send_http("/../etc/passwd").contains("400 Bad Request"));
+    assert!(send_http("/missing.html").contains("404 Not Found"));
+    handle.join().unwrap();
+
+    // Error paths in serve_directory and Commands::Serve.
+    assert!(serve_directory(&dir.path().join("missing_serve_dir"), "127.0.0.1:0", Some(1), |_| {}).is_err());
+    let file_serve = dir.path().join("not_a_dir_serve");
+    fs::write(&file_serve, "x").unwrap();
+    assert!(serve_directory(&file_serve, "127.0.0.1:0", Some(1), |_| {}).is_err());
+    assert!(
+        run_cli(Cli::parse_from([
+            "leanblueprint-rs",
+            "serve",
+            "--dir",
+            "/definitely/missing/web",
+            "--max-requests",
+            "1",
+        ]))
+        .is_err()
+    );
 }

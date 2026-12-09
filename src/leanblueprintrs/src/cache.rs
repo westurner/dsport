@@ -57,6 +57,16 @@ struct CacheManifest {
 /// `dep_graph_document.html`, `blueprint_summary.json`, `lean_decls`, and
 /// optional incremental `doc-gen4` API pages) using a content-addressed cache.
 pub fn build_blueprint_site(req: &BuildRequest) -> Result<BuildReport, BlueprintError> {
+    build_blueprint_site_with_resolver(req, &|_| None)
+}
+
+/// Variant of [`build_blueprint_site`] that consults a caller-supplied
+/// declaration URL resolver (for example `sphinxdocrs`'s `LeanDomain`) before
+/// falling back to local `doc-gen4` SQLite pages or `project_dochome`.
+pub fn build_blueprint_site_with_resolver(
+    req: &BuildRequest,
+    external_decl_url: &dyn Fn(&str) -> Option<String>,
+) -> Result<BuildReport, BlueprintError> {
     fs::create_dir_all(&req.outdir).map_err(|e| BlueprintError::Io {
         path: req.outdir.display().to_string(),
         message: e.to_string(),
@@ -186,6 +196,9 @@ pub fn build_blueprint_site(req: &BuildRequest) -> Result<BuildReport, Blueprint
 
     if !cache_hit {
         let resolve_url = |decl: &str| -> Option<String> {
+            if let Some(url) = external_decl_url(decl) {
+                return Some(url);
+            }
             if let Some(mod_name) = local_decl_modules.get(decl) {
                 return Some(format!(
                     "api/{}.html#{}",

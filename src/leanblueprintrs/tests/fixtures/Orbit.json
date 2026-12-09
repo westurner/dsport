@@ -1,0 +1,26 @@
+{
+  "nodes": [
+    {
+      "label": "def:orbit",
+      "kind": "definition",
+      "title": "Planetary Orbit e ∈ [0, 1) & 50% ($876k/yr)",
+      "statement": "An orbit with eccentricity $e \\in [0, 1)$.",
+      "leanok": true,
+      "leandecls": ["Demo.Orbit.eccentricity"],
+      "module": "Demo.Orbit"
+    },
+    {
+      "label": "thm:orbit-bounded",
+      "kind": "theorem",
+      "title": "Orbit boundedness",
+      "statement": "Every orbit with $e \\in [0, 1)$ is bounded.",
+      "proof": "Follows from the definition.",
+      "uses": ["def:orbit"],
+      "leanok": true,
+      "proof_leanok": true,
+      "discussion": "#12",
+      "leandecls": ["Demo.Orbit.bounded"],
+      "module": "Demo.Orbit"
+    }
+  ]
+}

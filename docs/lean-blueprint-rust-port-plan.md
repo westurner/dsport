@@ -11,63 +11,60 @@ Related plans:
 
 ## Current Baseline in `dsport` (2026-12-09)
 
-1. **Lean 4 static analysis, roles, and domains (H14 — implemented with gaps):**
-   - `src/sphinxdocrs/src/source_analysis/lean.rs` implements `ArboriumLeanAnalyzer`
-     (`arborium-lean` `2.18.2`, behind `--features lean-source-analysis`).
-     Current limitations: single-line docstrings only (multi-line `/-- ... -/`
-     and `/-! ... -/` not assembled), single-line `@[...]` attribute lookback,
-     nested-AST-only `namespace`/`section` tracking (missing flat `namespace ... end`
-     sibling commands, `structure` fields, and `inductive` constructors), and
-     unfiltered `.lake/` / `lakefile.lean` recursion.
-   - `src/sphinxdocrs/src/domains/source_domain.rs` implements `LeanDomain`
-     (`.` separator, `lean:namespace` ref-context with `self.`/`super.`, short-name
-     ambiguity rejection, search `source_objects`, persistence in `BuildEnvironment`).
-     Registered roles: `abbrev`, `axiom`, `class`, `constructor`, `def`, `field`,
-     `inductive`, `instance`, `lemma`, `mod`, `notation`, `ns`, `obj`, `opaque`,
-     `structure`, `theorem`/`thm`.
-   - `src/docutilsrs/src/parser.rs` parses 15 `lean:*` directives (`lean:module`
-     through `lean:notation`), but is missing `lean:example` (already emitted by
-     `autodoc.rs`), `lean:section`, `lean:macro`, `lean:syntax`, `lean:tactic`,
-     `lean:attribute`, and `lean:currentnamespace`.
-   - `src/pygmentsrs/src/lexers/generated/lean4.rs` already provides a full
-     default-enabled `Lean4Lexer` (auto-generated from upstream
-     `pygments.lexers.lean:Lean4Lexer`, registered under `"lean4"` in
-     `src/pygmentsrs/src/lexers/registry.rs`, with `"lean"`/`"lean3"` mapped to
-     `LeanLexer`). It accurately tokenizes nested `/- ... -/` comments,
-     `/-- ... -/` docstrings, `@[...]` attribute blocks, strings, Unicode
-     identifiers, `sorry`/`admit`, and Lean 4 keywords (`lemma`, `opaque`,
-     `macro`, `macro_rules`, `syntax`, `elab`, `attribute`, `theorem`, `def`,
-     `structure`, `inductive`, `class`, `instance`, `abbrev`, `axiom`,
-     `notation`, `example`, `namespace`, `section`, `end`, etc.) without
-     requiring the optional `lean-source-analysis` (`arborium-lean`) feature.
-2. **Lean 4 apidoc (`sphinx-apidoc-rs --source-mode lean` — basic stub only):**
-   - `src/sphinxdocrs/src/apidoc/generate.rs` discovers `.lean` files (skipping
-     dot-directories such as `.lake`), emits `.. lean:module:: <Mod>` with
-     `:source:`, and supports `--source-backend {static,lsp}` (emitting an
-     aggregate `lsp-api.rst` in LSP mode).
-   - Missing: `lakefile.toml` and `lakefile.lean` parsing (`lean_lib`,
-     `defaultTargets`, `srcDir`), excluding `lakefile.lean` as a module, library
-     grouping, and automatic `.. lean:module:: :source:` resolution during
-     `sphinx-build-rs` document reads.
-3. **Source-docs LSP (`sphinxdocrs::source_docs` — Phases 1–4 implemented, Lean live CI pending):**
-   - Phases 1–4 of [`source-docs-lsp-integration-plan.md`](source-docs-lsp-integration-plan.md)
-     are **implemented** (not merely proposed): `source_docs` facade,
-     `SourceAnalysisSession`, synchronous JSON-RPC `LspSnapshotProvider`
-     (mapping `SourceLanguage::Lean` to `languageId: "lean4"`), `mxc` and
-     `ai-sandbox` protected providers behind `source-sandbox`, fake-server tests,
-     and `SPHINXDOCRS_LEAN_LSP_COMMAND` live-test harness.
-   - Missing for Lean 4: `$/lean/fileProgress` elaboration-readiness handling,
-     `lean-toolchain` / `lake-manifest.json` cache-identity hashing, static/hybrid
-     parity tests for Lean consumers, and a `protected-lean-server` CI job in
-     `.github/workflows/source-lsp-live.yml` (analogous to `protected-rust-analyzer`).
-4. **Vendored `leanblueprint` (`src/leanblueprint/`) and `RaTeX` (`src/RaTeX/`):**
-   - `src/leanblueprint/` contains upstream Python `leanblueprint` (~560 LOC in
-     `leanblueprint/client.py` for CLI `new`, `pdf`, `web`, `checkdecls`, `all`,
-     `serve` + `LakefileLean`/`LakefileToml` parsing; ~310 LOC in
-     `leanblueprint/Packages/blueprint.py` for the `plasTeX` plugin, status
-     state machine, colors/legend, and `lean_decls` export).
-   - `src/RaTeX/` is `erweixin/RaTeX` (a math renderer), distinct from the full
-     TeX engine `leoliu0/ratex` referenced for optional future PDF replacement.
+1. **Lean 4 static analysis, roles, directives, and domains (Track 1 — implemented):**
+   - `src/sphinxdocrs/src/source_analysis/lean.rs` (`ArboriumLeanAnalyzer`, behind
+     `--features lean-source-analysis`) handles multi-line `/-- ... -/` &
+     `/-! ... -/` docstrings (with nested comments), stacked and multi-line
+     `@[...]` attributes, `private`/`protected` visibility, anonymous `section`
+     preservation, flat `end` scope recovery, `structure` fields, `inductive`
+     constructors, `example`/`macro`/`syntax`/`elab`/`attribute`, `.lake/` and
+     root `lakefile.lean` exclusions, and `lean-toolchain`/`lake-manifest.json`
+     cache-identity hashing.
+   - `src/sphinxdocrs/src/source_analysis/lean_lexer.rs` (`PygmentsLeanAnalyzer`)
+     uses default-enabled `pygmentsrs::lexers::generated::lean4::Lean4Lexer`
+     (with `src/tools/gen_lexer.py` fixed to iteratively strip empty optional
+     groups and `lean.rs`/`lean4.rs` regenerated) so Lean 4 static extraction
+     and `sorry`/`admit` diagnostics work without `arborium-lean`.
+   - `src/sphinxdocrs/src/domains/source_domain.rs` (`LeanDomain`),
+     `src/sphinxdocrs/src/domains/scan.rs`, `src/docutilsrs/src/parser.rs`, and
+     `src/docutilsrs/src/html5_writer.rs` cover all 20 Lean 4 declaration kinds
+     (0 gaps in `sphinx-source-status`), unified `lean-*` HTML anchors,
+     `lean:*` signature highlighting, and build-time `.. lean:module:: :source:`
+     expansion in `src/sphinxdocrs/src/environment.rs`.
+2. **Lean 4 apidoc (`sphinx-apidoc-rs --source-mode lean` — Track 1 implemented):**
+   - `src/sphinxdocrs/src/apidoc/generate.rs` (`discover_lake_manifest`) parses
+     `lakefile.toml` and `lakefile.lean`, orders `defaultTargets` /
+     `@[default_target]` libraries first, maps `srcDir` & `roots`, groups
+     multi-library packages under `<Lib>-lib` toctrees (unless `--separate`),
+     and excludes `.lake/` and root `lakefile.lean`.
+3. **Source-docs LSP (`sphinxdocrs::source_docs` — Track 2 implemented):**
+   - `src/sphinxdocrs/src/source_docs/lsp_backend.rs` uses an extensible
+     `DocumentReadinessProtocol` (`Immediate` vs `NotificationProgress`) to wait
+     for Lean 4 `$/lean/fileProgress` completion while buffering concurrent
+     `publishDiagnostics`, hashes `lean-toolchain` & `lake-manifest.json`,
+     includes Lean static-vs-hybrid parity tests, exposes an opt-in
+     `probe_lean_rpc` (`$/lean/rpc/connect` + `$/lean/rpc/call`), and wires
+     `protected-lean-server` into `.github/workflows/source-lsp-live.yml`.
+4. **`.tex` AST, PDF backends, and `leanblueprintrs` (Tracks 3–5 — implemented):**
+   - `src/docutilsrs/src/latex_ast.rs` adds `.tex` (`DocumentFormat::Tex`) and
+     `LatexDocumentAst` (`parse_tex_file`, `parse_tex_str`, `parse_tex_to_doctree`),
+     wired into `BuildEnvironment::parse_source` for `"tex" | "latex"`.
+   - `src/docutilsrs/src/pdf.rs` provides shared `PdfBackend::{Latexmk, Ratex, Tectonic}`
+     compilation with `preflight_tex_for_ratex`, `TexProcessRunner`,
+     `tectonic_cli` (subprocess-only `tectonic -X compile`, zero coupling to
+     `src/tectonic`), and `tectonic` (implies `tectonic_cli` + `src/tectonic` fallback).
+   - `src/leanblueprintrs/` implements `BlueprintDocumentAst` extending
+     `docutilsrs::LatexDocumentAst`, versioned `BlueprintSnapshot` import &
+     validation, `compare_rpc_with_blueprint_snapshot`, `blueprint.py`-parity
+     status & SVG/HTML dependency graph rendering, incremental `rusqlite`
+     `doc-gen4` SQLite rendering, `blake3` caching, `leanblueprint-rs` CLI
+     (`extract`, `validate`, `web`, `checkdecls`, `pdf`, `all`, `serve`), and
+     PyO3 `sphinxcontrib_lean_blueprint_rs`.
+   - `src/sphinxdocrs/src/extensions/lean_blueprint.rs` registers blueprint
+     labels in `std:label`, links `leandecls` to `LeanDomain` when present,
+     emits incremental blueprint HTML/graph/`lean_decls` in `app.outdir`, and
+     supports `SPHINXDOCRS_LEAN_BLUEPRINT=0|off|false` fallback to Python
+     `src/leanblueprint/`.
 
 ## Should `leanblueprint` Be Reimplemented as `leanblueprintrs`?
 
@@ -401,18 +398,15 @@ Execute only after Tracks 1–4 are verified and green:
    - Keep Python `leanblueprint` available as an opt-in fallback for at least
      one release cycle after cutover.
 
-## Immediate Next Steps
+## Verification & Maintenance Checklist
 
-1. **Start Track 1:** Upgrade `ArboriumLeanAnalyzer` (multi-line docstrings,
-   attributes, `namespace`/`section` scopes, fields/constructors, `.lake/`
-   exclusion) and close `docutilsrs` + `LeanDomain` directive/role gaps with
-   unit and integration fixtures.
-2. **Finish Track 1 apidoc:** Add `lakefile.toml`/`lakefile.lean` discovery to
-   `sphinx-apidoc-rs --source-mode lean` and wire `.. lean:module:: :source:`
-   into `sphinx-build-rs`.
-3. **Start Track 2 & Track 3 in parallel:**
-   - Track 2: Add `$/lean/fileProgress` handling, `lean-toolchain` cache hashing,
-     and the `protected-lean-server` CI job.
-   - Track 3: Capture a minimal `:blueprintJson` + `content.tex` + `doc-gen4`
-     SQLite fixture and scaffold `src/leanblueprintrs` with the schema, status
-     engine, and validator.
+1. **Default & feature-gated Rust test suites:**
+   - `cargo test -p pygmentsrs --lib`
+   - `cargo test -p docutilsrs` and `cargo test -p docutilsrs --features tectonic_cli` / `--features tectonic`
+   - `cargo test -p leanblueprintrs` and `--features tectonic_cli` / `--features tectonic`
+   - `cargo test -p sphinxdocrs --features rust-source-analysis,lean-source-analysis,lsp-source-analysis` (`apidoc`, `autodoc_cli`, `lean_blueprint`, `source_analysis`, `source_docs -- --test-threads=1`, `domains`)
+2. **Branch coverage (`cargo +nightly llvm-cov --branch`):**
+   - Verify branch coverage across `docutilsrs::{latex_ast, pdf}`, `leanblueprintrs`, and `sphinxdocrs::{source_analysis::{lean, lean_lexer}, domains::{source_domain, scan}, extensions::lean_blueprint, apidoc::generate, environment}`.
+3. **Live CI validation (external toolchains):**
+   - Run `.github/workflows/source-lsp-live.yml` (`protected-lean-server`) in GitHub Actions to validate live `elan` / `lean --server` inside Bubblewrap.
+   - Run differential PDF parity checks when `ratex` / `tectonic` / `latexmk` binaries are available on a host runner.

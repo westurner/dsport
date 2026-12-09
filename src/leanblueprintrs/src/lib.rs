@@ -12,7 +12,10 @@ pub mod schema;
 pub mod status;
 pub mod tex_ast;
 
-pub use cache::{BuildReport, BuildRequest, CacheStats, build_blueprint_site};
+pub use cache::{
+    BuildReport, BuildRequest, CacheStats, build_blueprint_site,
+    build_blueprint_site_with_resolver,
+};
 pub use schema::{
     BLUEPRINT_SCHEMA_VERSION, BlueprintDiagnostic, BlueprintEdge, BlueprintError, BlueprintNode,
     BlueprintNodeKind, BlueprintSnapshot, BlueprintSourceSpan, EdgeKind, RpcDeclarationSemantics,

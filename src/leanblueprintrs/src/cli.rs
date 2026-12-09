@@ -1,5 +1,7 @@
 //! `leanblueprint-rs` CLI command model and execution handlers.
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -147,6 +149,18 @@ pub enum Commands {
         #[arg(long)]
         extract: bool,
     },
+    /// Serve a generated blueprint web directory over HTTP.
+    Serve {
+        #[arg(long, default_value = "blueprint/web")]
+        dir: PathBuf,
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 8000)]
+        port: u16,
+        /// Optional bounded request count (useful for automated tests).
+        #[arg(long)]
+        max_requests: Option<usize>,
+    },
 }
 
 pub fn run_cli(cli: Cli) -> Result<String, BlueprintError> {
@@ -280,5 +294,127 @@ pub fn run_cli_with_runner(cli: Cli, runner: &dyn ProcessRunner) -> Result<Strin
                 report.snapshot.nodes.len()
             ))
         }
+        Commands::Serve {
+            dir,
+            host,
+            port,
+            max_requests,
+        } => {
+            let addr = format!("{host}:{port}");
+            let bound = serve_directory(&dir, &addr, max_requests, |_| {})?;
+            Ok(format!("served {} on http://{bound}", dir.display()))
+        }
     }
+}
+
+/// Start a minimal static HTTP server for a generated blueprint web directory.
+/// When `max_requests` is `Some(n)`, stops cleanly after handling `n` HTTP
+/// connections; `on_ready` receives the bound [`SocketAddr`] (supporting port 0).
+pub fn serve_directory<F>(
+    dir: &Path,
+    bind_addr: &str,
+    max_requests: Option<usize>,
+    on_ready: F,
+) -> Result<SocketAddr, BlueprintError>
+where
+    F: FnOnce(SocketAddr),
+{
+    let root = dir.canonicalize().map_err(|e| BlueprintError::Io {
+        path: dir.display().to_string(),
+        message: e.to_string(),
+    })?;
+    if !root.is_dir() {
+        return Err(BlueprintError::Io {
+            path: root.display().to_string(),
+            message: "serve root is not a directory".to_string(),
+        });
+    }
+    let listener = TcpListener::bind(bind_addr).map_err(|e| BlueprintError::Io {
+        path: bind_addr.to_string(),
+        message: e.to_string(),
+    })?;
+    let local_addr = listener.local_addr().map_err(|e| BlueprintError::Io {
+        path: bind_addr.to_string(),
+        message: e.to_string(),
+    })?;
+    on_ready(local_addr);
+
+    let mut handled = 0usize;
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else {
+            break;
+        };
+        let mut reader = BufReader::new(stream.try_clone().map_err(|e| BlueprintError::Io {
+            path: root.display().to_string(),
+            message: e.to_string(),
+        })?);
+        let mut req_line = String::new();
+        let _ = reader.read_line(&mut req_line);
+        let raw_path = req_line.split_whitespace().nth(1).unwrap_or("/");
+        let clean_rel = raw_path
+            .split('?')
+            .next()
+            .unwrap_or("/")
+            .trim_start_matches('/');
+        let rel = if clean_rel.is_empty() {
+            "index.html"
+        } else {
+            clean_rel
+        };
+
+        let response = if rel.contains("..") {
+            http_error(400, "Bad Request")
+        } else {
+            let candidate = root.join(rel);
+            match candidate.canonicalize() {
+                Ok(canonical) if canonical.starts_with(&root) && canonical.is_file() => {
+                    match std::fs::read(&canonical) {
+                        Ok(body) => http_ok(content_type_for(&canonical), &body),
+                        Err(_) => http_error(500, "Internal Server Error"),
+                    }
+                }
+                _ => http_error(404, "Not Found"),
+            }
+        };
+        let _ = stream.write_all(&response);
+        let _ = stream.flush();
+
+        handled += 1;
+        if let Some(limit) = max_requests
+            && handled >= limit
+        {
+            break;
+        }
+    }
+    Ok(local_addr)
+}
+
+fn content_type_for(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("js") => "application/javascript; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
+}
+
+fn http_ok(content_type: &str, body: &[u8]) -> Vec<u8> {
+    let mut head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    head.extend_from_slice(body);
+    head
+}
+
+fn http_error(code: u16, reason: &str) -> Vec<u8> {
+    let body = format!("{code} {reason}\n");
+    format!(
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
 }

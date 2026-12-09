@@ -1,9 +1,11 @@
 # Source Documentation and Optional LSP Integration Plan
 
 Status: in progress
-Last updated: 2026-10-15
+Last updated: 2026-12-09
 Scope: `sphinxdocrs` source-aware documentation for Rust and Lean, with optional
 integration through a client-side LSP adapter
+Related plans: [`lean-blueprint-rust-port-plan.md`](lean-blueprint-rust-port-plan.md),
+[`sphinxdocrs-port-plan.md`](sphinxdocrs-port-plan.md) (Tier H14)
 
 Implementation status (2026-10-15): phases 1 through 4 have working
 implementations with remaining contract, cache, and consumer audit gaps. The
@@ -956,12 +958,23 @@ aggregate Rust API page and TOC, runs the native HTML builder against those
 generated sources, and asserts the LSP-derived declaration appears in the
 rendered page.
 
-### Phase 5: optional live-server workflows — protected Rust CI added; Lean pending
+### Phase 5: optional live-server workflows — protected Rust CI added; Lean 4 readiness & CI pending
 
 - Add opt-in rust-analyzer integration tests (`SPHINXDOCRS_RUST_ANALYZER` supplies
   the executable path; unset means the test skips).
-- Add opt-in Lean language-server integration tests
+- Add opt-in Lean 4 language-server integration tests
   (`SPHINXDOCRS_LEAN_LSP_COMMAND` supplies a JSON argv array; unset means skip).
+- Handle Lean 4 `$/lean/fileProgress` notifications in `lsp_backend.rs` so
+  `textDocument/documentSymbol` and `textDocument/hover` wait (bounded by the
+  per-request timeout) for elaboration readiness rather than racing an empty
+  symbol table; cover with fake-server progression and timeout tests.
+- Include `lean-toolchain` and `lake-manifest.json` content hashes in Lean
+  `SourceAnalysisSession` cache identity alongside the pinned grammar version
+  and LSP `serverInfo`/capabilities.
+- Keep blueprint semantics (`leanok`, `sorry`, `uses`, `proofUses`) out of
+  generic LSP mapping: LeanArchitect's `:blueprintJson` remains authoritative
+  unless a Lean-specific `$/lean/rpc/*` probe is implemented and parity-tested
+  (see [`lean-blueprint-rust-port-plan.md`](lean-blueprint-rust-port-plan.md)).
 - Document server installation and project-specific commands in
   [`SOURCE_DOCS_LSP.md`](SOURCE_DOCS_LSP.md).
 - Maintain MXC boundary tests for protected LSP on each supported platform;
@@ -976,8 +989,13 @@ and runs in the scheduled/manual
 component and Bubblewrap installed. Its explicit `/usr/bin/env` argv supplies
 the toolchain's `LD_LIBRARY_PATH` without relaxing the sandbox environment
 filter. The Lean live test accepts a JSON argv array and skips when no command
-is configured. Broader Rust version/project compatibility, native macOS
-boundary tests, and Lean live-server validation remain pending.
+is configured. Pending for Lean 4: `$/lean/fileProgress` readiness handling,
+`lean-toolchain`/`lake-manifest.json` cache hashing, static/hybrid consumer
+parity tests for `LeanDomain`/`autodoc`/`apidoc`/`search`, and a
+`protected-lean-server` CI job in `.github/workflows/source-lsp-live.yml`
+running a minimal pinned Lean 4 fixture (no Mathlib) under MXC no-proc
+Bubblewrap. Broader Rust version/project compatibility and native macOS
+boundary tests also remain pending.
 
 Exit criteria: live integrations are useful for development but remain unnecessary
 for normal package builds, release builds, and deterministic CI; protected mode

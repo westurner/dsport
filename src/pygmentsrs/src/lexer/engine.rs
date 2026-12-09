@@ -270,6 +270,17 @@ impl Rule {
 /// the intent is documented and tunable.
 const BACKTRACK_LIMIT: usize = 1_000_000;
 
+fn strip_empty_optional_groups(pattern: &str) -> String {
+    let mut current = pattern.to_string();
+    loop {
+        let next = current.replace("(?:(?:)?)", "").replace("(?:)?", "");
+        if next == current {
+            return next;
+        }
+        current = next;
+    }
+}
+
 fn compile(pattern: &str) -> Regex {
     // Apply `(?m)` so `^`/`$` mean line-start/end (Python's
     // `re.MULTILINE`, which pygments enables by default). Patterns
@@ -279,10 +290,23 @@ fn compile(pattern: &str) -> Regex {
     } else {
         format!("(?m){pattern}")
     };
-    fancy_regex::RegexBuilder::new(&with_ml)
+    match fancy_regex::RegexBuilder::new(&with_ml)
         .backtrack_limit(BACKTRACK_LIMIT)
         .build()
-        .unwrap_or_else(|e| panic!("uncompilable pattern {pattern:?}: {e}"))
+    {
+        Ok(re) => re,
+        Err(first_err) => {
+            let cleaned = strip_empty_optional_groups(&with_ml);
+            if cleaned != with_ml
+                && let Ok(re) = fancy_regex::RegexBuilder::new(&cleaned)
+                    .backtrack_limit(BACKTRACK_LIMIT)
+                    .build()
+            {
+                return re;
+            }
+            panic!("uncompilable pattern {pattern:?}: {first_err}")
+        }
+    }
 }
 
 /// A `RegexLexer` is a static map of state-name → rules + a way to
@@ -701,5 +725,21 @@ mod tests {
         let out = tokenize(&table, &input);
         let consumed: usize = out.iter().map(|(_, v)| v.len()).sum();
         assert_eq!(consumed, input.len());
+    }
+
+    #[test]
+    fn empty_optional_groups_compile_and_lean4_lexer_tokenizes() {
+        assert_eq!(
+            strip_empty_optional_groups(r"(?m)\b(reduce(?:(?:)?)|section(?:)?)\b"),
+            r"(?m)\b(reduce|section)\b"
+        );
+        let lean4 = crate::lexers::registry::get_lexer_by_name("lean4").unwrap();
+        let tokens = lean4.get_tokens("@[simp] theorem t : True := by sorry");
+        assert!(tokens.iter().any(|(_, text)| text == "theorem"));
+        assert!(tokens.iter().any(|(ty, text)| text == "sorry" && ty.repr() == "Token.Generic.Error"));
+
+        let lean3 = crate::lexers::registry::get_lexer_by_name("lean").unwrap();
+        let tokens3 = lean3.get_tokens("protected lemma l : True := trivial");
+        assert!(tokens3.iter().any(|(_, text)| text == "protected"));
     }
 }

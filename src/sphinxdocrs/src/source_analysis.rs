@@ -591,12 +591,16 @@ pub fn source_input_hash(
                 vec![request.source_root.clone()]
             } else {
                 let mut files = Vec::new();
-                collect_source_files(&request.source_root, "lean", &mut files).map_err(
-                    |error| AnalysisError::Io {
-                        path: request.source_root.display().to_string(),
-                        message: error.to_string(),
-                    },
-                )?;
+                collect_source_files(
+                    &request.source_root,
+                    &request.source_root,
+                    "lean",
+                    &mut files,
+                )
+                .map_err(|error| AnalysisError::Io {
+                    path: request.source_root.display().to_string(),
+                    message: error.to_string(),
+                })?;
                 files
             }
         }
@@ -607,12 +611,11 @@ pub fn source_input_hash(
                 vec![request.source_root.clone()]
             } else {
                 let mut files = Vec::new();
-                collect_source_files(&request.source_root, "py", &mut files).map_err(|error| {
-                    AnalysisError::Io {
+                collect_source_files(&request.source_root, &request.source_root, "py", &mut files)
+                    .map_err(|error| AnalysisError::Io {
                         path: request.source_root.display().to_string(),
                         message: error.to_string(),
-                    }
-                })?;
+                    })?;
                 files
             }
         }
@@ -645,15 +648,29 @@ pub fn source_input_hash(
 }
 
 fn collect_source_files(
-    root: &Path,
+    source_root: &Path,
+    current: &Path,
     extension: &str,
     output: &mut Vec<PathBuf>,
 ) -> Result<(), std::io::Error> {
-    for entry in fs::read_dir(root)? {
+    for entry in fs::read_dir(current)? {
         let path = entry?.path();
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
         if path.is_dir() {
-            collect_source_files(&path, extension, output)?;
+            if file_name.starts_with('.') {
+                continue;
+            }
+            collect_source_files(source_root, &path, extension, output)?;
         } else if path.extension().is_some_and(|value| value == extension) {
+            if extension == "lean"
+                && file_name == "lakefile.lean"
+                && current == source_root
+            {
+                continue;
+            }
             output.push(path);
         }
     }
@@ -1094,3 +1111,5 @@ pub mod rust;
 
 #[cfg(feature = "lean-source-analysis")]
 pub mod lean;
+
+pub mod lean_lexer;

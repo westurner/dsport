@@ -2249,11 +2249,27 @@ fn collect_source_files(
                 (path, file_type)
             };
             if target_type.is_dir() {
+                let dir_name = candidate
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default();
+                if dir_name.starts_with('.')
+                    || (language == SourceLanguage::Rust
+                        && dir_name == "target"
+                        && canonical == canonical_root)
+                {
+                    continue;
+                }
                 pending.push(candidate);
             } else if target_type.is_file()
                 && match language {
                     SourceLanguage::Rust => candidate.extension().is_some_and(|ext| ext == "rs"),
-                    SourceLanguage::Lean => candidate.extension().is_some_and(|ext| ext == "lean"),
+                    SourceLanguage::Lean => {
+                        candidate.extension().is_some_and(|ext| ext == "lean")
+                            && !(canonical == canonical_root
+                                && candidate.file_name().and_then(|name| name.to_str())
+                                    == Some("lakefile.lean"))
+                    }
                     SourceLanguage::Python => candidate.extension().is_some_and(|ext| ext == "py"),
                 }
             {

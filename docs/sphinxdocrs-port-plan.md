@@ -1133,23 +1133,32 @@ qualifier attributes, and spaced `[ [ ] ]` from
 `malformed_c_user_attribute_delimiters_report_diagnostics` ports all six
 malformed `paren_attr` delimiters from that fixture and verifies that native
 C domain processing warns and declines to register those declarations.
-**Implemented configured C user-attribute slice (H3f):** native config now
-registers `c_id_attributes` and `c_paren_attributes` with empty-list defaults
-and rejects non-list, non-string, or non-identifier values. A config-driven
-prefix scanner consumes only listed C user attributes, handles balanced
-nested/quoted parenthesized arguments, and supplies the cleaned declaration
-to canonical ID and function-parameter extraction without rewriting displayed
-signatures. `configured_c_user_attributes_preserve_declaration_names` ports
-the upstream identifier and parenthesized attribute forms, including the
-declared-name collision and function-parameter cases.
+**Implemented first-pass configured C user-attribute parsing (H3f):** native
+config registers `c_id_attributes`, `c_paren_attributes`, and
+`c_extra_keywords`, with Sphinx-compatible defaults and validation. A
+grammar-context parser consumes configured attributes in declaration
+specifiers, pointer declarators, function suffixes/parameters, and enumerator
+declarations. It keeps configured spellings as identifiers in declarator-name
+positions (for example `int id_attr` and `void paren_attr()`), while treating
+them as attributes where the C declaration grammar does; it reports an error
+if an attribute consumes a pointer declarator and leaves no name. The cleaned
+declaration feeds canonical ID and function-parameter extraction; displayed
+signatures are left unchanged. `configured_c_user_attributes_preserve_declaration_names`
+ports configured identifier and parenthesized attribute forms, including the
+name-collision and parameter-target cases.
 `malformed_c_user_attribute_delimiters_report_diagnostics` now runs the six
-upstream malformed `paren_attr` forms with the option configured; native
-processing warns and skips registration.
-`invalid_c_user_attribute_configuration_is_reported` covers bad config values.
-The scanner currently handles declaration-prefix attributes; full
-parser-level `DefinitionError` parity and configured attributes in other
-declarator positions remain pending. `c_extra_keywords` and the full C AST are
-separate work.
+upstream malformed `paren_attr` forms with the option configured and checks
+the upstream-style balanced-token diagnostics; invalid declarations are not
+registered. `invalid_c_user_attribute_configuration_is_reported` and
+`c_extra_keywords_reject_reserved_names_and_allow_overrides` cover config
+validation, reserved object and parameter names, and an override that allows
+`bool` as an identifier. Name-collision coverage follows upstream parser
+contexts: `int id_attr` and `void paren_attr()` remain declarations, while a
+configured attribute after `*` is consumed as an attribute and requires a
+subsequent declarator name. Remaining parser work includes full C AST/
+`DefinitionError` error-context parity, the complete Sphinx C declaration
+grammar, and `c_extra_keywords` use in every C type/expression grammar
+production.
 
 `cpp_member_and_function_attribute_table_preserves_declared_names_and_ids`
 ports bracket, GNU, and user-defined member attributes plus trailing function
@@ -3209,6 +3218,22 @@ landed; remaining validation is the fixture/parity and compatibility evidence
 in H14i-H14j, plus the explicit rustdoc-schema, Lean syntax, and generated-
 entry-point boundaries above.
 
+**Lean 4 follow-up roadmap (2026-12-09):** The sequenced execution plan for
+closing Lean 4 roles/domains (`lean:example`, `lean:section`, `lean:macro`,
+`lean:syntax`, `lean:tactic`, `lean:attribute`, `lean:currentnamespace`,
+`:lean:decl:`), `ArboriumLeanAnalyzer` hardening (multi-line `/-- -/` &
+`/-! -/` docstrings, multi-line `@[...]` attributes, flat `namespace`/`section`
+scoping, `structure` fields, `inductive` constructors, `.lake/`/`lakefile.lean`
+exclusions), default-feature `pygmentsrs::lexers::generated::lean4::Lean4Lexer`
+integration (lexical declaration fallback & `lean4` highlighting parity),
+Lake-aware `sphinx-apidoc-rs` (`lakefile.toml`/`lakefile.lean` library
+discovery and `.. lean:module:: :source:` build-time resolution), Lean 4 LSP
+readiness (`$/lean/fileProgress`, `lean-toolchain` cache hashing,
+`protected-lean-server` CI), and LeanArchitect / `doc-gen4` / `leanblueprintrs`
+integration is tracked in
+[`lean-blueprint-rust-port-plan.md`](lean-blueprint-rust-port-plan.md) and
+[`source-docs-lsp-integration-plan.md`](source-docs-lsp-integration-plan.md).
+
 1. **Domain and xref consumer:** registers declarations in the build
    environment and resolves roles such as `rust:func` or `lean:thm`.
 2. **Autodoc consumer:** renders declarations and their documentation into
@@ -3617,6 +3642,11 @@ must remain green throughout.
   remain: rustdoc JSON must match the pinned `rustdoc-types` schema, Lean
   extraction is syntax-level, and generated source entry points are the
   supported automatic integration path rather than arbitrary document reads.
+  The sequenced Lean 4 follow-up roadmap (roles/domains parity, Lake-aware
+  apidoc, Lean 4 LSP `$/lean/fileProgress` + live CI, and LeanArchitect /
+  `doc-gen4` / `leanblueprintrs`) is tracked in
+  [`lean-blueprint-rust-port-plan.md`](lean-blueprint-rust-port-plan.md) and
+  [`source-docs-lsp-integration-plan.md`](source-docs-lsp-integration-plan.md).
 - **H15:** the extension is a native subset with a packaged Python adapter.
   Pinned upstream 2.7.0 differential coverage and H15g.1-H15g.6 behavior
   mapping remain; optional H15g.7 integrations must not alter citation

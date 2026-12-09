@@ -1010,6 +1010,9 @@ pointer/reference/array, nested-template, `std::function`, callback-pointer,
 visibility, and absolute-scope name cases from
 `test_domain_cpp_ast_type_definitions`; leading `::` is stripped before
 canonical name encoding.
+`cpp_placeholder_type_parameters_match_upstream` ports all five cases from
+`test_domain_cpp_ast_placeholder_types`, including constrained `auto`,
+`decltype(auto)`, const references, and whitespace normalization.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.
@@ -1181,8 +1184,9 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 **Verification (2026-12-09):** `cargo test -p sphinxdocrs` passed 1,254
 library tests plus all default integration/binary targets (including the then
 92 C/C++ integration tests). After expanding both fundamental-type matrices
-and the C++ type-definition matrix, `cargo test -p sphinxdocrs --test domains_c_cpp`
-passes all 94 C/C++ integration tests. `cargo test -p docutilsrs` passes all
+and the C++ type-definition and placeholder matrices,
+`cargo test -p sphinxdocrs --test domains_c_cpp` passes all 95 C/C++
+integration tests. `cargo test -p docutilsrs` passes all
 library and integration targets, including 69 library tests and 88 parser
 integration tests.
 `theme_render::tests::local_toc_document_title_uses_page_anchor_after_leading_target`

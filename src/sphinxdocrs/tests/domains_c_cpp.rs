@@ -1815,6 +1815,55 @@ fn cpp_type_definition_matrix_matches_upstream() {
 }
 
 #[test]
+fn cpp_placeholder_type_parameters_match_upstream() {
+    let declarations = [
+        ("auto_ref", "Sortable auto &value", "R8Sortable"),
+        (
+            "const_auto_ref",
+            "const Sortable auto &value",
+            "RK8Sortable",
+        ),
+        (
+            "decltype_ref",
+            "Sortable decltype(auto) &value",
+            "R8Sortable",
+        ),
+        (
+            "const_decltype_ref",
+            "const Sortable decltype(auto) &value",
+            "RK8Sortable",
+        ),
+        (
+            "spaced_decltype_ref",
+            "Sortable decltype ( auto ) &value",
+            "R8Sortable",
+        ),
+    ];
+    let source = declarations
+        .iter()
+        .map(|(name, parameter, _)| format!(".. cpp:function:: void {name}({parameter})\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (name, _, parameter_code) in declarations {
+        let expected = format!("_CPPv4{}{}{}", name.len(), name, parameter_code);
+        assert!(
+            ids.contains(&expected),
+            "expected placeholder type anchor {expected}, got {ids:?}"
+        );
+    }
+    let text = docutilsrs::text(&tree);
+    assert!(
+        text.contains("spaced_decltype_ref(Sortable decltype(auto) &value)"),
+        "{text}"
+    );
+}
+
+#[test]
 fn cpp_fundamental_parameter_type_ids_match_upstream() {
     let source = "\
 .. cpp:function:: void fw(wchar_t value)

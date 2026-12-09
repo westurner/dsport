@@ -6327,6 +6327,7 @@ fn wrap_domain_function_signature(signature: &str, maximum: usize) -> Option<Str
 
 fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {
     normalize_cpp_signature_continuations(tree);
+    normalize_cpp_placeholder_signatures(tree);
     let c_namespaces = c_namespace_contexts(tree);
     let cpp_namespaces = cpp_namespace_contexts(tree);
     let cpp_parents = cpp_parent_contexts(tree, source);
@@ -6471,6 +6472,62 @@ fn normalize_cpp_signature_continuations(tree: &mut Doctree) {
             *sig_text = signature;
         }
         tree.detach(continuation);
+    }
+}
+
+fn normalize_cpp_decltype_auto(text: &str) -> String {
+    fn skip_whitespace(text: &str, mut cursor: usize) -> usize {
+        while cursor < text.len() {
+            let character = text[cursor..].chars().next().expect("cursor is in bounds");
+            if !character.is_whitespace() {
+                break;
+            }
+            cursor += character.len_utf8();
+        }
+        cursor
+    }
+
+    let mut output = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while let Some(offset) = text[cursor..].find("decltype") {
+        let start = cursor + offset;
+        output.push_str(&text[cursor..start]);
+        let after_word = start + "decltype".len();
+        let open = skip_whitespace(text, after_word);
+        if text[open..].starts_with('(') {
+            let auto_start = skip_whitespace(text, open + 1);
+            if text[auto_start..].starts_with("auto") {
+                let after_auto = auto_start + "auto".len();
+                let close = skip_whitespace(text, after_auto);
+                if text[close..].starts_with(')') {
+                    output.push_str("decltype(auto)");
+                    cursor = close + 1;
+                    continue;
+                }
+            }
+        }
+        output.push_str("decltype");
+        cursor = after_word;
+    }
+    output.push_str(&text[cursor..]);
+    output
+}
+
+fn normalize_cpp_placeholder_signatures(tree: &mut Doctree) {
+    for node_id in 0..tree.nodes_len() {
+        let normalized = match &tree.node(node_id).kind {
+            NodeKind::ObjectDescription {
+                classes, sig_text, ..
+            } if classes.split_whitespace().any(|class| class == "cpp") => {
+                normalize_cpp_decltype_auto(sig_text)
+            }
+            _ => continue,
+        };
+        if let NodeKind::ObjectDescription { sig_text, .. } = &mut tree.node_mut(node_id).kind
+            && *sig_text != normalized
+        {
+            *sig_text = normalized;
+        }
     }
 }
 
@@ -7421,6 +7478,16 @@ fn split_cpp_parameters(parameters: &str) -> Vec<&str> {
     crate::domains::split_parameters(parameters)
 }
 
+fn cpp_concept_placeholder_type(type_spelling: &str) -> Option<&str> {
+    let constrained_type = type_spelling
+        .strip_suffix(" decltype(auto)")
+        .or_else(|| type_spelling.strip_suffix(" auto"))?;
+    let has_concept = constrained_type
+        .split_whitespace()
+        .any(|word| !matches!(word, "const" | "volatile" | "restrict"));
+    has_concept.then_some(constrained_type)
+}
+
 fn cpp_fundamental_type_code(ty: &str) -> Option<&'static str> {
     let mut words = ty.split_whitespace().collect::<Vec<_>>();
     words.sort_unstable();
@@ -7504,7 +7571,9 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
             declarator = modifiers;
         }
     }
-    let mut ty = format!("{}{declarator}", type_words.join(" "));
+    let type_spelling = normalize_cpp_decltype_auto(&type_words.join(" "));
+    let type_spelling = cpp_concept_placeholder_type(&type_spelling).unwrap_or(&type_spelling);
+    let mut ty = format!("{type_spelling}{declarator}");
     ty = ty.trim().to_string();
     if let Some(encoded) = cpp_encode_member_function_pointer_type(&ty) {
         return Some(encoded);
@@ -7560,10 +7629,10 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
         ty = unqualified.to_string();
     }
     if let Some(referenced) = ty.strip_suffix("&&") {
-        return Some(format!("{prefix}O{}", cpp_encode_type(referenced)?));
+        return Some(format!("O{prefix}{}", cpp_encode_type(referenced)?));
     }
     if let Some(referenced) = ty.strip_suffix('&') {
-        return Some(format!("{prefix}R{}", cpp_encode_type(referenced)?));
+        return Some(format!("R{prefix}{}", cpp_encode_type(referenced)?));
     }
     if let Some(pointed_to) = ty.strip_suffix('*') {
         return Some(format!("{prefix}P{}", cpp_encode_type(pointed_to)?));

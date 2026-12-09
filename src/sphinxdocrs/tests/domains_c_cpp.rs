@@ -3318,11 +3318,13 @@ fn cpp_template_array_bound_expressions_match_upstream() {
     ]
     .map(|(expression, id)| (expression.to_string(), format!("_CPPv4{id}")))
     .to_vec();
-    for expression in ["5_udl", "5uludl", r#""abc"_udl"#, "6.62607015e-34q_J"] {
-        expressions.push((
-            expression.to_string(),
-            format!("_CPPv4IE1CIA{expression}_1aE"),
-        ));
+    for (expression, encoded) in [
+        ("5_udl", "clL_Zli4_udlEL5EE"),
+        ("5uludl", "clL_Zli5uludlEL5EE"),
+        (r#""abc"_udl"#, "clL_Zli4_udlELA3_KcEE"),
+        ("6.62607015e-34q_J", "clL_Zli3q_JEL6.62607015e-34EE"),
+    ] {
+        expressions.push((expression.to_string(), format!("_CPPv4IE1CIA{encoded}_1aE")));
     }
     for expression in [
         "5 + 42", "5 - 42", "5 * 42", "5 / 42", "5 % 42", "5 || 42", "5 && 42", "5 == 42",
@@ -3360,17 +3362,21 @@ fn cpp_template_array_bound_expressions_match_upstream() {
         "1'2'3",
     ];
     for literal in integer_literals {
+        let literal_without_separators = literal.replace('\'', "");
+        for (suffix, length) in [("_udl", 4), ("uludl", 5)] {
+            let expression = format!("{literal}{suffix}");
+            expressions.push((
+                expression,
+                format!("_CPPv4IE1CIAclL_Zli{length}{suffix}EL{literal_without_separators}EE_1aE"),
+            ));
+        }
         for unsigned in ["", "u", "U"] {
             for long in ["", "l", "L", "ll", "LL"] {
                 for expression in [
                     format!("{literal}{unsigned}{long}"),
                     format!("{literal}{long}{unsigned}"),
                 ] {
-                    let encoded = if expression.bytes().all(|byte| byte.is_ascii_digit()) {
-                        format!("L{expression}E")
-                    } else {
-                        expression.clone()
-                    };
+                    let encoded = format!("L{}E", expression.replace('\'', ""));
                     expressions.push((expression, format!("_CPPv4IE1CIA{encoded}_1aE")));
                 }
             }
@@ -3421,35 +3427,60 @@ fn cpp_template_array_bound_expressions_match_upstream() {
     for suffix in ["", "f", "F", "l", "L"] {
         for literal in decimal_floats {
             let expression = format!("{literal}{suffix}");
-            expressions.push((expression.clone(), format!("_CPPv4IE1CIA{expression}_1aE")));
+            let encoded = format!("L{}E", expression.replace('\'', ""));
+            expressions.push((expression, format!("_CPPv4IE1CIA{encoded}_1aE")));
         }
         for literal in hexadecimal_floats {
             let expression = format!("0x{literal}{suffix}");
-            expressions.push((expression.clone(), format!("_CPPv4IE1CIA{expression}_1aE")));
+            let encoded = format!("L{}E", expression.replace('\'', ""));
+            expressions.push((expression, format!("_CPPv4IE1CIA{encoded}_1aE")));
         }
     }
-    let character_literals = [
-        r#"'a'"#,
-        r#"'\n'"#,
-        r#"'\012'"#,
-        r#"'\0'"#,
-        r#"'\x0a'"#,
-        r#"'\x0A'"#,
-        r#"'\u0a42'"#,
-        r#"'\u0A42'"#,
-        r#"'\U0001f34c'"#,
-        r#"'\U0001F34C'"#,
+    for literal in decimal_floats {
+        let literal_without_separators = literal.replace('\'', "");
+        for suffix in ["_udl", "fudl"] {
+            let expression = format!("{literal}{suffix}");
+            expressions.push((
+                expression,
+                format!("_CPPv4IE1CIAclL_Zli4{suffix}EL{literal_without_separators}EE_1aE"),
+            ));
+        }
+    }
+    for literal in hexadecimal_floats {
+        let literal_without_separators = format!("0x{}", literal.replace('\'', ""));
+        let expression = format!("0x{literal}_udl");
+        expressions.push((
+            expression,
+            format!("_CPPv4IE1CIAclL_Zli4_udlEL{literal_without_separators}EE_1aE"),
+        ));
+    }
+    let character_values = [
+        (r#"'a'"#, "97"),
+        (r#"'\n'"#, "10"),
+        (r#"'\012'"#, "10"),
+        (r#"'\0'"#, "0"),
+        (r#"'\x0a'"#, "10"),
+        (r#"'\x0A'"#, "10"),
+        (r#"'\u0a42'"#, "2626"),
+        (r#"'\u0A42'"#, "2626"),
+        (r#"'\U0001f34c'"#, "127820"),
+        (r#"'\U0001F34C'"#, "127820"),
     ];
-    for prefix in ["", "u8", "u", "U", "L"] {
-        for literal in character_literals {
+    for (prefix, type_code) in [("", "c"), ("u8", "c"), ("u", "Ds"), ("U", "Di"), ("L", "w")] {
+        for (literal, value) in character_values {
             let expression = format!("{prefix}{literal}");
-            expressions.push((expression.clone(), format!("_CPPv4IE1CIA{expression}_1aE")));
+            expressions.push((expression, format!("_CPPv4IE1CIA{type_code}{value}_1aE")));
+            let expression = format!("{prefix}{literal}_udl");
+            expressions.push((
+                expression,
+                format!("_CPPv4IE1CIAclL_Zli4_udlE{type_code}{value}E_1aE"),
+            ));
         }
     }
     let string_literal = r#""abc\"cba""#;
     expressions.push((
         string_literal.to_string(),
-        format!("_CPPv4IE1CIA{string_literal}_1aE"),
+        "_CPPv4IE1CIALA8_KcE_1aE".to_string(),
     ));
     for expression in [
         "int*",
@@ -3568,7 +3599,9 @@ fn cpp_template_array_bound_expressions_match_upstream() {
             "5 = 6 = 7" => "aSL5EaSL6EL7E",
             "5 = 6 ? 7 = 8 : 3" => "aSL5EquL6EaSL7EL8EL3E",
             "a, 5" => "cm1aL5E",
+            "a = {{1, 2, 3}}" => "aS1ailL1EL2EL3EE",
             "5 ? 7 : 3" => "quL5EL7EL3E",
+            "a(b(c, 1 + d...)..., e(f..., g))" => "cl1aspcl1b1cspplL1E1dEcl1esp1f1gEE",
             "5 || 42" | "5 or 42" => "ooL5EL42E",
             "5 && 42" | "5 and 42" => "aaL5EL42E",
             "5 | 42" | "5 bitor 42" => "orL5EL42E",
@@ -3597,6 +3630,28 @@ fn cpp_template_array_bound_expressions_match_upstream() {
             "alignof(T)" => "at1T",
             "noexcept(-42)" => "nxngL42E",
             "(int)2" => "cviL2E",
+            "new int" | "::new int" => "nw_iE",
+            "new volatile int" => "nw_ViE",
+            "new int[42]" => "nw_AL42E_iE",
+            "new int()" => "nw_ipiE",
+            "new int(5, 42)" => "nw_ipiL5EL42EE",
+            "new int{{}}" => "nw_iilE",
+            "new int{{5, 42}}" => "nw_iilL5EL42EE",
+            "delete p" | "::delete p" => "dl1p",
+            "delete [] p" | "::delete [] p" => "da1p",
+            "A(2)" => "cl1AL2EE",
+            "A[2]" => "ix1AL2E",
+            "a.b.c" => "dtdt1a1b1c",
+            "a->b->c" => "ptpt1a1b1c",
+            "i++" => "pp1i",
+            "i--" => "mm1i",
+            "typeid(T).name" => "dtti1T4nameE",
+            "typeid(a + b).name" => "dttepl1a1b4nameE",
+            "dynamic_cast<T&>(i)++" => "ppdcR1T1i",
+            "static_cast<T&>(i)++" => "ppscR1T1i",
+            "reinterpret_cast<T&>(i)++" => "pprcR1T1i",
+            "const_cast<T&>(i)++" => "ppccR1T1i",
+            "this" => "fpT",
             "++5" => "pp_L5E",
             "--5" => "mm_L5E",
             "*5" => "deL5E",
@@ -3626,6 +3681,23 @@ fn cpp_template_array_bound_expressions_match_upstream() {
     for (_, expected) in expressions {
         assert!(ids.contains(&expected), "expected {expected}, got {ids:?}");
     }
+}
+
+#[test]
+fn cpp_unicode_character_literal_template_bound_uses_encoded_expression_id() {
+    let source = r".. cpp:class:: template<> C<a[u8'\U0001F34C']>
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    assert!(
+        ids.contains(&"_CPPv4IE1CIAc127820_1aE".to_string()),
+        "{ids:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
 }
 
 #[test]

@@ -1028,12 +1028,17 @@ boolean values, integer/floating suffixes and separators, character/string and
 user-defined literals, postfix/member and unary expressions, `sizeof`/
 `noexcept`, casts, new/delete, arithmetic/logical/bitwise/comparison/shift
 operators, assignments, comma expressions, folds, and `typeid`, encoded as
-array bounds. The native encoder emits exact v2 IDs for `nullptr`, booleans,
-decimal integer primaries, names, parentheses, arithmetic, logical/bitwise and
-comparison operators, shifts, pointer-to-member operators, prefix unary
-operators, `sizeof`/`alignof`/`noexcept`, the fundamental C-style cast,
-conditional expressions, assignments, and comma expressions; remaining matrix
-entries still use source spellings.
+array bounds. The native encoder emits exact v2 IDs for primary and suffixed
+integer/floating literals, escaped character and string literals, UDLs,
+`nullptr`/booleans, names, parentheses, arithmetic and logical/bitwise/
+comparison/shift/pointer-to-member operators, prefix unary and postfix
+increment/decrement, calls/subscripts/member access, `sizeof`/`alignof`/
+`noexcept`, basic C-style and named casts, new/delete with array and
+initializer-list forms, `typeid`, assignments, comma expressions, conditional
+expressions, and the fixture's pack-expansion call. The upstream AST
+stringification/display checks, fold-expression v3/v4 IDs, nested template
+expression IDs such as `A<1>::value`, and operator-call-expression ID cases
+remain open.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.
@@ -1202,16 +1207,12 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-09):** `cargo test -p sphinxdocrs` passed 1,255
-library tests plus all default integration/binary targets (including the
-latest 102 C/C++ integration tests). After expanding both fundamental-type
-matrices and the C++ type-definition, placeholder, nested-name,
-class-definition, and literal-expression matrices,
-`cargo test -p sphinxdocrs --test domains_c_cpp`
-passes all 103 C/C++
-integration tests. `cargo test -p docutilsrs` passes all
-library and integration targets, including 70 library tests and 88 parser
-integration tests.
+**Verification (2026-12-09):** `cargo test -p sphinxdocrs --lib` passes all
+1,256 library tests, and `cargo test -p sphinxdocrs --test domains_c_cpp`
+passes all 104 native C/C++ integration tests. A prior full
+`cargo test -p sphinxdocrs` run passed 1,255 library tests and all then-current
+package targets. `cargo test -p docutilsrs` passes all library and integration
+targets, including 70 library tests and 88 parser integration tests.
 `theme_render::tests::local_toc_document_title_uses_page_anchor_after_leading_target`
 guards the root TOC anchor when a document preamble directive precedes its
 title section.
@@ -1265,9 +1266,13 @@ anonymous scope tokens without losing linked signature spans, covered by
 `c_and_cpp_expression_roles_ignore_quoted_identifier_text` ports literal
 handling from the C and C++ `test_domain_*_ast_expressions` suites, ensuring
 string/character contents, escaped quotes, and literal prefixes are not linked
-as identifiers.
-The native scanners now preserve ASCII quoting through smartquote processing;
-full expression AST/stringification and numeric literal matrices remain open.
+as identifiers. The native scanners preserve ASCII quoting through smartquote
+processing. The C++ expression fixture now exercises the selected ID mappings
+listed above; it does not claim full C/C++ expression AST or display parity.
+`cpp_unicode_character_literal_template_bound_uses_encoded_expression_id`
+guards a UTF-8-prefixed universal-character escape through the full C++
+declaration-to-ID path. The expression-v2 unit table also checks operator-call
+and nested-subscript encodings.
 
 **Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
 `test_domain_c_build_*`/`test_domain_c_parse_*` cases in
@@ -1290,13 +1295,14 @@ function-pointer parameters; the call-operator regression extends the upstream
 `test_domain_c_ast_expressions` and `test_domain_cpp_ast_expressions` AST/ID
 matrices remain outstanding beyond the C++ array-bound v2 ID subset. That
 subset now encodes `nullptr`, booleans, decimal integer primaries, simple names,
-parentheses, arithmetic, logical/bitwise and comparison operators, shifts,
-pointer-to-member operators, prefix unary operators, `sizeof`/`alignof`/
-`noexcept`, a fundamental C-style cast, conditional expressions, assignments,
-and comma expressions, but still does not port AST/display behavior or the
-remaining literal/operator encodings. Full
-expression-role parsing, AST/display parity, v3/v4 expression IDs, and complex
-operator-call forms remain open.
+parentheses, the literal/suffix and UDL matrices, arithmetic and
+logical/bitwise/comparison/shift/pointer-to-member operators, prefix/postfix
+unary forms, calls/subscripts/member access, allocation/deallocation and
+initializer lists, casts, `sizeof`/`alignof`/`noexcept`/`typeid`, assignments,
+comma, conditional, and selected pack expressions. Structural AST/display
+parity, fold-expression v3/v4 IDs, nested-template-expression IDs,
+operator-call-expression coverage, and the remaining C expression matrix
+remain open.
 The native flat-map equivalent of the merge portion of
 `test_domain_cpp_normalize_unspecialized_template_args` is covered; the
 upstream hierarchical symbol-tree dump and full environment merge lifecycle

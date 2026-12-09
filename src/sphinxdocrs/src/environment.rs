@@ -7944,7 +7944,7 @@ fn cpp_encode_template_argument(argument: &str) -> Option<String> {
     {
         return Some(format!("Li{argument}E"));
     }
-    cpp_encode_type(argument)
+    cpp_encode_expression_v2(argument).or_else(|| cpp_encode_type(argument))
 }
 
 fn cpp_parenthesized_expression(expression: &str) -> Option<&str> {
@@ -7956,10 +7956,70 @@ fn cpp_parenthesized_expression(expression: &str) -> Option<&str> {
     (close + 1 == expression.len()).then_some(&expression[1..close])
 }
 
+fn cpp_typeid_expression_parts(expression: &str) -> Option<(&str, Option<&str>)> {
+    let rest = expression.strip_prefix("typeid")?;
+    let rest = rest.trim_start();
+    let operand = cpp_parenthesized_expression_prefix(rest)?;
+    let after_operand = rest[operand.len() + 2..].trim_start();
+    if after_operand.is_empty() {
+        return Some((operand, None));
+    }
+    let member = after_operand.strip_prefix('.')?;
+    (!member.is_empty()
+        && member
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_'))
+    .then_some((operand, Some(member)))
+}
+
+fn cpp_parenthesized_expression_prefix(expression: &str) -> Option<&str> {
+    if !expression.starts_with('(') {
+        return None;
+    }
+    let close = cpp_matching_paren(expression, 0)?;
+    Some(&expression[1..close])
+}
+
 fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
     let expression = expression.trim();
     if expression.is_empty() {
         return None;
+    }
+    if expression == "operator()" {
+        return Some("cl".into());
+    }
+    if let Some(template_arguments) = expression
+        .strip_prefix("operator()<")
+        .and_then(|arguments| arguments.strip_suffix('>'))
+    {
+        let encoded_arguments = split_cpp_parameters(template_arguments)
+            .iter()
+            .map(|argument| cpp_encode_template_argument(argument))
+            .collect::<Option<Vec<_>>>()?
+            .concat();
+        return Some(format!("clI{encoded_arguments}E"));
+    }
+    if let Some(pattern) = expression.strip_suffix("...")
+        && !pattern.trim().is_empty()
+    {
+        return Some(format!("sp{}", cpp_encode_expression_v2(pattern)?));
+    }
+    if let Some(initializers) = cpp_braced_initializer_list(expression) {
+        let encoded = split_cpp_parameters(initializers)
+            .iter()
+            .map(|initializer| cpp_encode_expression_v2(initializer))
+            .collect::<Option<Vec<_>>>()?
+            .concat();
+        return Some(format!("il{encoded}E"));
+    }
+    if let Some(encoded) = cpp_encode_quoted_literal_v2(expression) {
+        return Some(encoded);
+    }
+    if let Some(encoded) = cpp_encode_numeric_literal_v2(expression) {
+        return Some(encoded);
+    }
+    if let Some(encoded) = cpp_encode_new_delete_expression(expression) {
+        return Some(encoded);
     }
     if expression == "nullptr" {
         return Some("LDnE".into());
@@ -7969,6 +8029,23 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
     }
     if expression == "false" {
         return Some("L0E".into());
+    }
+    if let Some((operand, member)) = cpp_typeid_expression_parts(expression) {
+        let is_type = cpp_fundamental_type_code(operand).is_some()
+            || operand
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_uppercase());
+        let encoded_operand = if is_type {
+            cpp_encode_type(operand)?
+        } else {
+            cpp_encode_expression_v2(operand)?
+        };
+        let typeid = format!("t{}{encoded_operand}", if is_type { "i" } else { "e" });
+        return Some(match member {
+            Some(member) => format!("dt{typeid}{}{member}E", member.chars().count()),
+            None => typeid,
+        });
     }
     if expression.bytes().all(|byte| byte.is_ascii_digit()) {
         return Some(format!("L{expression}E"));
@@ -7991,6 +8068,13 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
                 cpp_encode_expression_v2(operand)?
             ));
         }
+    }
+    if let Some((kind, target_type, operand)) = cpp_named_cast_expression_parts(expression) {
+        return Some(format!(
+            "{kind}{}{}",
+            cpp_encode_type(target_type)?,
+            cpp_encode_expression_v2(operand)?
+        ));
     }
     if let Some((left, right)) = cpp_split_expression_token(expression, ",", true) {
         return Some(format!(
@@ -8165,6 +8249,43 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
     if let Some(operand) = expression.strip_prefix("compl ") {
         return Some(format!("co{}", cpp_encode_expression_v2(operand)?));
     }
+    if let Some(operand) = expression.strip_suffix("++") {
+        return Some(format!("pp{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(operand) = expression.strip_suffix("--") {
+        return Some(format!("mm{}", cpp_encode_expression_v2(operand)?));
+    }
+    if expression.ends_with(')')
+        && let Some((callee, arguments)) = cpp_call_expression_parts(expression)
+    {
+        let encoded_arguments = split_cpp_parameters(arguments)
+            .iter()
+            .map(|argument| cpp_encode_expression_v2(argument))
+            .collect::<Option<Vec<_>>>()?
+            .concat();
+        return Some(format!(
+            "cl{}{encoded_arguments}E",
+            cpp_encode_expression_v2(callee)?
+        ));
+    }
+    if expression.ends_with(']')
+        && let Some((array, bound)) = cpp_subscript_expression_parts(expression)
+    {
+        return Some(format!(
+            "ix{}{}",
+            cpp_encode_expression_v2(array)?,
+            cpp_encode_expression_v2(bound)?
+        ));
+    }
+    for (operator, code) in [("->", "pt"), (".", "dt")] {
+        if let Some((left, right)) = cpp_split_expression_token(expression, operator, true) {
+            return Some(format!(
+                "{code}{}{}",
+                cpp_encode_expression_v2(left)?,
+                cpp_encode_expression_v2(right)?
+            ));
+        }
+    }
     if cpp_fundamental_type_code(expression).is_some() {
         return None;
     }
@@ -8175,7 +8296,373 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
             .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
             && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
     });
+    if expression == "this" {
+        return Some("fpT".into());
+    }
     is_name.then(|| cpp_encode_name(expression)).flatten()
+}
+
+fn cpp_named_cast_expression_parts(expression: &str) -> Option<(&'static str, &str, &str)> {
+    for (keyword, code) in [
+        ("dynamic_cast", "dc"),
+        ("static_cast", "sc"),
+        ("reinterpret_cast", "rc"),
+        ("const_cast", "cc"),
+    ] {
+        let Some(rest) = expression.strip_prefix(keyword) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        if !rest.starts_with('<') {
+            continue;
+        }
+        let mut depth = 0usize;
+        let mut type_end = None;
+        for (index, character) in rest.char_indices() {
+            match character {
+                '<' => depth += 1,
+                '>' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        type_end = Some(index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let type_end = type_end?;
+        let target_type = rest[1..type_end].trim();
+        let call = rest[type_end + 1..].trim_start();
+        let operand = cpp_parenthesized_expression(call)?;
+        return (!target_type.is_empty()).then_some((code, target_type, operand));
+    }
+    None
+}
+
+fn cpp_call_expression_parts(expression: &str) -> Option<(&str, &str)> {
+    let close = expression.len().checked_sub(1)?;
+    for (open, character) in expression.char_indices() {
+        if character == '(' && cpp_matching_paren(expression, open) == Some(close) {
+            let callee = expression[..open].trim_end();
+            return (!callee.is_empty()).then_some((callee, &expression[open + 1..close]));
+        }
+    }
+    None
+}
+
+fn cpp_subscript_expression_parts(expression: &str) -> Option<(&str, &str)> {
+    let mut depth = 0usize;
+    for (open, character) in expression.char_indices().rev() {
+        match character {
+            ']' => depth += 1,
+            '[' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some((
+                        &expression[..open],
+                        &expression[open + 1..expression.len() - 1],
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn cpp_encode_quoted_literal_v2(expression: &str) -> Option<String> {
+    let (prefix, rest) = ["u8", "u", "U", "L"]
+        .into_iter()
+        .find_map(|prefix| expression.strip_prefix(prefix).map(|rest| (prefix, rest)))
+        .unwrap_or(("", expression));
+    let quote = rest.chars().next()?;
+    if !matches!(quote, '\'' | '"') {
+        return None;
+    }
+    let close = cpp_quoted_literal_end(rest, quote)?;
+    let content = &rest[1..close];
+    let suffix = &rest[close + 1..];
+    let code = match (prefix, quote) {
+        ("", '\'') | ("u8", '\'') => "c",
+        ("u", '\'') => "Ds",
+        ("U", '\'') => "Di",
+        ("L", '\'') => "w",
+        ("", '"') => "Kc",
+        ("u8", '"') => "Du",
+        ("u", '"') => "Ds",
+        ("U", '"') => "Di",
+        ("L", '"') => "w",
+        _ => return None,
+    };
+    if quote == '\'' {
+        let value = cpp_unescape_literal_content(content)?;
+        let value = value.first()?;
+        let character = char::from_u32(*value)?;
+        let literal = format!("{code}{}", character as u32);
+        return cpp_encode_user_defined_literal(suffix, &literal)
+            .or_else(|| suffix.is_empty().then_some(literal));
+    }
+
+    let decoded = cpp_unescape_literal_content(content)?
+        .into_iter()
+        .map(char::from_u32)
+        .collect::<Option<String>>()?;
+    let has_suffix = !suffix.is_empty();
+    let size = decoded.len() + usize::from(!has_suffix);
+    let literal = format!("LA{size}_{code}E");
+    cpp_encode_user_defined_literal(suffix, &literal)
+        .or_else(|| suffix.is_empty().then_some(literal))
+}
+
+fn cpp_encode_numeric_literal_v2(expression: &str) -> Option<String> {
+    let body_end = cpp_numeric_literal_body_end(expression)?;
+    let body = &expression[..body_end];
+    let suffix = &expression[body_end..];
+    let normalized_body = body.replace('\'', "");
+    let literal = format!("L{normalized_body}E");
+    if suffix.is_empty() || suffix.chars().all(|character| "uUlLfF".contains(character)) {
+        return Some(format!("L{normalized_body}{suffix}E"));
+    }
+    let valid_suffix = suffix
+        .strip_prefix('_')
+        .is_some_and(|suffix| !suffix.is_empty())
+        || suffix
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_');
+    valid_suffix
+        .then(|| cpp_encode_user_defined_literal(suffix, &literal))
+        .flatten()
+}
+
+fn cpp_encode_user_defined_literal(suffix: &str, literal: &str) -> Option<String> {
+    if suffix.is_empty()
+        || !suffix
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return None;
+    }
+    Some(format!(
+        "clL_Zli{}{suffix}E{literal}E",
+        suffix.chars().count()
+    ))
+}
+
+fn cpp_numeric_literal_body_end(expression: &str) -> Option<usize> {
+    let bytes = expression.as_bytes();
+    let (mut cursor, radix, exponent_marker) =
+        if expression.starts_with("0x") || expression.starts_with("0X") {
+            (2, 16, Some([b'p', b'P']))
+        } else if expression.starts_with("0b") || expression.starts_with("0B") {
+            (2, 2, None)
+        } else {
+            (0, 10, Some([b'e', b'E']))
+        };
+    let mut digits = 0usize;
+    while cursor < bytes.len() && (bytes[cursor] == b'\'' || byte_digit(bytes[cursor], radix)) {
+        if bytes[cursor] != b'\'' {
+            digits += 1;
+        }
+        cursor += 1;
+    }
+    if radix != 2 && bytes.get(cursor) == Some(&b'.') {
+        cursor += 1;
+        while cursor < bytes.len() && (bytes[cursor] == b'\'' || byte_digit(bytes[cursor], radix)) {
+            if bytes[cursor] != b'\'' {
+                digits += 1;
+            }
+            cursor += 1;
+        }
+    }
+    if exponent_marker
+        .is_some_and(|markers| bytes.get(cursor).is_some_and(|byte| markers.contains(byte)))
+    {
+        cursor += 1;
+        if matches!(bytes.get(cursor), Some(b'+' | b'-')) {
+            cursor += 1;
+        }
+        let exponent_start = cursor;
+        while cursor < bytes.len() && (bytes[cursor] == b'\'' || byte_digit(bytes[cursor], radix)) {
+            cursor += 1;
+        }
+        if cursor == exponent_start {
+            return None;
+        }
+    }
+    (digits > 0).then_some(cursor)
+}
+
+fn byte_digit(byte: u8, radix: u8) -> bool {
+    match radix {
+        2 => matches!(byte, b'0' | b'1'),
+        10 => byte.is_ascii_digit(),
+        16 => byte.is_ascii_hexdigit(),
+        _ => false,
+    }
+}
+
+fn cpp_quoted_literal_end(source: &str, quote: char) -> Option<usize> {
+    let mut escaped = false;
+    for (index, character) in source.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+        } else if character == '\\' {
+            escaped = true;
+        } else if character == quote {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn cpp_unescape_literal_content(content: &str) -> Option<Vec<u32>> {
+    let bytes = content.as_bytes();
+    let mut values = Vec::new();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        if bytes[cursor] != b'\\' {
+            let character = content[cursor..].chars().next()?;
+            values.push(character as u32);
+            cursor += character.len_utf8();
+            continue;
+        }
+        cursor += 1;
+        let escape = *bytes.get(cursor)?;
+        cursor += 1;
+        let value = match escape {
+            b'a' => 7,
+            b'b' => 8,
+            b'f' => 12,
+            b'n' => 10,
+            b'r' => 13,
+            b't' => 9,
+            b'v' => 11,
+            b'\\' => 92,
+            b'\'' => 39,
+            b'"' => 34,
+            b'?' => 63,
+            b'x' => {
+                let start = cursor;
+                while cursor < bytes.len() && bytes[cursor].is_ascii_hexdigit() {
+                    cursor += 1;
+                }
+                u32::from_str_radix(content.get(start..cursor)?, 16).ok()?
+            }
+            b'u' | b'U' => {
+                let digits = if escape == b'u' { 4 } else { 8 };
+                let end = cursor.checked_add(digits)?;
+                let value = u32::from_str_radix(content.get(cursor..end)?, 16).ok()?;
+                cursor = end;
+                value
+            }
+            b'0'..=b'7' => {
+                let start = cursor - 1;
+                let mut end = cursor;
+                while end < bytes.len() && end - start < 3 && matches!(bytes[end], b'0'..=b'7') {
+                    end += 1;
+                }
+                cursor = end;
+                u32::from_str_radix(content.get(start..end)?, 8).ok()?
+            }
+            _ => return None,
+        };
+        values.push(value);
+    }
+    Some(values)
+}
+
+fn cpp_braced_initializer_list(expression: &str) -> Option<&str> {
+    if !expression.starts_with('{') || cpp_matching_brace(expression, 0)? + 1 != expression.len() {
+        return None;
+    }
+    let mut contents = expression[1..expression.len() - 1].trim();
+    if contents.starts_with('{')
+        && let Some(nested_close) = cpp_matching_brace(contents, 0)
+        && nested_close + 1 == contents.len()
+    {
+        contents = contents[1..nested_close].trim();
+    }
+    Some(contents)
+}
+
+fn cpp_encode_new_delete_expression(expression: &str) -> Option<String> {
+    let delete_rest = expression
+        .strip_prefix("::delete")
+        .or_else(|| expression.strip_prefix("delete"));
+    if let Some(rest) = delete_rest {
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let rest = rest.trim_start();
+        if let Some(operand) = rest.strip_prefix("[]") {
+            return Some(format!(
+                "da{}",
+                cpp_encode_expression_v2(operand.trim_start())?
+            ));
+        }
+        return Some(format!("dl{}", cpp_encode_expression_v2(rest)?));
+    }
+
+    let new_rest = expression
+        .strip_prefix("::new")
+        .or_else(|| expression.strip_prefix("new"))?;
+    if !new_rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let declaration = new_rest.trim_start();
+    if let Some(opening) = declaration.find('[') {
+        let array = declaration.strip_suffix(']')?;
+        let element_type = array[..opening].trim();
+        let bound = array[opening + 1..].trim();
+        let encoded_bound = cpp_encode_expression_v2(bound)?;
+        return Some(format!(
+            "nw_A{encoded_bound}_{}E",
+            cpp_encode_type(element_type)?
+        ));
+    }
+    if let Some(opening) = declaration.find('(') {
+        let close = cpp_matching_paren(declaration, opening)?;
+        if close + 1 != declaration.len() {
+            return None;
+        }
+        let allocated_type = declaration[..opening].trim();
+        let arguments = split_cpp_parameters(&declaration[opening + 1..close]);
+        let encoded_arguments = arguments
+            .iter()
+            .map(|argument| cpp_encode_expression_v2(argument))
+            .collect::<Option<Vec<_>>>()?
+            .concat();
+        return Some(format!(
+            "nw_{}pi{encoded_arguments}E",
+            cpp_encode_type(allocated_type)?
+        ));
+    }
+    if let Some(opening) = declaration.find('{') {
+        let close = cpp_matching_brace(declaration, opening)?;
+        if close + 1 != declaration.len() {
+            return None;
+        }
+        let allocated_type = declaration[..opening].trim();
+        let mut contents = declaration[opening + 1..close].trim();
+        if contents.starts_with('{')
+            && let Some(nested_close) = cpp_matching_brace(contents, 0)
+            && nested_close + 1 == contents.len()
+        {
+            contents = contents[1..nested_close].trim();
+        }
+        let arguments = split_cpp_parameters(contents);
+        let encoded_arguments = arguments
+            .iter()
+            .map(|argument| cpp_encode_expression_v2(argument))
+            .collect::<Option<Vec<_>>>()?
+            .concat();
+        return Some(format!(
+            "nw_{}il{encoded_arguments}E",
+            cpp_encode_type(allocated_type)?
+        ));
+    }
+    Some(format!("nw_{}E", cpp_encode_type(declaration)?))
 }
 
 fn cpp_split_expression_token<'a>(
@@ -8219,6 +8706,12 @@ fn cpp_split_expression_token<'a>(
             let previous = expression[..cursor].chars().next_back();
             let previous_nonspace = expression[..cursor].trim_end().chars().next_back();
             let next = expression[end..].chars().next();
+            let left_operand = expression[..cursor].trim_end();
+            let decimal_point = token == "."
+                && left_operand
+                    .chars()
+                    .next()
+                    .is_some_and(|character| character.is_ascii_digit() || character == '.');
             let word_token = token
                 .chars()
                 .all(|character| character.is_ascii_alphanumeric() || character == '_');
@@ -8243,7 +8736,19 @@ fn cpp_split_expression_token<'a>(
                 || previous_nonspace.is_some_and(|character| {
                     !matches!(
                         character,
-                        '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '!' | '=' | '?' | ':' | '(' | ','
+                        '+' | '-'
+                            | '*'
+                            | '/'
+                            | '%'
+                            | '&'
+                            | '|'
+                            | '^'
+                            | '!'
+                            | '='
+                            | '?'
+                            | ':'
+                            | '('
+                            | ','
                     )
                 });
             if word_boundary
@@ -8251,6 +8756,7 @@ fn cpp_split_expression_token<'a>(
                 && compound_operator
                 && standalone_equal
                 && binary_left_operand
+                && !decimal_point
             {
                 if !rightmost {
                     return Some((&expression[..cursor], &expression[end..]));
@@ -8299,12 +8805,7 @@ fn cpp_split_expression_operator(expression: &str, operator: char) -> Option<(&s
 
         if character == '"' || character == '\'' {
             quote = Some(character);
-        } else if character == operator
-            && angle == 0
-            && paren == 0
-            && bracket == 0
-            && brace == 0
-        {
+        } else if character == operator && angle == 0 && paren == 0 && bracket == 0 && brace == 0 {
             let previous_nonspace = expression[..index].trim_end().chars().next_back();
             let next = expression[index + character.len_utf8()..].chars().next();
             if previous_nonspace.is_none()
@@ -8329,6 +8830,7 @@ fn cpp_split_expression_operator(expression: &str, operator: char) -> Option<(&s
                 )
                 || matches!(next, Some('+' | '-' | '*' | '/' | '%'))
                 || matches!(previous_nonspace, Some('e' | 'E' | 'p' | 'P'))
+                || (operator == '-' && next == Some('>'))
             {
                 continue;
             }
@@ -8349,7 +8851,10 @@ fn cpp_split_expression_operator(expression: &str, operator: char) -> Option<(&s
     }
 
     let split = split?;
-    Some((&expression[..split], &expression[split + operator.len_utf8()..]))
+    Some((
+        &expression[..split],
+        &expression[split + operator.len_utf8()..],
+    ))
 }
 
 fn cpp_conditional_expression_parts(expression: &str) -> Option<(&str, &str, &str)> {
@@ -8435,6 +8940,8 @@ fn cpp_array_template_argument(argument: &str) -> Option<(&str, &str)> {
     let bound = argument[opening + 1..without_close.len()].trim();
     if element_type.is_empty()
         || bound.is_empty()
+        || element_type.contains('[')
+        || element_type.contains(']')
         || element_type.contains('(')
         || element_type.contains(')')
         || element_type.starts_with('"')
@@ -8602,9 +9109,24 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
     }
 
     let mut prefix = String::new();
-    if let Some(unqualified) = ty.strip_prefix("const ") {
+    let mut is_const = false;
+    let mut is_volatile = false;
+    loop {
+        if let Some(unqualified) = ty.strip_prefix("const ") {
+            is_const = true;
+            ty = unqualified.to_string();
+        } else if let Some(unqualified) = ty.strip_prefix("volatile ") {
+            is_volatile = true;
+            ty = unqualified.to_string();
+        } else {
+            break;
+        }
+    }
+    if is_volatile {
+        prefix.push('V');
+    }
+    if is_const {
         prefix.push('K');
-        ty = unqualified.to_string();
     }
     if let Some(referenced) = ty.strip_suffix("&&") {
         return Some(format!("O{prefix}{}", cpp_encode_type(referenced)?));
@@ -9834,6 +10356,55 @@ mod tests {
                 "{declaration}"
             );
         }
+    }
+
+    #[test]
+    fn cpp_expression_v2_encodes_calls_subscripts_and_member_chains() {
+        assert_eq!(
+            cpp_encode_expression_v2("A(2)").as_deref(),
+            Some("cl1AL2EE")
+        );
+        assert_eq!(cpp_encode_expression_v2("A[2]").as_deref(), Some("ix1AL2E"));
+        assert_eq!(
+            cpp_encode_expression_v2("a[A[2]]").as_deref(),
+            Some("ix1aix1AL2E")
+        );
+        assert_eq!(
+            cpp_encode_expression_v2("a.b.c").as_deref(),
+            Some("dtdt1a1b1c")
+        );
+        assert_eq!(
+            cpp_encode_expression_v2("a->b->c").as_deref(),
+            Some("ptpt1a1b1c")
+        );
+        assert_eq!(
+            cpp_encode_expression_v2("typeid(T).name").as_deref(),
+            Some("dtti1T4nameE")
+        );
+        assert_eq!(
+            cpp_encode_expression_v2("typeid(a + b).name").as_deref(),
+            Some("dttepl1a1b4nameE")
+        );
+        assert_eq!(
+            cpp_encode_expression_v2(r#"u8'\U0001F34C'"#).as_deref(),
+            Some("c127820")
+        );
+        assert_eq!(
+            cpp_encode_template_argument(r#"a[u8'\U0001F34C']"#).as_deref(),
+            Some("Ac127820_1a")
+        );
+        assert_eq!(
+            cpp_encode_expression_v2("operator()()").as_deref(),
+            Some("clclE")
+        );
+        assert_eq!(
+            cpp_encode_expression_v2("operator()<int>()").as_deref(),
+            Some("clclIiEE")
+        );
+        assert_eq!(
+            cpp_encode_expression_v2("a(b(c, 1 + d...)..., e(f..., g))").as_deref(),
+            Some("cl1aspcl1b1cspplL1E1dEcl1esp1f1gEE")
+        );
     }
 
     #[cfg(not(feature = "csl-citeproc"))]

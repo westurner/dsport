@@ -8,7 +8,7 @@
 //! Output is a fragment (no `<html>`/`<head>`/`<body>` envelope).
 
 use crate::doctree::{Doctree, Node, NodeId, NodeKind, SignatureReference};
-use crate::signature::{SignatureDisplay, domain_signature_text};
+use crate::signature::{SignatureDisplay, SignatureReplacement, domain_signature_text};
 use std::fmt::Write as _;
 
 pub fn html5(
@@ -103,13 +103,50 @@ fn signature_references_after_display(
                 0
             };
             Some(SignatureReference {
-                start: start + start_shift,
-                end: end + end_shift,
+                start: signature_position_after_replacements(
+                    start + start_shift,
+                    false,
+                    &display.replacements,
+                ),
+                end: signature_position_after_replacements(
+                    end + end_shift,
+                    true,
+                    &display.replacements,
+                ),
                 uri: reference.uri.clone(),
                 classes: reference.classes.clone(),
             })
         })
         .collect()
+}
+
+fn signature_position_after_replacements(
+    position: usize,
+    is_end: bool,
+    replacements: &[SignatureReplacement],
+) -> usize {
+    let mut shift = 0isize;
+    let position = position as isize;
+    for replacement in replacements {
+        let start = replacement.start as isize;
+        let end = replacement.end as isize;
+        let replacement_len = replacement.replacement_len as isize;
+        let delta = replacement_len - (end - start);
+        if position < start {
+            break;
+        }
+        if position <= end {
+            if position == end {
+                return (end + shift + delta) as usize;
+            }
+            if position == start || !is_end {
+                return (start + shift) as usize;
+            }
+            return (start + shift + replacement_len) as usize;
+        }
+        shift += delta;
+    }
+    (position + shift).max(0) as usize
 }
 
 enum Task {
@@ -924,6 +961,7 @@ fn emit_enter(
                         removed_prefix: 0,
                         insertion_point: 0,
                         inserted_len: 0,
+                        replacements: Vec::new(),
                     }
                 };
                 let visible_signature = &signature_display.text;
@@ -1756,6 +1794,38 @@ mod tests {
         assert!(rendered.contains("union [anonymous]"));
         assert!(!rendered.contains("union @data"));
         assert!(rendered.contains("id=\"_CPPv4N4DataUt4_dataE\""));
+    }
+
+    #[test]
+    fn cpp_anonymous_signature_reference_tracks_display_replacement() {
+        let mut tree = Doctree::new_document("api.rst");
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "cpp cpp class".into(),
+                ids: "_CPPv4NUt1_a1AE".into(),
+                sig_text: "cpp:class @a::A".into(),
+                signature_references: vec![SignatureReference {
+                    start: "cpp:class ".len(),
+                    end: "cpp:class @a".len(),
+                    uri: "#anonymous-scope".into(),
+                    classes: "reference internal".into(),
+                }],
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(
+            rendered.contains("href=\"#anonymous-scope\">[anonymous]</a>::A"),
+            "{rendered}"
+        );
     }
 
     #[test]

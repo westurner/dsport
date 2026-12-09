@@ -1202,9 +1202,9 @@ library tests plus all default integration/binary targets (including the then
 92 C/C++ integration tests). After expanding both fundamental-type matrices
 and the C++ type-definition, placeholder, nested-name, class-definition, and
 literal-expression matrices, `cargo test -p sphinxdocrs --test domains_c_cpp`
-passes all 100 C/C++
+passes all 101 C/C++
 integration tests. `cargo test -p docutilsrs` passes all
-library and integration targets, including 69 library tests and 88 parser
+library and integration targets, including 70 library tests and 88 parser
 integration tests.
 `theme_render::tests::local_toc_document_title_uses_page_anchor_after_leading_target`
 guards the root TOC anchor when a document preamble directive precedes its
@@ -1244,6 +1244,12 @@ closes that diagnostics case, not the broader H3f grammar or parity gates.
 ports the C and C++ `test_domain_*_build_anon_dup_decl` cases, checking their
 two expected unresolved anonymous-scope identifier warnings in nitpicky mode.
 It exercises diagnostics from both domain inventories in one native build.
+`c_anonymous_aggregate_signatures_use_anonymous_labels` now includes the
+nested `@a.A` case from `test_domain_c_ast_anon_definitions`;
+`cpp_anonymous_nested_class_id_and_display_match_upstream` ports the nested
+`@a::A` class case from `test_domain_cpp_ast_anon_definitions`. C++ signature
+display replaces anonymous scope tokens without losing linked signature
+spans, covered by `cpp_anonymous_signature_reference_tracks_display_replacement`.
 
 **Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
 `test_domain_c_build_*`/`test_domain_c_parse_*` cases in

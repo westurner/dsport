@@ -3,14 +3,30 @@ pub(crate) struct SignatureDisplay {
     pub removed_prefix: usize,
     pub insertion_point: usize,
     pub inserted_len: usize,
+    pub replacements: Vec<SignatureReplacement>,
+}
+
+pub(crate) struct SignatureReplacement {
+    pub start: usize,
+    pub end: usize,
+    pub replacement_len: usize,
 }
 
 pub(crate) fn domain_signature_text(sig_text: &str) -> SignatureDisplay {
+    let mut display = domain_signature_base(sig_text);
+    if sig_text.starts_with("cpp:") {
+        replace_cpp_anonymous_names(sig_text, &mut display);
+    }
+    display
+}
+
+fn domain_signature_base(sig_text: &str) -> SignatureDisplay {
     let unchanged = || SignatureDisplay {
         text: sig_text.to_string(),
         removed_prefix: 0,
         insertion_point: 0,
         inserted_len: 0,
+        replacements: Vec::new(),
     };
     let Some(space) = sig_text.find(' ') else {
         return unchanged();
@@ -44,6 +60,7 @@ pub(crate) fn domain_signature_text(sig_text: &str) -> SignatureDisplay {
             removed_prefix: prefix_len,
             insertion_point,
             inserted_len: insertion.len(),
+            replacements: Vec::new(),
         };
     }
 
@@ -59,6 +76,7 @@ pub(crate) fn domain_signature_text(sig_text: &str) -> SignatureDisplay {
                 removed_prefix: prefix_len,
                 insertion_point,
                 inserted_len: " concept".len(),
+                replacements: Vec::new(),
             };
         }
         let replacement = "concept ";
@@ -67,6 +85,7 @@ pub(crate) fn domain_signature_text(sig_text: &str) -> SignatureDisplay {
             removed_prefix: prefix_len,
             insertion_point: prefix_len,
             inserted_len: replacement.len(),
+            replacements: Vec::new(),
         };
     }
 
@@ -85,17 +104,62 @@ pub(crate) fn domain_signature_text(sig_text: &str) -> SignatureDisplay {
         "cpp:union" => "union ",
         _ => return unchanged(),
     };
-    let displayed_rest = if directive == "cpp:union" && rest == "@data" {
-        "[anonymous]"
-    } else {
-        rest
-    };
     SignatureDisplay {
-        text: format!("{replacement}{displayed_rest}"),
+        text: format!("{replacement}{rest}"),
         removed_prefix: prefix_len,
         insertion_point: prefix_len,
         inserted_len: replacement.len(),
+        replacements: Vec::new(),
     }
+}
+
+fn replace_cpp_anonymous_names(sig_text: &str, display: &mut SignatureDisplay) {
+    let mut replacements = Vec::new();
+    let bytes = sig_text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'@' {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        index += 1;
+        while index < bytes.len()
+            && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+        {
+            index += 1;
+        }
+        if index == start + 1 {
+            continue;
+        }
+
+        let Some(display_start) = start.checked_sub(display.removed_prefix) else {
+            continue;
+        };
+        let display_start = display_start
+            + usize::from(start >= display.insertion_point) * display.inserted_len;
+        let Some(display_end) = index.checked_sub(display.removed_prefix) else {
+            continue;
+        };
+        let display_end = display_end
+            + usize::from(index > display.insertion_point) * display.inserted_len;
+        if display.text.get(display_start..display_end) != sig_text.get(start..index) {
+            continue;
+        }
+        replacements.push(SignatureReplacement {
+            start: display_start,
+            end: display_end,
+            replacement_len: "[anonymous]".len(),
+        });
+    }
+
+    for replacement in replacements.iter().rev() {
+        display.text.replace_range(
+            replacement.start..replacement.end,
+            "[anonymous]",
+        );
+    }
+    display.replacements = replacements;
 }
 
 fn cpp_type_signature(prefix_len: usize, rest: &str) -> SignatureDisplay {
@@ -112,6 +176,7 @@ fn cpp_type_signature(prefix_len: usize, rest: &str) -> SignatureDisplay {
             removed_prefix: prefix_len,
             insertion_point: prefix_len,
             inserted_len: 0,
+            replacements: Vec::new(),
         };
     }
 
@@ -139,6 +204,7 @@ fn cpp_type_signature(prefix_len: usize, rest: &str) -> SignatureDisplay {
             removed_prefix: prefix_len,
             insertion_point: prefix_len + template_end + 1,
             inserted_len: insertion.len(),
+            replacements: Vec::new(),
         }
     } else {
         let insertion = format!("{keyword} ");
@@ -147,6 +213,7 @@ fn cpp_type_signature(prefix_len: usize, rest: &str) -> SignatureDisplay {
             removed_prefix: prefix_len,
             insertion_point: prefix_len,
             inserted_len: insertion.len(),
+            replacements: Vec::new(),
         }
     }
 }
@@ -163,6 +230,7 @@ fn c_signature_text(prefix_len: usize, directive: &str, rest: &str) -> Signature
                 removed_prefix: 0,
                 insertion_point: 0,
                 inserted_len: 0,
+                replacements: Vec::new(),
             };
         }
     };
@@ -175,6 +243,7 @@ fn c_signature_text(prefix_len: usize, directive: &str, rest: &str) -> Signature
             removed_prefix: prefix_len + anonymous_end,
             insertion_point: prefix_len,
             inserted_len: inserted.len(),
+            replacements: Vec::new(),
         };
     }
     SignatureDisplay {
@@ -182,6 +251,7 @@ fn c_signature_text(prefix_len: usize, directive: &str, rest: &str) -> Signature
         removed_prefix: prefix_len,
         insertion_point: prefix_len,
         inserted_len: keyword.len(),
+        replacements: Vec::new(),
     }
 }
 

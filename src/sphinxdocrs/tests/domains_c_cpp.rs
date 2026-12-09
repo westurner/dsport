@@ -1534,6 +1534,8 @@ fn c_anonymous_aggregate_signatures_use_anonymous_labels() {
 .. c:union:: @b
 
 .. c:enum:: @c
+
+.. c:struct:: @a.A
 ";
     let (_src, _doctrees, mut env) = make_env(source);
     env.find_files().unwrap();
@@ -1541,7 +1543,7 @@ fn c_anonymous_aggregate_signatures_use_anonymous_labels() {
 
     let tree = env.get_doctree("index").unwrap();
     let ids = object_ids(&tree);
-    for id in ["c.@a", "c.@b", "c.@c"] {
+    for id in ["c.@a", "c.@b", "c.@c", "c.@a.A"] {
         assert!(ids.contains(&id.to_string()), "missing {id}: {ids:?}");
     }
 
@@ -1552,6 +1554,7 @@ fn c_anonymous_aggregate_signatures_use_anonymous_labels() {
     );
     for signature in [
         "struct [anonymous]",
+        "struct [anonymous].A",
         "union [anonymous]",
         "enum [anonymous]",
     ] {
@@ -1560,10 +1563,34 @@ fn c_anonymous_aggregate_signatures_use_anonymous_labels() {
     let text = docutilsrs::text(&tree);
     for signature in [
         "struct [anonymous]",
+        "struct [anonymous].A",
         "union [anonymous]",
         "enum [anonymous]",
     ] {
         assert!(text.contains(signature), "missing {signature}:\n{text}");
+    }
+}
+
+#[test]
+fn cpp_anonymous_nested_class_id_and_display_match_upstream() {
+    let (_src, _doctrees, mut env) = make_env(".. cpp:class:: @a::A\n");
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    assert!(
+        object_ids(&tree).contains(&"_CPPv4NUt1_a1AE".to_string()),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+    let html = docutilsrs::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    let text = docutilsrs::text(&tree);
+    for output in [&html, &text] {
+        assert!(output.contains("class [anonymous]::A"), "{output}");
     }
 }
 

@@ -3325,13 +3325,16 @@ fn cpp_template_array_bound_expressions_match_upstream() {
         ));
     }
     for expression in [
-        "5 + 42", "5 || 42", "5 && 42", "5 == 42", "5 != 42", "5 < 42", "5 > 42", "5 << 42",
-        "5 >> 42",
+        "5 + 42", "5 - 42", "5 * 42", "5 / 42", "5 % 42", "5 || 42", "5 && 42", "5 == 42",
+        "5 != 42", "5 < 42", "5 > 42", "5 << 42", "5 >> 42",
     ] {
-        let encoded = if expression == "5 + 42" {
-            "plL5EL42E"
-        } else {
-            expression
+        let encoded = match expression {
+            "5 + 42" => "plL5EL42E",
+            "5 - 42" => "miL5EL42E",
+            "5 * 42" => "mlL5EL42E",
+            "5 / 42" => "dvL5EL42E",
+            "5 % 42" => "rmL5EL42E",
+            _ => expression,
         };
         expressions.push((expression.to_string(), format!("_CPPv4IE1CIA{encoded}_1aE")));
     }
@@ -3540,6 +3543,14 @@ fn cpp_template_array_bound_expressions_match_upstream() {
         let encoded = match expression {
             "5 + 42" => "plL5EL42E",
             "5 ? 7 : 3" => "quL5EL7EL3E",
+            "++5" => "pp_L5E",
+            "--5" => "mm_L5E",
+            "*5" => "deL5E",
+            "&5" => "adL5E",
+            "!5" | "not 5" => "ntL5E",
+            "~5" | "compl 5" => "coL5E",
+            "+5" => "psL5E",
+            "-5" => "ngL5E",
             "(5)" => "L5E",
             "C" => "1C",
             other => other,

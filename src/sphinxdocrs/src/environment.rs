@@ -7969,6 +7969,15 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
     {
         return cpp_encode_expression_v2(&expression[1..expression.len() - 1]);
     }
+    if ["sizeof", "alignof", "noexcept"].iter().any(|keyword| {
+        expression
+            .strip_prefix(keyword)
+            .is_some_and(|rest| {
+                rest.starts_with('(') || rest.starts_with(char::is_whitespace)
+            })
+    }) {
+        return None;
+    }
     if let Some((condition, consequent, alternative)) = cpp_conditional_expression_parts(expression)
     {
         return Some(format!(
@@ -7984,6 +7993,52 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
             cpp_encode_expression_v2(left)?,
             cpp_encode_expression_v2(right)?
         ));
+    }
+    if let Some((left, right)) = cpp_split_expression_operator(expression, '-') {
+        return Some(format!(
+            "mi{}{}",
+            cpp_encode_expression_v2(left)?,
+            cpp_encode_expression_v2(right)?
+        ));
+    }
+    for (operator, code) in [('*', "ml"), ('/', "dv"), ('%', "rm")] {
+        if let Some((left, right)) = cpp_split_expression_operator(expression, operator) {
+            return Some(format!(
+                "{code}{}{}",
+                cpp_encode_expression_v2(left)?,
+                cpp_encode_expression_v2(right)?
+            ));
+        }
+    }
+    if let Some(operand) = expression.strip_prefix("++") {
+        return Some(format!("pp_{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(operand) = expression.strip_prefix("--") {
+        return Some(format!("mm_{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(operand) = expression.strip_prefix('+') {
+        return Some(format!("ps{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(operand) = expression.strip_prefix('-') {
+        return Some(format!("ng{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(operand) = expression.strip_prefix('*') {
+        return Some(format!("de{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(operand) = expression.strip_prefix('&') {
+        return Some(format!("ad{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(operand) = expression.strip_prefix('!') {
+        return Some(format!("nt{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(operand) = expression.strip_prefix('~') {
+        return Some(format!("co{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(operand) = expression.strip_prefix("not ") {
+        return Some(format!("nt{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(operand) = expression.strip_prefix("compl ") {
+        return Some(format!("co{}", cpp_encode_expression_v2(operand)?));
     }
     if cpp_fundamental_type_code(expression).is_some() {
         return None;
@@ -8024,13 +8079,16 @@ fn cpp_split_expression_operator(expression: &str, operator: char) -> Option<(&s
             && bracket == 0
             && brace == 0
         {
-            let previous = expression[..index].chars().next_back();
+            let previous_nonspace = expression[..index].trim_end().chars().next_back();
             let next = expression[index + character.len_utf8()..].chars().next();
-            if previous.is_none()
+            if previous_nonspace.is_none()
                 || next.is_none()
-                || matches!(previous, Some('+' | '-' | '*' | '/' | '%'))
+                || matches!(
+                    previous_nonspace,
+                    Some('+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '!' | '=' | '?' | ':' | '(' | ',')
+                )
                 || matches!(next, Some('+' | '-' | '*' | '/' | '%'))
-                || matches!(previous, Some('e' | 'E' | 'p' | 'P'))
+                || matches!(previous_nonspace, Some('e' | 'E' | 'p' | 'P'))
             {
                 continue;
             }

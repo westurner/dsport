@@ -472,13 +472,13 @@ fn render_blueprint_node<F>(
         let links = node
             .leandecls
             .iter()
-            .map(|decl| match resolve_url(decl) {
-                Some(url) => format!(
+            .map(|decl| {
+                let url = resolve_url(decl).unwrap_or_default();
+                format!(
                     "<a class=\"lean_decl\" href=\"{}\">{}</a>",
                     escape_html(&url),
                     escape_html(decl)
-                ),
-                None => escape_html(decl),
+                )
             })
             .collect::<Vec<_>>()
             .join(", ");

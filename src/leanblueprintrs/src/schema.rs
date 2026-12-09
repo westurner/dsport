@@ -262,15 +262,15 @@ struct RawArchitectNode {
     discussion: Option<String>,
     #[serde(default, alias = "leanDecls", alias = "decls")]
     leandecls: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "lean_decl")]
     lean_decl: Option<String>,
     #[serde(default)]
     module: Option<String>,
     #[serde(default)]
     file: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "start_line")]
     start_line: Option<usize>,
-    #[serde(default)]
+    #[serde(default, alias = "end_line")]
     end_line: Option<usize>,
 }
 

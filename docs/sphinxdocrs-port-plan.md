@@ -1067,6 +1067,9 @@ cross-reference resolution.
 `cpp_scope_and_enumerator_attributes_keep_xref_targets` ports attributes on
 class/union/enum declarations and enumerators, including an initialized
 enumerator; trailing C++ attributes are excluded from registered names and IDs.
+`cpp_backslash_character_literal_fixture_registers_without_warning` ports the
+positive `test_domain_cpp_build_backslash_ok_true` fixture and verifies that a
+backslash character literal retains its variable target without diagnostics.
 `c_field_role_fixture_preserves_function_parameter_fields` ports the
 tab-indented `field-role.rst` fixture from `test_domain_c_build_field_role`;
 the docutils parser now expands source tabs to eight-column stops before
@@ -1118,7 +1121,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 77
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 78
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

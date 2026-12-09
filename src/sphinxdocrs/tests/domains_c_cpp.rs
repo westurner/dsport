@@ -599,6 +599,36 @@ fn cpp_declarator_attribute_positions_keep_member_ids() {
 }
 
 #[test]
+fn cpp_backslash_character_literal_fixture_registers_without_warning() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-cpp/backslash.rst");
+    let (_src, _doctrees, mut env) = make_env_with_file("backslash.rst", source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("backslash").unwrap();
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("var".into(), "c".into())),
+        "missing C++ variable target: {:?}",
+        env.cpp_domain.objects.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        object_ids(&tree).contains(&"_CPPv41c".to_string()),
+        "missing C++ backslash variable ID: {:?}",
+        object_ids(&tree)
+    );
+    assert!(
+        !(0..tree.nodes_len()).any(|id| matches!(
+            tree.node(id).kind,
+            NodeKind::SystemMessage { ty: "WARNING", .. }
+        )),
+        "unexpected warning in backslash fixture:\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_scope_and_enumerator_attributes_keep_xref_targets() {
     let source = "\
 .. cpp:class:: [[attr1]] [[attr2]] AttributedClass

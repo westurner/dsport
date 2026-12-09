@@ -2507,6 +2507,9 @@ impl BuildEnvironment {
         docname: &str,
         source: &str,
     ) -> Result<(Option<String>, Vec<AnalysisSnapshot>), BuildError> {
+        if !source.contains("lean:module::") {
+            return Ok((None, Vec::new()));
+        }
         struct FixedSnapshotProvider(AnalysisSnapshot);
         impl SourceSnapshotProvider for FixedSnapshotProvider {
             fn analyze(
@@ -2648,6 +2651,9 @@ impl BuildEnvironment {
         docname: &str,
         source: &str,
     ) -> Result<Option<String>, BuildError> {
+        if !source.contains("outline::") {
+            return Ok(None);
+        }
         let lines: Vec<&str> = source.lines().collect();
         let mut output = Vec::with_capacity(lines.len());
         let mut changed = false;

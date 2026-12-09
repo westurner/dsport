@@ -17,12 +17,11 @@ use ruff_text_size::Ranged;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::apidoc::generate::{discover_lake_manifest, walk as walk_python};
-use crate::apidoc::settings::ApidocOptions;
+use crate::apidoc::generate::discover_lake_manifest;
 use crate::config::{SphinxConfig, raw_config_from_conf_py};
 use crate::environment::{BuildEnvironment, EnvPersisted, scan_toctree_entries_with_visibility};
 use crate::source_analysis::{
-    SourceAnalysisRequest, SourceAnalyzer, SourceDeclaration, SourceLanguage,
+    AnalysisSnapshot, SourceAnalysisRequest, SourceAnalyzer, SourceDeclaration, SourceLanguage,
 };
 use crate::source_docs::config::SourceSandboxMode;
 use crate::source_docs::embedded_lsp::{
@@ -255,6 +254,16 @@ pub fn generate_outline_with_env(
     live_env: Option<&BuildEnvironment>,
 ) -> Result<OutlineReport, OutlineError> {
     let resolved = resolve_paths(request, live_env);
+    let need_source_walk = matches!(
+        request.kind,
+        OutlineKind::All | OutlineKind::Autodoc | OutlineKind::Lsp
+    );
+    let workspace = if need_source_walk {
+        WorkspaceDiscovery::scan(&resolved.source_root, request.include_private)?
+    } else {
+        WorkspaceDiscovery::default()
+    };
+    let mut cache = SourceCache::default();
 
     let doctrees = if matches!(request.kind, OutlineKind::All | OutlineKind::Doctrees) {
         Some(build_doctree_outline(request, &resolved, live_env)?)
@@ -263,13 +272,25 @@ pub fn generate_outline_with_env(
     };
 
     let autodoc = if matches!(request.kind, OutlineKind::All | OutlineKind::Autodoc) {
-        Some(build_autodoc_outline(request, &resolved, live_env)?)
+        Some(build_autodoc_outline(
+            request,
+            &resolved,
+            live_env,
+            &workspace,
+            &mut cache,
+        )?)
     } else {
         None
     };
 
     let lsp = if matches!(request.kind, OutlineKind::All | OutlineKind::Lsp) {
-        Some(build_lsp_outline(request, &resolved, live_env)?)
+        Some(build_lsp_outline(
+            request,
+            &resolved,
+            live_env,
+            &workspace,
+            &mut cache,
+        )?)
     } else {
         None
     };
@@ -286,6 +307,170 @@ struct ResolvedPaths {
     doctreedir: Option<PathBuf>,
     source_root: PathBuf,
     sphinx_config: Option<SphinxConfig>,
+    persisted_env: Option<EnvPersisted>,
+}
+
+#[derive(Default)]
+struct WorkspaceDiscovery {
+    py_files: Vec<PathBuf>,
+    rs_files: Vec<PathBuf>,
+    lean_files: Vec<PathBuf>,
+    cargo_subprojects: Vec<PathBuf>,
+    lake_subprojects: Vec<PathBuf>,
+    has_root_lake: bool,
+    has_root_cargo: bool,
+}
+
+impl WorkspaceDiscovery {
+    fn scan(root: &Path, include_private: bool) -> Result<Self, OutlineError> {
+        let mut out = Self::default();
+        if root.is_file() {
+            match root.extension().and_then(|e| e.to_str()) {
+                Some("py") => out.py_files.push(root.to_path_buf()),
+                Some("rs") => out.rs_files.push(root.to_path_buf()),
+                Some("lean") => out.lean_files.push(root.to_path_buf()),
+                _ => {}
+            }
+            return Ok(out);
+        }
+        if !root.is_dir() {
+            return Ok(out);
+        }
+        out.has_root_lake =
+            root.join("lakefile.toml").is_file() || root.join("lakefile.lean").is_file();
+        out.has_root_cargo = root.join("Cargo.toml").is_file();
+        Self::walk_dir(root, root, 0, include_private, &mut out)?;
+        out.py_files.sort();
+        out.rs_files.sort();
+        out.lean_files.sort();
+        out.cargo_subprojects.sort();
+        out.lake_subprojects.sort();
+        Ok(out)
+    }
+
+    fn walk_dir(
+        root: &Path,
+        dir: &Path,
+        depth: usize,
+        include_private: bool,
+        out: &mut Self,
+    ) -> Result<(), OutlineError> {
+        let entries = fs::read_dir(dir).map_err(|e| OutlineError::Io {
+            path: dir.display().to_string(),
+            message: e.to_string(),
+        })?;
+        for entry in entries {
+            let entry = entry.map_err(|e| OutlineError::Io {
+                path: dir.display().to_string(),
+                message: e.to_string(),
+            })?;
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name.starts_with('.')
+                    || matches!(
+                        name.as_str(),
+                        "target" | "_build" | "__pycache__" | "node_modules"
+                    )
+                {
+                    continue;
+                }
+                if depth < 2 && !out.has_root_cargo && path.join("Cargo.toml").is_file() {
+                    out.cargo_subprojects.push(path.clone());
+                }
+                if depth < 2
+                    && !out.has_root_lake
+                    && (path.join("lakefile.toml").is_file() || path.join("lakefile.lean").is_file())
+                {
+                    out.lake_subprojects.push(path.clone());
+                }
+                Self::walk_dir(root, &path, depth + 1, include_private, out)?;
+            } else {
+                match path.extension().and_then(|e| e.to_str()) {
+                    Some("py") => {
+                        let in_private_py_dir = path
+                            .strip_prefix(root)
+                            .ok()
+                            .and_then(|rel| rel.parent())
+                            .is_some_and(|parent| {
+                                parent.components().any(|c| {
+                                    c.as_os_str()
+                                        .to_str()
+                                        .is_some_and(|s| s.starts_with('_'))
+                                })
+                            });
+                        if include_private || !in_private_py_dir {
+                            out.py_files.push(path);
+                        }
+                    }
+                    Some("rs") => out.rs_files.push(path),
+                    Some("lean") if !(name == "lakefile.lean" && dir == root) => {
+                        out.lean_files.push(path);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn languages(&self, explicit: Option<SourceLanguage>) -> Vec<SourceLanguage> {
+        if let Some(lang) = explicit {
+            return vec![lang];
+        }
+        let mut found = Vec::new();
+        if !self.py_files.is_empty() {
+            found.push(SourceLanguage::Python);
+        }
+        if !self.lean_files.is_empty() || self.has_root_lake || !self.lake_subprojects.is_empty() {
+            found.push(SourceLanguage::Lean);
+        }
+        if !self.rs_files.is_empty() || self.has_root_cargo || !self.cargo_subprojects.is_empty() {
+            found.push(SourceLanguage::Rust);
+        }
+        found
+    }
+}
+
+#[derive(Default)]
+struct SourceCache {
+    texts: HashMap<PathBuf, String>,
+    rust_symbols: HashMap<PathBuf, Vec<Value>>,
+    lean_snapshots: HashMap<PathBuf, AnalysisSnapshot>,
+}
+
+impl SourceCache {
+    fn read_text(&mut self, path: &Path) -> Option<&str> {
+        if !self.texts.contains_key(path) {
+            let text = fs::read_to_string(path).ok()?;
+            self.texts.insert(path.to_path_buf(), text);
+        }
+        self.texts.get(path).map(String::as_str)
+    }
+
+    fn rust_symbols(&mut self, path: &Path) -> Option<&[Value]> {
+        if !self.rust_symbols.contains_key(path) {
+            let src = self.read_text(path)?;
+            let syms = rust_document_symbols(src);
+            self.rust_symbols.insert(path.to_path_buf(), syms);
+        }
+        self.rust_symbols.get(path).map(Vec::as_slice)
+    }
+
+    fn analyze_lean(&mut self, root: &Path, include_private: bool) -> Option<&AnalysisSnapshot> {
+        if !self.lean_snapshots.contains_key(root) {
+            let mut req = SourceAnalysisRequest::new(root);
+            req.include_private = include_private;
+            #[cfg(feature = "lean-source-analysis")]
+            let res = crate::source_analysis::lean::ArboriumLeanAnalyzer.analyze(&req);
+            #[cfg(not(feature = "lean-source-analysis"))]
+            let res = crate::source_analysis::lean_lexer::PygmentsLeanAnalyzer.analyze(&req);
+            if let Ok(snap) = res {
+                self.lean_snapshots.insert(root.to_path_buf(), snap);
+            }
+        }
+        self.lean_snapshots.get(root)
+    }
 }
 
 fn resolve_paths(request: &OutlineRequest, live_env: Option<&BuildEnvironment>) -> ResolvedPaths {
@@ -338,11 +523,23 @@ fn resolve_paths(request: &OutlineRequest, live_env: Option<&BuildEnvironment>) 
                 .map(|raw| SphinxConfig::new(raw, HashMap::new()))
         });
 
+    let persisted_env = if live_env.is_none() {
+        doctreedir
+            .as_ref()
+            .map(|dir| dir.join("environment.json"))
+            .filter(|path| path.is_file())
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<EnvPersisted>(&bytes).ok())
+    } else {
+        None
+    };
+
     ResolvedPaths {
         srcdir,
         doctreedir,
         source_root,
         sphinx_config,
+        persisted_env,
     }
 }
 
@@ -377,18 +574,14 @@ fn build_doctree_outline(
         disk_doctrees: BTreeMap::new(),
     };
 
-    // 1. Scan on-disk *.doctree files if doctreedir exists.
+    // 1. Scan on-disk *.doctree files if doctreedir exists, and absorb preloaded persisted env.
     if let Some(doctreedir) = resolved.doctreedir.as_ref()
         && doctreedir.is_dir()
     {
         collect_disk_doctrees(doctreedir, doctreedir, &mut data.disk_doctrees)?;
-        let persisted_path = doctreedir.join("environment.json");
-        if persisted_path.is_file()
-            && let Ok(bytes) = fs::read(&persisted_path)
-            && let Ok(persisted) = serde_json::from_slice::<EnvPersisted>(&bytes)
-        {
-            absorb_persisted(&persisted, &mut data);
-        }
+    }
+    if let Some(persisted) = resolved.persisted_env.as_ref() {
+        absorb_persisted(persisted, &mut data);
     }
 
     // 2. Merge live BuildEnvironment if available (e.g. inside `.. outline::`).
@@ -413,12 +606,10 @@ fn build_doctree_outline(
             data.doc_sources
                 .insert(docname.clone(), normalize_display_path(&env.srcdir.join(rel)));
         }
-    }
-
-    // 3. If we have a srcdir, enrich doc_sources and scan unbuilt docs if needed.
-    if let Some(srcdir) = resolved.srcdir.as_ref()
+    } else if let Some(srcdir) = resolved.srcdir.as_ref()
         && srcdir.is_dir()
     {
+        // 3. Only walk srcdir when no live BuildEnvironment is active.
         enrich_from_srcdir(srcdir, resolved.doctreedir.as_deref(), resolved.sphinx_config.as_ref(), &mut data);
     }
 
@@ -433,6 +624,13 @@ fn build_doctree_outline(
             data.titles.insert(docname.clone(), title);
         }
     }
+
+    let filter_lower = request
+        .filter
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
 
     // Choose roots.
     let mut visited = HashSet::new();
@@ -449,7 +647,7 @@ fn build_doctree_outline(
             &mut stack,
             &mut visited,
         );
-        if matches_filter_doctree(&node, request.filter.as_deref()) {
+        if matches_filter_doctree(&node, filter_lower.as_deref()) {
             roots.push(node);
         }
     } else {
@@ -489,7 +687,7 @@ fn build_doctree_outline(
                 &mut stack,
                 &mut visited,
             );
-            if matches_filter_doctree(&node, request.filter.as_deref()) {
+            if matches_filter_doctree(&node, filter_lower.as_deref()) {
                 roots.push(node);
             }
         }
@@ -512,7 +710,7 @@ fn build_doctree_outline(
             &mut stack,
             &mut visited,
         );
-        if matches_filter_doctree(&node, request.filter.as_deref()) {
+        if matches_filter_doctree(&node, filter_lower.as_deref()) {
             orphans.push(node);
         }
     }
@@ -769,18 +967,17 @@ fn build_doctree_node(
     }
 }
 
-fn matches_filter_doctree(node: &DoctreeNode, filter: Option<&str>) -> bool {
-    let Some(needle) = filter.map(str::trim).filter(|s| !s.is_empty()) else {
+fn matches_filter_doctree(node: &DoctreeNode, needle_lower: Option<&str>) -> bool {
+    let Some(needle) = needle_lower else {
         return true;
     };
-    let needle = needle.to_ascii_lowercase();
-    node.docname.to_ascii_lowercase().contains(&needle)
-        || node.doctree_path.to_ascii_lowercase().contains(&needle)
-        || node.title.to_ascii_lowercase().contains(&needle)
+    node.docname.to_ascii_lowercase().contains(needle)
+        || node.doctree_path.to_ascii_lowercase().contains(needle)
+        || node.title.to_ascii_lowercase().contains(needle)
         || node
             .children
             .iter()
-            .any(|child| matches_filter_doctree(child, Some(&needle)))
+            .any(|child| matches_filter_doctree(child, Some(needle)))
 }
 
 // ── 2. Autodoc / Apidoc Source Graph Outline ──────────────────────────────────
@@ -789,6 +986,8 @@ fn build_autodoc_outline(
     request: &OutlineRequest,
     resolved: &ResolvedPaths,
     live_env: Option<&BuildEnvironment>,
+    workspace: &WorkspaceDiscovery,
+    cache: &mut SourceCache,
 ) -> Result<AutodocOutline, OutlineError> {
     let mut directives = Vec::new();
     if let Some(srcdir) = resolved.srcdir.as_ref()
@@ -798,19 +997,19 @@ fn build_autodoc_outline(
     }
 
     let root = &resolved.source_root;
-    let languages = detect_languages(root, request.language);
+    let languages = workspace.languages(request.language);
     let mut roots = Vec::new();
 
     for lang in languages {
         match lang {
             SourceLanguage::Python => {
-                roots.extend(collect_python_autodoc_nodes(root, request)?);
+                roots.extend(collect_python_autodoc_nodes(root, request, workspace, cache)?);
             }
             SourceLanguage::Lean => {
-                roots.extend(collect_lean_autodoc_nodes(root, request)?);
+                roots.extend(collect_lean_autodoc_nodes(root, request, workspace, cache)?);
             }
             SourceLanguage::Rust => {
-                roots.extend(collect_rust_autodoc_nodes(root, request)?);
+                roots.extend(collect_rust_autodoc_nodes(root, request, workspace, cache)?);
             }
         }
     }
@@ -919,128 +1118,59 @@ fn collect_doc_files_for_directives(
     Ok(())
 }
 
-fn detect_languages(root: &Path, explicit: Option<SourceLanguage>) -> Vec<SourceLanguage> {
-    if let Some(lang) = explicit {
-        return vec![lang];
-    }
-    if root.is_file() {
-        return match root.extension().and_then(|e| e.to_str()) {
-            Some("py") => vec![SourceLanguage::Python],
-            Some("lean") => vec![SourceLanguage::Lean],
-            Some("rs") => vec![SourceLanguage::Rust],
-            _ => Vec::new(),
-        };
-    }
-    let mut found = Vec::new();
-    let mut has_py = false;
-    let mut has_lean = root.join("lakefile.toml").is_file() || root.join("lakefile.lean").is_file();
-    let mut has_rust = root.join("Cargo.toml").is_file();
-    scan_language_presence(root, 0, &mut has_py, &mut has_lean, &mut has_rust);
-    if has_py {
-        found.push(SourceLanguage::Python);
-    }
-    if has_lean {
-        found.push(SourceLanguage::Lean);
-    }
-    if has_rust {
-        found.push(SourceLanguage::Rust);
-    }
-    found
-}
-
-fn scan_language_presence(
-    dir: &Path,
-    depth: usize,
-    has_py: &mut bool,
-    has_lean: &mut bool,
-    has_rust: &mut bool,
-) {
-    if depth > 4 || (*has_py && *has_lean && *has_rust) {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if path.is_dir() {
-            if name.starts_with('.') || matches!(name.as_str(), "target" | "_build" | "__pycache__" | "node_modules") {
-                continue;
-            }
-            scan_language_presence(&path, depth + 1, has_py, has_lean, has_rust);
-        } else {
-            match path.extension().and_then(|e| e.to_str()) {
-                Some("py") => *has_py = true,
-                Some("lean") => *has_lean = true,
-                Some("rs") => *has_rust = true,
-                _ => {}
-            }
-        }
-    }
-}
-
 fn collect_python_autodoc_nodes(
     root: &Path,
     request: &OutlineRequest,
+    workspace: &WorkspaceDiscovery,
+    cache: &mut SourceCache,
 ) -> Result<Vec<AutodocNode>, OutlineError> {
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
-    if root.is_file() {
-        if root.extension().is_some_and(|e| e == "py") {
-            let mod_name = root
-                .file_stem()
+    let mut files: Vec<(String, PathBuf)> = Vec::with_capacity(workspace.py_files.len());
+    for path in &workspace.py_files {
+        let mod_name = if root.is_file() {
+            root.file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("module")
-                .to_string();
-            files.push((mod_name, root.to_path_buf()));
-        }
-    } else {
-        let mut opts = ApidocOptions::new(root.to_path_buf(), root.to_path_buf());
-        opts.include_private = request.include_private;
-        let excludes = ["target", "_build", "node_modules", "__pycache__"]
-            .iter()
-            .filter_map(|dir| regex::Regex::new(&format!(r"(^|[/\\]){dir}([/\\]|$)")).ok())
-            .collect::<Vec<_>>();
-        for (dir, _subs, py_files) in walk_python(root, &excludes, &opts) {
-            let rel_dir = dir.strip_prefix(root).unwrap_or(&dir);
+                .to_string()
+        } else {
+            let rel_dir = path
+                .parent()
+                .and_then(|p| p.strip_prefix(root).ok())
+                .unwrap_or(Path::new(""));
             let pkg_prefix = rel_dir
                 .components()
                 .filter_map(|c| c.as_os_str().to_str())
                 .collect::<Vec<_>>()
                 .join(".");
-            for file in py_files {
-                let path = dir.join(&file);
-                let stem = Path::new(&file)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(&file);
-                let mod_name = if stem == "__init__" {
-                    if pkg_prefix.is_empty() {
-                        root.file_name()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("package")
-                            .to_string()
-                    } else {
-                        pkg_prefix.clone()
-                    }
-                } else if pkg_prefix.is_empty() {
-                    stem.to_string()
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("module");
+            if stem == "__init__" {
+                if pkg_prefix.is_empty() {
+                    root.file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("package")
+                        .to_string()
                 } else {
-                    format!("{pkg_prefix}.{stem}")
-                };
-                files.push((mod_name, path));
+                    pkg_prefix
+                }
+            } else if pkg_prefix.is_empty() {
+                stem.to_string()
+            } else {
+                format!("{pkg_prefix}.{stem}")
             }
-        }
+        };
+        files.push((mod_name, path.clone()));
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let mut modules = Vec::new();
+    let mut modules = Vec::with_capacity(files.len());
     for (mod_name, path) in files {
-        let Ok(src) = fs::read_to_string(&path) else {
+        let Some(src) = cache.read_text(&path) else {
             continue;
         };
         let display = normalize_display_path(&path);
-        let children = python_autodoc_children(&mod_name, &display, &src, request.include_private);
+        let children = python_autodoc_children(&mod_name, &display, src, request.include_private);
         modules.push(AutodocNode {
             name: mod_name.rsplit('.').next().unwrap_or(&mod_name).to_string(),
             qualified_name: mod_name,
@@ -1212,18 +1342,18 @@ fn python_func_to_autodoc(
 fn collect_lean_autodoc_nodes(
     root: &Path,
     request: &OutlineRequest,
+    workspace: &WorkspaceDiscovery,
+    cache: &mut SourceCache,
 ) -> Result<Vec<AutodocNode>, OutlineError> {
     if let Some(lake) = discover_lake_manifest(root) {
-        return collect_lean_lake_autodoc_nodes(&lake, request);
+        return Ok(collect_lean_lake_autodoc_nodes(&lake, request, cache));
     }
 
-    // Check if immediate subprojects contain lakefile.toml / lakefile.lean.
-    let subprojects = find_subproject_roots(root, &["lakefile.toml", "lakefile.lean"], 2);
-    if !subprojects.is_empty() {
+    if !workspace.lake_subprojects.is_empty() {
         let mut all = Vec::new();
-        for sub in subprojects {
-            if let Some(lake) = discover_lake_manifest(&sub) {
-                all.extend(collect_lean_lake_autodoc_nodes(&lake, request)?);
+        for sub in &workspace.lake_subprojects {
+            if let Some(lake) = discover_lake_manifest(sub) {
+                all.extend(collect_lean_lake_autodoc_nodes(&lake, request, cache));
             }
         }
         if !all.is_empty() {
@@ -1231,16 +1361,8 @@ fn collect_lean_autodoc_nodes(
         }
     }
 
-    let mut req = SourceAnalysisRequest::new(root);
-    req.include_private = request.include_private;
-    #[cfg(feature = "lean-source-analysis")]
-    let snapshot_res = crate::source_analysis::lean::ArboriumLeanAnalyzer.analyze(&req);
-    #[cfg(not(feature = "lean-source-analysis"))]
-    let snapshot_res = crate::source_analysis::lean_lexer::PygmentsLeanAnalyzer.analyze(&req);
-
-    let snapshot = match snapshot_res {
-        Ok(snap) => snap,
-        Err(_) => return Ok(Vec::new()),
+    let Some(snapshot) = cache.analyze_lean(root, request.include_private) else {
+        return Ok(Vec::new());
     };
 
     let mut by_file: BTreeMap<String, Vec<&SourceDeclaration>> = BTreeMap::new();
@@ -1272,17 +1394,10 @@ fn collect_lean_autodoc_nodes(
 fn collect_lean_lake_autodoc_nodes(
     lake: &crate::apidoc::generate::LakeManifest,
     request: &OutlineRequest,
-) -> Result<Vec<AutodocNode>, OutlineError> {
-    let mut req = SourceAnalysisRequest::new(&lake.root_dir);
-    req.include_private = request.include_private;
-    #[cfg(feature = "lean-source-analysis")]
-    let snapshot_res = crate::source_analysis::lean::ArboriumLeanAnalyzer.analyze(&req);
-    #[cfg(not(feature = "lean-source-analysis"))]
-    let snapshot_res = crate::source_analysis::lean_lexer::PygmentsLeanAnalyzer.analyze(&req);
-
-    let snapshot = match snapshot_res {
-        Ok(snap) => snap,
-        Err(_) => return Ok(Vec::new()),
+    cache: &mut SourceCache,
+) -> Vec<AutodocNode> {
+    let Some(snapshot) = cache.analyze_lean(&lake.root_dir, request.include_private) else {
+        return Vec::new();
     };
 
     let mut by_file: BTreeMap<String, Vec<&SourceDeclaration>> = BTreeMap::new();
@@ -1292,21 +1407,27 @@ fn collect_lean_lake_autodoc_nodes(
             .or_default()
             .push(decl);
     }
+    let canonical_files: Vec<(String, PathBuf, Vec<&SourceDeclaration>)> = by_file
+        .into_iter()
+        .map(|(file_path, decls)| {
+            let p = Path::new(&file_path);
+            let canonical_p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+            (file_path, canonical_p, decls)
+        })
+        .collect();
 
-    let mut lib_nodes = Vec::new();
+    let mut lib_nodes = Vec::with_capacity(lake.libraries.len());
     for lib in &lake.libraries {
         let mut lib_children = Vec::new();
         let src_dir_norm = lib
             .src_dir
             .canonicalize()
             .unwrap_or_else(|_| lib.src_dir.clone());
-        for (file_path, decls) in &by_file {
-            let p = Path::new(file_path);
-            let canonical_p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        for (file_path, canonical_p, decls) in &canonical_files {
             if !canonical_p.starts_with(&src_dir_norm) {
                 continue;
             }
-            let mod_name = lean_module_name_for_path(&src_dir_norm, &canonical_p);
+            let mod_name = lean_module_name_for_path(&src_dir_norm, canonical_p);
             if lib
                 .roots
                 .iter()
@@ -1336,42 +1457,7 @@ fn collect_lean_lake_autodoc_nodes(
             children: lib_children,
         });
     }
-    Ok(lib_nodes)
-}
-
-fn find_subproject_roots(dir: &Path, markers: &[&str], max_depth: usize) -> Vec<PathBuf> {
-    fn walk(
-        dir: &Path,
-        markers: &[&str],
-        depth: usize,
-        max_depth: usize,
-        out: &mut Vec<PathBuf>,
-    ) {
-        if depth > max_depth {
-            return;
-        }
-        if depth > 0 && markers.iter().any(|m| dir.join(m).is_file()) {
-            out.push(dir.to_path_buf());
-            return;
-        }
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if path.is_dir()
-                && !name.starts_with('.')
-                && !matches!(name.as_str(), "target" | "_build" | "__pycache__" | "node_modules")
-            {
-                walk(&path, markers, depth + 1, max_depth, out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(dir, markers, 0, max_depth, &mut out);
-    out.sort();
-    out
+    lib_nodes
 }
 
 fn lean_module_name_for_path(root: &Path, path: &Path) -> String {
@@ -1394,30 +1480,39 @@ fn lean_module_name_for_path(root: &Path, path: &Path) -> String {
 fn collect_rust_autodoc_nodes(
     root: &Path,
     request: &OutlineRequest,
+    workspace: &WorkspaceDiscovery,
+    cache: &mut SourceCache,
 ) -> Result<Vec<AutodocNode>, OutlineError> {
-    if !root.join("Cargo.toml").is_file() && root.is_dir() {
-        let subcrates = find_subproject_roots(root, &["Cargo.toml"], 2);
-        if !subcrates.is_empty() {
-            let mut all = Vec::new();
-            for sub in subcrates {
-                all.extend(collect_rust_autodoc_nodes(&sub, request)?);
-            }
-            if !all.is_empty() {
-                return Ok(all);
-            }
+    if !workspace.has_root_cargo && !workspace.cargo_subprojects.is_empty() {
+        let mut all = Vec::new();
+        for sub in &workspace.cargo_subprojects {
+            let sub_files: Vec<PathBuf> = workspace
+                .rs_files
+                .iter()
+                .filter(|p| p.starts_with(sub))
+                .cloned()
+                .collect();
+            all.extend(collect_rust_crate_nodes(sub, &sub_files, request, cache));
+        }
+        if !all.is_empty() {
+            return Ok(all);
         }
     }
 
-    let mut rs_files = Vec::new();
-    if root.is_file() {
-        if root.extension().is_some_and(|e| e == "rs") {
-            rs_files.push(root.to_path_buf());
-        }
-    } else {
-        collect_ext_files(root, "rs", &["target", ".git"], &mut rs_files)?;
-    }
-    rs_files.sort();
+    Ok(collect_rust_crate_nodes(
+        root,
+        &workspace.rs_files,
+        request,
+        cache,
+    ))
+}
 
+fn collect_rust_crate_nodes(
+    root: &Path,
+    rs_files: &[PathBuf],
+    request: &OutlineRequest,
+    cache: &mut SourceCache,
+) -> Vec<AutodocNode> {
     let crate_name = root
         .join("Cargo.toml")
         .is_file()
@@ -1437,15 +1532,15 @@ fn collect_rust_autodoc_nodes(
                 .to_string()
         });
 
-    let mut nodes = Vec::new();
+    let mut nodes = Vec::with_capacity(rs_files.len());
     for path in rs_files {
-        let Ok(src) = fs::read_to_string(&path) else {
+        let Some(raw_syms) = cache.rust_symbols(path) else {
             continue;
         };
-        let display = normalize_display_path(&path);
-        let mod_name = rust_module_name_for_path(root, &path, &crate_name);
-        let raw_syms = rust_document_symbols(&src);
-        let children = lsp_values_to_autodoc(&mod_name, &display, &raw_syms, request.include_private);
+        let display = normalize_display_path(path);
+        let mod_name = rust_module_name_for_path(root, path, &crate_name);
+        let children =
+            lsp_values_to_autodoc(&mod_name, &display, raw_syms, request.include_private);
         nodes.push(AutodocNode {
             name: mod_name.rsplit("::").next().unwrap_or(&mod_name).to_string(),
             qualified_name: mod_name,
@@ -1457,7 +1552,7 @@ fn collect_rust_autodoc_nodes(
             children,
         });
     }
-    Ok(nodes)
+    nodes
 }
 
 fn rust_module_name_for_path(root: &Path, path: &Path, crate_name: &str) -> String {
@@ -1623,9 +1718,11 @@ fn build_lsp_outline(
     request: &OutlineRequest,
     resolved: &ResolvedPaths,
     live_env: Option<&BuildEnvironment>,
+    workspace: &WorkspaceDiscovery,
+    cache: &mut SourceCache,
 ) -> Result<LspOutline, OutlineError> {
     let root = &resolved.source_root;
-    let languages = detect_languages(root, request.language);
+    let languages = workspace.languages(request.language);
 
     // 1. Live external LSP server if configured via CLI or conf.py (with lsp-source-analysis).
     #[cfg(feature = "lsp-source-analysis")]
@@ -1633,50 +1730,41 @@ fn build_lsp_outline(
         return Ok(outline);
     }
 
-    // 2. If persisted source_snapshots exist and source_root wasn't explicitly set to code,
-    //    or if live_env already recorded source_snapshots and no local code files matched.
+    // 2. Embedded LSP trees reusing the single-pass workspace file discovery and source cache.
     let mut files = Vec::new();
     let mut backend = "embedded-lsp".to_string();
 
     for lang in languages {
-        let ext = match lang {
-            SourceLanguage::Python => "py",
-            SourceLanguage::Rust => "rs",
-            SourceLanguage::Lean => "lean",
+        let lang_files: &[PathBuf] = match lang {
+            SourceLanguage::Python => &workspace.py_files,
+            SourceLanguage::Rust => &workspace.rs_files,
+            SourceLanguage::Lean => &workspace.lean_files,
         };
-        let mut lang_files = Vec::new();
-        if root.is_file() {
-            if root.extension().is_some_and(|e| e == ext) {
-                lang_files.push(root.to_path_buf());
-            }
-        } else {
-            collect_ext_files(
-                root,
-                ext,
-                &["target", "_build", ".lake", "__pycache__", ".git", "node_modules"],
-                &mut lang_files,
-            )?;
-        }
-        lang_files.sort();
+        let sep = match lang {
+            SourceLanguage::Rust => "::",
+            _ => ".",
+        };
         for path in lang_files {
-            if lang == SourceLanguage::Lean
-                && path.file_name().and_then(|n| n.to_str()) == Some("lakefile.lean")
-                && path.parent() == Some(root.as_path())
-            {
-                continue;
-            }
-            let Ok(source) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let display = normalize_display_path(&path);
+            let display = normalize_display_path(path);
             let raw_syms = match lang {
-                SourceLanguage::Python => python_document_symbols(&source),
-                SourceLanguage::Rust => rust_document_symbols(&source),
-                SourceLanguage::Lean => lean_document_symbols(&source),
-            };
-            let sep = match lang {
-                SourceLanguage::Rust => "::",
-                _ => ".",
+                SourceLanguage::Python => {
+                    let Some(source) = cache.read_text(path) else {
+                        continue;
+                    };
+                    python_document_symbols(source)
+                }
+                SourceLanguage::Rust => {
+                    let Some(syms) = cache.rust_symbols(path) else {
+                        continue;
+                    };
+                    syms.to_vec()
+                }
+                SourceLanguage::Lean => {
+                    let Some(source) = cache.read_text(path) else {
+                        continue;
+                    };
+                    lean_document_symbols(source)
+                }
             };
             let mut symbols = lsp_values_to_symbol_nodes(&display, "", sep, &raw_syms);
             apply_lsp_limits(&mut symbols, request);
@@ -1691,18 +1779,14 @@ fn build_lsp_outline(
         }
     }
 
-    // 3. Fallback / supplement from live_env or persisted `environment.json` snapshots
+    // 3. Fallback from live_env or preloaded `environment.json` snapshots
     //    when no raw files were scanned (e.g. doctreedir-only inspection).
     if files.is_empty() {
         let persisted_snapshots: Vec<crate::source_analysis::AnalysisSnapshot> =
             if let Some(env) = live_env {
                 env.source_snapshots.values().cloned().collect()
-            } else if let Some(doctreedir) = resolved.doctreedir.as_ref()
-                && doctreedir.join("environment.json").is_file()
-                && let Ok(bytes) = fs::read(doctreedir.join("environment.json"))
-                && let Ok(persisted) = serde_json::from_slice::<EnvPersisted>(&bytes)
-            {
-                persisted.source_snapshots.into_values().collect()
+            } else if let Some(persisted) = resolved.persisted_env.as_ref() {
+                persisted.source_snapshots.values().cloned().collect()
             } else {
                 Vec::new()
             };
@@ -2214,13 +2298,33 @@ fn render_doctree_node_tree(
 
 fn single_line_detail(raw: &str) -> String {
     let first_line = raw.lines().next().unwrap_or("").trim();
-    let collapsed = first_line.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().count() > 120 {
-        let prefix: String = collapsed.chars().take(117).collect();
-        format!("{prefix}...")
-    } else {
-        collapsed
+    let mut collapsed = String::with_capacity(first_line.len().min(120));
+    let mut prev_space = false;
+    let mut char_count = 0usize;
+    for ch in first_line.chars() {
+        let is_ws = ch.is_whitespace();
+        if is_ws {
+            if !prev_space && !collapsed.is_empty() {
+                if char_count >= 117 {
+                    collapsed.push_str("...");
+                    return collapsed;
+                }
+                collapsed.push(' ');
+                char_count += 1;
+            }
+            prev_space = true;
+        } else {
+            if char_count >= 120 {
+                // Trim back to 117 chars before appending ellipsis.
+                let truncated: String = collapsed.chars().take(117).collect();
+                return format!("{truncated}...");
+            }
+            collapsed.push(ch);
+            char_count += 1;
+            prev_space = false;
+        }
     }
+    collapsed
 }
 
 fn render_autodoc_node_tree(
@@ -2466,35 +2570,6 @@ fn format_rst(report: &OutlineReport) -> String {
 }
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
-
-fn collect_ext_files(
-    dir: &Path,
-    ext: &str,
-    excluded_dirs: &[&str],
-    out: &mut Vec<PathBuf>,
-) -> Result<(), OutlineError> {
-    let entries = fs::read_dir(dir).map_err(|e| OutlineError::Io {
-        path: dir.display().to_string(),
-        message: e.to_string(),
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|e| OutlineError::Io {
-            path: dir.display().to_string(),
-            message: e.to_string(),
-        })?;
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if path.is_dir() {
-            if name.starts_with('.') || excluded_dirs.iter().any(|ex| *ex == name) {
-                continue;
-            }
-            collect_ext_files(&path, ext, excluded_dirs, out)?;
-        } else if path.extension().is_some_and(|e| e == ext) {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
 
 fn normalize_display_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")

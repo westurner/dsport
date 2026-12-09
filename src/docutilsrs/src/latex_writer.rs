@@ -6,6 +6,7 @@
 //! `docs/compat.md` for the accepted-deviation note.
 
 use crate::doctree::{Doctree, NodeId, NodeKind};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 const SECTION_CMDS: &[&str] = &[
@@ -50,19 +51,26 @@ pub fn latex_body(
     _common: &crate::cli::CommonOptions,
 ) -> String {
     let mut out = String::new();
+    let mut footnotes = None;
     let root = tree.root();
     for &c in &tree.node(root).children {
-        emit(tree, c, 0, &mut out);
+        emit(tree, c, 0, &mut footnotes, &mut out);
     }
     out
 }
 
-fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
+fn emit<'a>(
+    tree: &'a Doctree,
+    id: NodeId,
+    section_depth: usize,
+    footnotes: &mut Option<HashMap<&'a str, NodeId>>,
+    out: &mut String,
+) {
     let node = tree.node(id);
     match &node.kind {
-        NodeKind::Emphasis => wrap_cmd(tree, &node.children, "\\emph", section_depth, out),
-        NodeKind::Strong => wrap_cmd(tree, &node.children, "\\textbf", section_depth, out),
-        NodeKind::Literal => wrap_cmd(tree, &node.children, "\\texttt", section_depth, out),
+        NodeKind::Emphasis => wrap_cmd(tree, &node.children, "\\emph", section_depth, footnotes, out),
+        NodeKind::Strong => wrap_cmd(tree, &node.children, "\\textbf", section_depth, footnotes, out),
+        NodeKind::Literal => wrap_cmd(tree, &node.children, "\\texttt", section_depth, footnotes, out),
         NodeKind::Abbreviation { .. }
         | NodeKind::Keyboard
         | NodeKind::PendingXref { .. } 
@@ -71,53 +79,53 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
         | NodeKind::Superscript
         | NodeKind::VersionModified { .. } => {
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::Admonition { kind } => {
             let _ = writeln!(out, "\\textbf{{{}}}\\par", escape(kind));
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::Attribution => {
             out.push_str("\\par\\hfill --- ");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push('\n');
         }
         NodeKind::Bibliographic { tag } => {
             let _ = write!(out, "\\item[{}] ", escape(tag));
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::BlockQuote => {
             out.push_str("\\begin{quote}\n");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("\\end{quote}\n");
         }
         NodeKind::BulletList { .. } => {
             out.push_str("\\begin{itemize}\n");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("\\end{itemize}\n");
         }
         NodeKind::Caption => {
             out.push_str("\\caption{");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("}\n");
         }
         NodeKind::Classifier => {
             out.push_str(" : ");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::Comment => {
@@ -133,7 +141,7 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
             // Rendered inline by their references; suppress definitions.
         }
         NodeKind::CitationReference { refid, .. } | NodeKind::FootnoteReference { refid, .. } => {
-            if let Some(body) = find_footnote_or_citation_body(tree, refid, section_depth) {
+            if let Some(body) = find_footnote_or_citation_body(tree, refid, section_depth, footnotes) {
                 out.push_str("\\footnote{");
                 out.push_str(&body);
                 out.push('}');
@@ -143,42 +151,42 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
         }
         NodeKind::Container { .. } => {
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::Definition | NodeKind::FieldBody => {
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::DefinitionList | NodeKind::FieldList | NodeKind::Docinfo => {
             out.push_str("\\begin{description}\n");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("\\end{description}\n");
         }
         NodeKind::DefinitionListItem | NodeKind::Field => {
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::Document { .. } => {
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::EnumeratedList { .. } => {
             out.push_str("\\begin{enumerate}\n");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("\\end{enumerate}\n");
         }
         NodeKind::Epigraph { .. } => {
             out.push_str("\\begin{quote}\n");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("\\end{quote}\n");
         }
@@ -188,7 +196,7 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
                 out.push_str(open);
             }
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             if visit.is_some() {
                 if let Some(close) = crate::plugins::invoke_node_depart(class_name, "latex", attrs)
@@ -200,21 +208,21 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
         NodeKind::FieldName | NodeKind::Term => {
             out.push_str("\\item[");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("] ");
         }
         NodeKind::Figure { .. } => {
             out.push_str("\\begin{figure}[h]\n\\centering\n");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("\\end{figure}\n");
         }
         NodeKind::GenericAdmonition { title, .. } => {
             let _ = writeln!(out, "\\textbf{{{}}}\\par", escape(title));
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::Image { uri, .. } => {
@@ -222,18 +230,18 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
         }
         NodeKind::Inline { .. } => {
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::Legend => {
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::ListItem => {
             out.push_str("\\item ");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::LiteralBlock { .. } => {
@@ -267,20 +275,20 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
             out.push_str(sig_text);
             out.push_str("}\n\n");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("\\end{quote}\n");
         }
         NodeKind::Paragraph => {
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("\n\n");
         }
         NodeKind::Problematic { .. } => {
             out.push_str("\\textcolor{red}{");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push('}');
         }
@@ -296,25 +304,25 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
         NodeKind::Reference { refuri, .. } => {
             if refuri.is_empty() {
                 for &c in &node.children {
-                    emit(tree, c, section_depth, out);
+                    emit(tree, c, section_depth, footnotes, out);
                 }
             } else {
                 let _ = write!(out, "\\href{{{}}}{{", escape(refuri));
                 for &c in &node.children {
-                    emit(tree, c, section_depth, out);
+                    emit(tree, c, section_depth, footnotes, out);
                 }
                 out.push('}');
             }
         }
         NodeKind::Section { .. } => {
             for &c in &node.children {
-                emit(tree, c, section_depth + 1, out);
+                emit(tree, c, section_depth + 1, footnotes, out);
             }
         }
         NodeKind::Subtitle { .. } => {
             out.push_str("\\subsection*{");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("}\n");
         }
@@ -334,13 +342,13 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
             let spec: String = std::iter::repeat_n('l', cols).collect();
             let _ = writeln!(out, "\\begin{{tabular}}{{{}}}", spec);
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("\\end{tabular}\n");
         }
         NodeKind::Tgroup { .. } | NodeKind::Thead | NodeKind::Tbody => {
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
         }
         NodeKind::Colspec { .. } => {}
@@ -350,7 +358,7 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
                 if i > 0 {
                     out.push_str(" & ");
                 }
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str(" \\\\\n");
         }
@@ -358,10 +366,10 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
             for &c in &node.children {
                 if let NodeKind::Paragraph = &tree.node(c).kind {
                     for &cc in &tree.node(c).children {
-                        emit(tree, cc, section_depth, out);
+                        emit(tree, cc, section_depth, footnotes, out);
                     }
                 } else {
-                    emit(tree, c, section_depth, out);
+                    emit(tree, c, section_depth, footnotes, out);
                 }
             }
         }
@@ -373,60 +381,63 @@ fn emit(tree: &Doctree, id: NodeId, section_depth: usize, out: &mut String) {
                 .unwrap_or(&"\\paragraph");
             let _ = write!(out, "{cmd}{{");
             for &c in &node.children {
-                emit(tree, c, section_depth, out);
+                emit(tree, c, section_depth, footnotes, out);
             }
             out.push_str("}\n");
         }
-        NodeKind::TitleReference => wrap_cmd(tree, &node.children, "\\textit", section_depth, out),
+        NodeKind::TitleReference => wrap_cmd(tree, &node.children, "\\textit", section_depth, footnotes, out),
         NodeKind::Toctree { .. } => {}
         NodeKind::Transition => out.push_str("\\hrulefill\n"),
     }
 }
 
-fn find_footnote_or_citation_body(
-    tree: &Doctree,
+fn find_footnote_or_citation_body<'a>(
+    tree: &'a Doctree,
     refid: &str,
     section_depth: usize,
+    footnotes: &mut Option<HashMap<&'a str, NodeId>>,
 ) -> Option<String> {
     if refid.is_empty() {
         return None;
     }
-    for id in 0..tree.nodes_len() {
-        let node = tree.node(id);
-        let matches_target = match &node.kind {
-            NodeKind::Footnote { ids, .. } | NodeKind::Citation { ids, .. } => {
-                ids.split_whitespace().any(|candidate| candidate == refid)
+    let map = footnotes.get_or_insert_with(|| {
+        let mut idx = HashMap::new();
+        for id in 0..tree.nodes_len() {
+            match &tree.node(id).kind {
+                NodeKind::Footnote { ids, .. } | NodeKind::Citation { ids, .. } => {
+                    for key in ids.split_whitespace() {
+                        idx.entry(key).or_insert(id);
+                    }
+                }
+                _ => {}
             }
-            _ => false,
-        };
-        if !matches_target {
+        }
+        idx
+    });
+    let target_id = *map.get(refid)?;
+    let node = tree.node(target_id);
+    let mut body = String::new();
+    for &child in &node.children {
+        if matches!(tree.node(child).kind, NodeKind::Label) {
             continue;
         }
-        let mut body = String::new();
-        for &child in &node.children {
-            if matches!(tree.node(child).kind, NodeKind::Label) {
-                continue;
-            }
-            emit(tree, child, section_depth, &mut body);
-        }
-        let trimmed = body.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
+        emit(tree, child, section_depth, footnotes, &mut body);
     }
-    None
+    let trimmed = body.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-fn wrap_cmd(
-    tree: &Doctree,
+fn wrap_cmd<'a>(
+    tree: &'a Doctree,
     children: &[NodeId],
     cmd: &str,
     section_depth: usize,
+    footnotes: &mut Option<HashMap<&'a str, NodeId>>,
     out: &mut String,
 ) {
     let _ = write!(out, "{cmd}{{");
     for &c in children {
-        emit(tree, c, section_depth, out);
+        emit(tree, c, section_depth, footnotes, out);
     }
     out.push('}');
 }

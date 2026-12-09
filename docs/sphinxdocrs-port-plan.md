@@ -1270,9 +1270,9 @@ as identifiers. The native scanners preserve ASCII quoting through smartquote
 processing. The C++ expression fixture now exercises the selected ID mappings
 listed above; it does not claim full C/C++ expression AST or display parity.
 `c_and_cpp_expression_roles_link_identifiers_across_operator_spellings`
-ports C and C++ `expr`/`texpr` role resolution across 24 symbolic and
-alternative operator spellings, and verifies declared identifiers link in
-both domains.
+ports C and C++ `expr`/`texpr` role resolution across 38 binary, symbolic,
+alternative, unary, postfix, cast, call, and member-access forms, and verifies
+declared identifiers link in both domains.
 `cpp_unicode_character_literal_template_bound_uses_encoded_expression_id`
 guards a UTF-8-prefixed universal-character escape through the full C++
 declaration-to-ID path. The expression-v2 unit table also checks operator-call

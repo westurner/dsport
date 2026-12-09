@@ -4473,32 +4473,50 @@ Expression: :cpp:expr:`a * f(a)`. Text expression: :cpp:texpr:`a * f(a)`.
 #[test]
 fn c_and_cpp_expression_roles_link_identifiers_across_operator_spellings() {
     let expressions = [
-        "a + b",
-        "a - b",
-        "a * b",
-        "a / b",
-        "a % b",
-        "a | b",
-        "a bitor b",
-        "a ^ b",
-        "a xor b",
-        "a & b",
-        "a bitand b",
-        "a || b",
-        "a or b",
-        "a && b",
-        "a and b",
-        "a == b",
-        "a != b",
-        "a not_eq b",
-        "a < b",
-        "a <= b",
-        "a > b",
-        "a >= b",
-        "a << b",
-        "a >> b",
-    ]
-    .join(", ");
+        ("a + b", 1, 1),
+        ("a - b", 1, 1),
+        ("a * b", 1, 1),
+        ("a / b", 1, 1),
+        ("a % b", 1, 1),
+        ("a | b", 1, 1),
+        ("a bitor b", 1, 1),
+        ("a ^ b", 1, 1),
+        ("a xor b", 1, 1),
+        ("a & b", 1, 1),
+        ("a bitand b", 1, 1),
+        ("a || b", 1, 1),
+        ("a or b", 1, 1),
+        ("a && b", 1, 1),
+        ("a and b", 1, 1),
+        ("a == b", 1, 1),
+        ("a != b", 1, 1),
+        ("a not_eq b", 1, 1),
+        ("a < b", 1, 1),
+        ("a <= b", 1, 1),
+        ("a > b", 1, 1),
+        ("a >= b", 1, 1),
+        ("a << b", 1, 1),
+        ("a >> b", 1, 1),
+        ("a++", 1, 0),
+        ("++a", 1, 0),
+        ("--b", 0, 1),
+        ("*a", 1, 0),
+        ("&b", 0, 1),
+        ("!a", 1, 0),
+        ("~b", 0, 1),
+        ("sizeof(a)", 1, 0),
+        ("alignof(b)", 0, 1),
+        ("(int)a", 1, 0),
+        ("a[b]", 1, 1),
+        ("a.b", 1, 1),
+        ("a->b", 1, 1),
+        ("a(b)", 1, 1),
+    ];
+    let expression_list = expressions
+        .iter()
+        .map(|(expression, _, _)| *expression)
+        .collect::<Vec<_>>()
+        .join(", ");
     let source = format!(
         "\
 .. c:var:: int a
@@ -4509,9 +4527,9 @@ fn c_and_cpp_expression_roles_link_identifiers_across_operator_spellings() {
 
 .. cpp:var:: int b
 
-C: :c:expr:`{expressions}`. C text: :c:texpr:`{expressions}`.
+C: :c:expr:`{expression_list}`. C text: :c:texpr:`{expression_list}`.
 
-C++: :cpp:expr:`{expressions}`. C++ text: :cpp:texpr:`{expressions}`.
+C++: :cpp:expr:`{expression_list}`. C++ text: :cpp:texpr:`{expression_list}`.
 "
     );
     let (_src, _doctrees, mut env) = make_env(&source);
@@ -4527,11 +4545,13 @@ C++: :cpp:expr:`{expressions}`. C++ text: :cpp:texpr:`{expressions}`.
             _ => None,
         })
         .collect::<Vec<_>>();
+    let a_count = expressions.iter().map(|(_, count, _)| count).sum::<usize>() * 2;
+    let b_count = expressions.iter().map(|(_, _, count)| count).sum::<usize>() * 2;
     for (target, count) in [
-        ("#c.a", 48),
-        ("#c.b", 48),
-        ("#_CPPv41a", 48),
-        ("#_CPPv41b", 48),
+        ("#c.a", a_count),
+        ("#c.b", b_count),
+        ("#_CPPv41a", a_count),
+        ("#_CPPv41b", b_count),
     ] {
         assert_eq!(
             links.iter().filter(|uri| **uri == target).count(),

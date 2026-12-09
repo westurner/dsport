@@ -8036,10 +8036,17 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
             .take_while(|character| matches!(character, '*' | '&'))
             .collect::<String>();
         let identifier = &last[modifiers.len()..];
+        let anonymous_identifier = identifier.strip_prefix('@').is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
+        });
         if !identifier.is_empty()
-            && identifier
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || character == '_')
+            && (anonymous_identifier
+                || identifier
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '_'))
             && !matches!(
                 identifier,
                 "char"

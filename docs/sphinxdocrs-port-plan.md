@@ -1247,10 +1247,11 @@ two expected unresolved anonymous-scope identifier warnings in nitpicky mode.
 It exercises diagnostics from both domain inventories in one native build.
 `c_anonymous_aggregate_signatures_use_anonymous_labels` now includes the
 nested `@a.A` case from `test_domain_c_ast_anon_definitions`;
-`cpp_anonymous_nested_class_id_and_display_match_upstream` ports the nested
-`@a::A` class case from `test_domain_cpp_ast_anon_definitions`. C++ signature
-display replaces anonymous scope tokens without losing linked signature
-spans, covered by `cpp_anonymous_signature_reference_tracks_display_replacement`.
+`cpp_anonymous_signature_ids_and_display_match_upstream` ports the anonymous
+class/union/enum, `@1`, nested `@a::A`, and unnamed function-parameter cases
+from `test_domain_cpp_ast_anon_definitions`. C++ signature display replaces
+anonymous scope tokens without losing linked signature spans, covered by
+`cpp_anonymous_signature_reference_tracks_display_replacement`.
 `c_and_cpp_expression_roles_ignore_quoted_identifier_text` ports literal
 handling from the C and C++ `test_domain_*_ast_expressions` suites, ensuring
 string/character contents and literal prefixes are not linked as identifiers.

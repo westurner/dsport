@@ -1572,17 +1572,29 @@ fn c_anonymous_aggregate_signatures_use_anonymous_labels() {
 }
 
 #[test]
-fn cpp_anonymous_nested_class_id_and_display_match_upstream() {
-    let (_src, _doctrees, mut env) = make_env(".. cpp:class:: @a::A\n");
+fn cpp_anonymous_signature_ids_and_display_match_upstream() {
+    let source = "\
+.. cpp:class:: @a
+
+.. cpp:union:: @a
+
+.. cpp:enum:: @a
+
+.. cpp:class:: @1
+
+.. cpp:class:: @a::A
+
+.. cpp:function:: int f(int @a)
+";
+    let (_src, _doctrees, mut env) = make_env(source);
     env.find_files().unwrap();
     env.read_all().unwrap();
 
     let tree = env.get_doctree("index").unwrap();
-    assert!(
-        object_ids(&tree).contains(&"_CPPv4NUt1_a1AE".to_string()),
-        "{}",
-        docutilsrs::pseudo_xml(&tree)
-    );
+    let ids = object_ids(&tree);
+    for id in ["_CPPv4Ut1_a", "_CPPv4Ut1_1", "_CPPv4NUt1_a1AE", "_CPPv41fi"] {
+        assert!(ids.contains(&id.to_string()), "missing {id}: {ids:?}");
+    }
     let html = docutilsrs::html5(
         &tree,
         &docutilsrs::cli::Html5Options::default(),
@@ -1590,7 +1602,15 @@ fn cpp_anonymous_nested_class_id_and_display_match_upstream() {
     );
     let text = docutilsrs::text(&tree);
     for output in [&html, &text] {
-        assert!(output.contains("class [anonymous]::A"), "{output}");
+        for signature in [
+            "class [anonymous]",
+            "union [anonymous]",
+            "enum [anonymous]",
+            "class [anonymous]::A",
+            "int f(int [anonymous])",
+        ] {
+            assert!(output.contains(signature), "missing {signature}:\n{output}");
+        }
     }
 }
 

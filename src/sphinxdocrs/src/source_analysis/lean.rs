@@ -713,6 +713,9 @@ fn header_keyword_and_privacy(source: &str) -> Option<(&'static str, bool)> {
         "notation",
         "macro_rules",
         "macro",
+        "syntax",
+        "elab",
+        "attribute",
         "module",
     ]
     .into_iter()
@@ -787,9 +790,11 @@ fn declaration_name_for_kind(source: &str, keyword: &str) -> Option<String> {
 fn kind_for_keyword(keyword: &str) -> DeclarationKind {
     match keyword {
         "abbrev" => DeclarationKind::Abbrev,
+        "attribute" => DeclarationKind::Attribute,
         "axiom" => DeclarationKind::Axiom,
         "class" => DeclarationKind::Class,
         "def" => DeclarationKind::Definition,
+        "elab" => DeclarationKind::Tactic,
         "example" => DeclarationKind::Example,
         "inductive" => DeclarationKind::Inductive,
         "instance" => DeclarationKind::Instance,
@@ -801,6 +806,7 @@ fn kind_for_keyword(keyword: &str) -> DeclarationKind {
         "opaque" => DeclarationKind::Opaque,
         "section" => DeclarationKind::Namespace,
         "structure" => DeclarationKind::Structure,
+        "syntax" => DeclarationKind::Syntax,
         "theorem" => DeclarationKind::Theorem,
         _ => DeclarationKind::Other(keyword.to_string()),
     }

@@ -133,19 +133,27 @@ impl SourceDomain {
             ],
             SourceLanguage::Lean => &[
                 "abbrev",
+                "attr",
+                "attribute",
                 "axiom",
                 "class",
                 "constructor",
+                "decl",
                 "def",
+                "example",
                 "field",
                 "inductive",
                 "instance",
                 "lemma",
+                "macro",
                 "mod",
                 "notation",
                 "ns",
                 "opaque",
+                "section",
                 "structure",
+                "syntax",
+                "tactic",
                 "theorem",
                 "thm",
             ],
@@ -198,26 +206,31 @@ impl SourceDomain {
             },
             SourceLanguage::Lean => match reftype {
                 "abbrev" => &[DeclarationKind::Abbrev],
+                "attr" | "attribute" => &[DeclarationKind::Attribute],
                 "axiom" => &[DeclarationKind::Axiom],
                 "class" => &[DeclarationKind::Class],
                 "constructor" => &[DeclarationKind::Variant],
+                "decl" | "obj" => &[],
                 "def" => &[DeclarationKind::Definition],
+                "example" => &[DeclarationKind::Example],
                 "field" => &[DeclarationKind::Field],
                 "inductive" => &[DeclarationKind::Inductive],
                 "instance" => &[DeclarationKind::Instance],
                 "lemma" => &[DeclarationKind::Lemma],
+                "macro" => &[DeclarationKind::Macro],
                 "mod" => &[DeclarationKind::Module],
                 "notation" => &[DeclarationKind::Notation],
-                "ns" => &[DeclarationKind::Namespace],
-                "obj" => &[],
+                "ns" | "section" => &[DeclarationKind::Namespace],
                 "opaque" => &[DeclarationKind::Opaque],
                 "structure" => &[DeclarationKind::Structure],
+                "syntax" => &[DeclarationKind::Syntax],
+                "tactic" => &[DeclarationKind::Tactic],
                 "theorem" | "thm" => &[DeclarationKind::Theorem],
                 _ => return false,
             },
             SourceLanguage::Python => return false,
         };
-        if reftype == "obj" {
+        if reftype == "obj" || (self.language == SourceLanguage::Lean && reftype == "decl") {
             return true;
         }
         accepted.iter().any(|candidate| candidate == kind)
@@ -290,11 +303,15 @@ impl SourceDomain {
 }
 
 fn anchor_for(domain: &str, declaration: &SourceDeclaration) -> String {
-    format!(
-        "{domain}-{}-{}",
-        declaration.kind.as_str(),
-        normalize_id(&declaration.qualified_name)
-    )
+    if domain == "lean" {
+        format!("lean-{}", normalize_id(&declaration.qualified_name))
+    } else {
+        format!(
+            "{domain}-{}-{}",
+            declaration.kind.as_str(),
+            normalize_id(&declaration.qualified_name)
+        )
+    }
 }
 
 impl Domain for SourceDomain {
@@ -576,14 +593,33 @@ mod tests {
             )],
         );
         let environment = env();
-        assert!(
-            lean.resolve_xref(&environment, "index", "thm", "Demo.answer")
-                .is_some()
-        );
+        let thm_xref = lean.resolve_xref(&environment, "index", "thm", "Demo.answer").unwrap();
+        assert_eq!(thm_xref.anchor, "lean-demo-answer");
         assert!(
             lean.resolve_xref(&environment, "index", "theorem", "Demo.answer")
                 .is_some()
         );
+        assert!(
+            lean.resolve_xref(&environment, "index", "decl", "Demo.answer")
+                .is_some()
+        );
+
+        let mut ext = LeanDomain::new();
+        ext.note_snapshot(
+            "lean",
+            &[
+                declaration(SourceLanguage::Lean, "Demo.ex", DeclarationKind::Example),
+                declaration(SourceLanguage::Lean, "Demo.mac", DeclarationKind::Macro),
+                declaration(SourceLanguage::Lean, "Demo.stx", DeclarationKind::Syntax),
+                declaration(SourceLanguage::Lean, "Demo.tac", DeclarationKind::Tactic),
+                declaration(SourceLanguage::Lean, "Demo.attr", DeclarationKind::Attribute),
+            ],
+        );
+        assert!(ext.resolve_xref(&environment, "index", "example", "Demo.ex").is_some());
+        assert!(ext.resolve_xref(&environment, "index", "macro", "Demo.mac").is_some());
+        assert!(ext.resolve_xref(&environment, "index", "syntax", "Demo.stx").is_some());
+        assert!(ext.resolve_xref(&environment, "index", "tactic", "Demo.tac").is_some());
+        assert!(ext.resolve_xref(&environment, "index", "attr", "Demo.attr").is_some());
     }
 
     #[test]

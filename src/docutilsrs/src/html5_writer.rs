@@ -1003,10 +1003,17 @@ fn emit_enter(
                 if !visible_references.is_empty() || visible_signature.contains('\n') {
                     write_signature_text(out, visible_signature, &visible_references);
                 } else if options.highlight_object_signatures
-                    && classes.split_whitespace().any(|class| class == "rust")
+                    && classes
+                        .split_whitespace()
+                        .any(|class| matches!(class, "rust" | "lean"))
                 {
+                    let lexer_name = if classes.split_whitespace().any(|class| class == "lean") {
+                        "lean4"
+                    } else {
+                        "rust"
+                    };
                     #[cfg(feature = "syntax-highlighting")]
-                    if let Some(highlighted) = highlight_rust_signature(visible_signature) {
+                    if let Some(highlighted) = highlight_object_signature(lexer_name, visible_signature) {
                         out.push_str(&highlighted);
                     } else {
                         out.push_str(&escape(visible_signature));
@@ -1327,9 +1334,9 @@ fn emit_enter(
 }
 
 #[cfg(feature = "syntax-highlighting")]
-fn highlight_rust_signature(signature: &str) -> Option<String> {
-    let tokens = pygmentsrs::lex("rust", signature)?;
-    let mut output = String::from("<span class=\"highlight highlight-rust\">");
+fn highlight_object_signature(lexer: &str, signature: &str) -> Option<String> {
+    let tokens = pygmentsrs::lex(lexer, signature)?;
+    let mut output = format!("<span class=\"highlight highlight-{lexer}\">");
     for (token, text) in tokens {
         let class = pygmentsrs::token::short_name_for_dotted(&token);
         if class.is_empty() {

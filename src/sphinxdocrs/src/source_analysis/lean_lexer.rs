@@ -468,11 +468,11 @@ fn is_declaration_keyword(kw: &str) -> bool {
 fn kind_for_keyword(kw: &str) -> DeclarationKind {
     match kw {
         "abbrev" => DeclarationKind::Abbrev,
-        "attribute" => DeclarationKind::Other("attribute".to_string()),
+        "attribute" => DeclarationKind::Attribute,
         "axiom" => DeclarationKind::Axiom,
         "class" => DeclarationKind::Class,
         "def" => DeclarationKind::Definition,
-        "elab" => DeclarationKind::Other("tactic".to_string()),
+        "elab" => DeclarationKind::Tactic,
         "example" => DeclarationKind::Example,
         "inductive" => DeclarationKind::Inductive,
         "instance" => DeclarationKind::Instance,
@@ -482,7 +482,7 @@ fn kind_for_keyword(kw: &str) -> DeclarationKind {
         "notation" => DeclarationKind::Notation,
         "opaque" => DeclarationKind::Opaque,
         "structure" => DeclarationKind::Structure,
-        "syntax" => DeclarationKind::Other("syntax".to_string()),
+        "syntax" => DeclarationKind::Syntax,
         "theorem" => DeclarationKind::Theorem,
         other => DeclarationKind::Other(other.to_string()),
     }

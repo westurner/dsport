@@ -1591,6 +1591,7 @@ impl SourceAutodocRenderer for LeanSourceRenderer {
     fn directive_for(&self, kind: &DeclarationKind) -> Option<&'static str> {
         Some(match kind {
             DeclarationKind::Abbrev => "lean:abbrev",
+            DeclarationKind::Attribute => "lean:attribute",
             DeclarationKind::Axiom => "lean:axiom",
             DeclarationKind::Class => "lean:class",
             DeclarationKind::Definition => "lean:def",
@@ -1599,11 +1600,14 @@ impl SourceAutodocRenderer for LeanSourceRenderer {
             DeclarationKind::Inductive => "lean:inductive",
             DeclarationKind::Instance => "lean:instance",
             DeclarationKind::Lemma => "lean:lemma",
+            DeclarationKind::Macro => "lean:macro",
             DeclarationKind::Module => "lean:module",
             DeclarationKind::Namespace => "lean:namespace",
             DeclarationKind::Notation => "lean:notation",
             DeclarationKind::Opaque => "lean:opaque",
             DeclarationKind::Structure => "lean:structure",
+            DeclarationKind::Syntax => "lean:syntax",
+            DeclarationKind::Tactic => "lean:tactic",
             DeclarationKind::Theorem => "lean:theorem",
             DeclarationKind::Variant => "lean:constructor",
             _ => return None,

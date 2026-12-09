@@ -433,6 +433,7 @@ fn kind_applies_to_language(language: SourceLanguage, kind: &DeclarationKind) ->
         SourceLanguage::Lean => matches!(
             kind,
             DeclarationKind::Abbrev
+                | DeclarationKind::Attribute
                 | DeclarationKind::Axiom
                 | DeclarationKind::Class
                 | DeclarationKind::Definition
@@ -441,11 +442,14 @@ fn kind_applies_to_language(language: SourceLanguage, kind: &DeclarationKind) ->
                 | DeclarationKind::Inductive
                 | DeclarationKind::Instance
                 | DeclarationKind::Lemma
+                | DeclarationKind::Macro
                 | DeclarationKind::Module
                 | DeclarationKind::Namespace
                 | DeclarationKind::Notation
                 | DeclarationKind::Opaque
                 | DeclarationKind::Structure
+                | DeclarationKind::Syntax
+                | DeclarationKind::Tactic
                 | DeclarationKind::Theorem
                 | DeclarationKind::Variant
         ),
@@ -607,13 +611,6 @@ mod tests {
     #[test]
     fn mapping_audit_reports_actual_missing_directive_and_role_mappings() {
         let gaps = source_mapping_gaps();
-
-        assert!(
-            gaps.iter()
-                .any(|gap| { gap == "lean example: missing xref role" })
-        );
-        assert!(!gaps.iter().any(|gap| gap.starts_with("rust example:")));
-        assert!(!gaps.iter().any(|gap| gap.starts_with("rust abbrev:")));
-        assert!(!gaps.iter().any(|gap| gap.starts_with("lean function:")));
+        assert!(gaps.is_empty(), "unexpected source mapping gaps: {gaps:?}");
     }
 }

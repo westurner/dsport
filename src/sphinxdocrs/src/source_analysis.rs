@@ -50,6 +50,7 @@ pub enum DeclarationKind {
     Abbrev,
     AssociatedConstant,
     AssociatedType,
+    Attribute,
     Axiom,
     Class,
     Constant,
@@ -71,6 +72,8 @@ pub enum DeclarationKind {
     Static,
     Struct,
     Structure,
+    Syntax,
+    Tactic,
     Theorem,
     Trait,
     TypeAlias,
@@ -87,6 +90,7 @@ impl DeclarationKind {
             Self::Abbrev,
             Self::AssociatedConstant,
             Self::AssociatedType,
+            Self::Attribute,
             Self::Axiom,
             Self::Class,
             Self::Constant,
@@ -108,6 +112,8 @@ impl DeclarationKind {
             Self::Static,
             Self::Struct,
             Self::Structure,
+            Self::Syntax,
+            Self::Tactic,
             Self::Theorem,
             Self::Trait,
             Self::TypeAlias,
@@ -123,6 +129,7 @@ impl DeclarationKind {
             Self::Abbrev => "abbrev",
             Self::AssociatedConstant => "associated_constant",
             Self::AssociatedType => "associated_type",
+            Self::Attribute => "attribute",
             Self::Axiom => "axiom",
             Self::Class => "class",
             Self::Constant => "constant",
@@ -144,6 +151,8 @@ impl DeclarationKind {
             Self::Static => "static",
             Self::Struct => "struct",
             Self::Structure => "structure",
+            Self::Syntax => "syntax",
+            Self::Tactic => "tactic",
             Self::Theorem => "theorem",
             Self::Trait => "trait",
             Self::TypeAlias => "type_alias",
@@ -1022,14 +1031,7 @@ mod tests {
     }
 }
 
-#[cfg(all(
-    test,
-    any(
-        feature = "rust-source-analysis",
-        feature = "lean-source-analysis",
-        feature = "lsp-source-analysis"
-    )
-))]
+#[cfg(test)]
 pub(crate) mod provider_contract {
     use super::*;
 

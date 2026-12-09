@@ -527,6 +527,52 @@ pub fn scan_xref_roles(source: &str) -> Vec<PendingXref> {
         "union",
         "var",
     ];
+    const KNOWN_RUST_REFTYPES: &[&str] = &[
+        "associatedconst",
+        "associatedtype",
+        "const",
+        "enum",
+        "field",
+        "func",
+        "impl",
+        "macro",
+        "meth",
+        "mod",
+        "obj",
+        "static",
+        "struct",
+        "trait",
+        "type",
+        "union",
+        "variant",
+    ];
+    const KNOWN_LEAN_REFTYPES: &[&str] = &[
+        "abbrev",
+        "attr",
+        "attribute",
+        "axiom",
+        "class",
+        "constructor",
+        "decl",
+        "def",
+        "example",
+        "field",
+        "inductive",
+        "instance",
+        "lemma",
+        "macro",
+        "mod",
+        "notation",
+        "ns",
+        "obj",
+        "opaque",
+        "section",
+        "structure",
+        "syntax",
+        "tactic",
+        "theorem",
+        "thm",
+    ];
     let mut out = Vec::new();
     let mut current_program = None;
     for (line_idx, line) in source.lines().enumerate() {
@@ -556,6 +602,8 @@ pub fn scan_xref_roles(source: &str) -> Vec<PendingXref> {
                     "js" => KNOWN_JS_REFTYPES.contains(&reftype.as_str()),
                     "c" => KNOWN_C_REFTYPES.contains(&reftype.as_str()),
                     "cpp" => KNOWN_CPP_REFTYPES.contains(&reftype.as_str()),
+                    "rust" => KNOWN_RUST_REFTYPES.contains(&reftype.as_str()),
+                    "lean" => KNOWN_LEAN_REFTYPES.contains(&reftype.as_str()),
                     _ => false,
                 };
                 if recognized {
@@ -1036,6 +1084,144 @@ pub fn scan_domain_objects(
         }
     }
     out
+}
+
+/// Scan explicit `.. lean:*::` directives from reStructuredText source into
+/// normalized `SourceDeclaration` records so hand-authored Lean docs register
+/// in `LeanDomain` alongside analyzer-generated snapshots.
+pub fn scan_lean_domain_declarations(
+    docname: &str,
+    source: &str,
+) -> (Vec<crate::source_docs::SourceDeclaration>, Option<String>) {
+    use crate::source_docs::{
+        DeclarationKind, SourceDeclaration, SourceLanguage, SourcePosition, SourceSpan, Visibility,
+    };
+
+    let mut declarations = Vec::new();
+    let mut current_namespace: Option<String> = None;
+    let lines = source.lines().collect::<Vec<_>>();
+    let mut literal_block_indent = None;
+
+    for (line_idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        let own_indent = line.len() - trimmed.len();
+        if let Some(base_indent) = literal_block_indent {
+            if trimmed.is_empty() || own_indent > base_indent {
+                continue;
+            }
+            literal_block_indent = None;
+        }
+        if [
+            ".. code-block::",
+            ".. code::",
+            ".. sourcecode::",
+            ".. parsed-literal::",
+            ".. literalinclude::",
+            ".. raw::",
+            ".. math::",
+        ]
+        .iter()
+        .any(|directive| trimmed.starts_with(directive))
+            || (!trimmed.starts_with("..") && trimmed.ends_with("::"))
+        {
+            literal_block_indent = Some(own_indent);
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("..") else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix("lean:") else {
+            continue;
+        };
+        let Some((ty, args)) = rest.split_once("::") else {
+            continue;
+        };
+        let ty = ty.trim();
+        let args = args.trim();
+        if ty == "currentnamespace" {
+            current_namespace =
+                (!args.is_empty() && args != "None").then(|| args.to_string());
+            continue;
+        }
+        let kind = match ty {
+            "abbrev" => DeclarationKind::Abbrev,
+            "attribute" => DeclarationKind::Attribute,
+            "axiom" => DeclarationKind::Axiom,
+            "class" => DeclarationKind::Class,
+            "constructor" => DeclarationKind::Variant,
+            "def" => DeclarationKind::Definition,
+            "example" => DeclarationKind::Example,
+            "field" => DeclarationKind::Field,
+            "inductive" => DeclarationKind::Inductive,
+            "instance" => DeclarationKind::Instance,
+            "lemma" => DeclarationKind::Lemma,
+            "macro" => DeclarationKind::Macro,
+            "module" => DeclarationKind::Module,
+            "namespace" | "section" => DeclarationKind::Namespace,
+            "notation" => DeclarationKind::Notation,
+            "opaque" => DeclarationKind::Opaque,
+            "structure" => DeclarationKind::Structure,
+            "syntax" => DeclarationKind::Syntax,
+            "tactic" => DeclarationKind::Tactic,
+            "theorem" => DeclarationKind::Theorem,
+            _ => continue,
+        };
+
+        let mut noindex = false;
+        for following in lines.iter().skip(line_idx + 1) {
+            let f = following.trim();
+            if f.is_empty() {
+                continue;
+            }
+            if !f.starts_with(':') {
+                break;
+            }
+            if matches!(f, ":noindex:" | ":no-index:") {
+                noindex = true;
+            }
+        }
+
+        let name = args
+            .split(['(', '[', '{', '=', ':'])
+            .next()
+            .map(str::trim)
+            .unwrap_or(args);
+        if name.is_empty() {
+            continue;
+        }
+        let qualified_name = if let Some(ns) = &current_namespace
+            && !name.contains('.')
+            && !matches!(kind, DeclarationKind::Module | DeclarationKind::Namespace)
+        {
+            format!("{ns}.{name}")
+        } else {
+            name.to_string()
+        };
+        let mut decl = SourceDeclaration::new(
+            SourceLanguage::Lean,
+            "rst-directive",
+            &qualified_name,
+            ".",
+            kind,
+            Some(format!("lean:{ty} {args}")),
+            None,
+            "",
+            Visibility::Public,
+            SourceSpan::new(
+                docname,
+                SourcePosition {
+                    byte: 0,
+                    line: line_idx + 1,
+                    column: own_indent,
+                },
+                None,
+            ),
+        );
+        decl.noindex = noindex;
+        declarations.push(decl);
+    }
+
+    (declarations, current_namespace)
 }
 
 #[cfg(test)]
@@ -1629,5 +1815,56 @@ Example::
         );
         assert_eq!(objects.len(), 1);
         assert_eq!(objects[0].fullname, "top()");
+    }
+
+    #[test]
+    fn scan_xref_roles_and_lean_directives_cover_all_lean4_forms() {
+        let src = "\
+.. lean:currentnamespace:: Demo
+
+.. code-block:: lean4
+
+   .. lean:def:: ignoredInCode
+
+.. lean:section:: Arithmetic
+.. lean:def:: add (x y : Nat) : Nat
+.. lean:theorem:: add_zero : add x 0 = x
+.. lean:lemma:: add_comm : add x y = add y x
+.. lean:example:: ex1
+.. lean:inductive:: Color
+.. lean:constructor:: Color.red
+.. lean:structure:: Point
+.. lean:field:: Point.x
+.. lean:class:: Semigroup
+.. lean:instance:: instSemigroup
+.. lean:abbrev:: Count
+.. lean:axiom:: ax
+.. lean:opaque:: opq
+.. lean:notation:: myNot
+.. lean:macro:: myMac
+.. lean:syntax:: myStx
+.. lean:tactic:: myTac
+.. lean:attribute:: myAttr
+.. lean:def:: hiddenDecl
+   :no-index:
+
+See :lean:thm:`Demo.add_zero`, :lean:decl:`Demo.Point`, :lean:tactic:`Demo.myTac`, :rust:func:`crate::f`.
+";
+        let (decls, ns) = scan_lean_domain_declarations("api", src);
+        assert_eq!(ns.as_deref(), Some("Demo"));
+        assert!(decls.iter().any(|d| d.qualified_name == "Demo.add" && d.kind == crate::source_docs::DeclarationKind::Definition));
+        assert!(decls.iter().any(|d| d.qualified_name == "Demo.myTac" && d.kind == crate::source_docs::DeclarationKind::Tactic));
+        assert!(decls.iter().any(|d| d.qualified_name == "Demo.myStx" && d.kind == crate::source_docs::DeclarationKind::Syntax));
+        assert!(decls.iter().any(|d| d.qualified_name == "Demo.myAttr" && d.kind == crate::source_docs::DeclarationKind::Attribute));
+        assert!(decls.iter().any(|d| d.qualified_name == "Demo.hiddenDecl" && d.noindex));
+        assert!(!decls.iter().any(|d| d.qualified_name.contains("ignoredInCode")));
+
+        let xrefs = scan_xref_roles(src);
+        assert_eq!(xrefs.len(), 4);
+        assert_eq!(xrefs[0].domain, "lean");
+        assert_eq!(xrefs[0].reftype, "thm");
+        assert_eq!(xrefs[1].reftype, "decl");
+        assert_eq!(xrefs[2].reftype, "tactic");
+        assert_eq!(xrefs[3].domain, "rust");
     }
 }

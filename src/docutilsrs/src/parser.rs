@@ -2711,7 +2711,7 @@ fn parse_directive(
             *i_ref += 1;
             Block::Program((!program.is_empty() && program != "None").then(|| program.to_string()))
         }
-        "currentmodule" | "py:currentmodule" => {
+        "currentmodule" | "py:currentmodule" | "lean:currentnamespace" => {
             *i_ref += 1;
             let _options = consume_indented_text(lines, i_ref, base_indent);
             Block::Comment(String::new())
@@ -2797,9 +2797,11 @@ fn parse_directive(
         | "rust:field"
         | "lean:module"
         | "lean:namespace"
+        | "lean:section"
         | "lean:def"
         | "lean:theorem"
         | "lean:lemma"
+        | "lean:example"
         | "lean:inductive"
         | "lean:structure"
         | "lean:class"
@@ -2810,6 +2812,10 @@ fn parse_directive(
         | "lean:constructor"
         | "lean:field"
         | "lean:notation"
+        | "lean:macro"
+        | "lean:syntax"
+        | "lean:tactic"
+        | "lean:attribute"
         | "confval"
         | "data"
         | "envvar"
@@ -2834,11 +2840,19 @@ fn parse_directive(
                 ("std", format!("{name} {}", args.trim()))
             };
             let argument = args.trim();
-            let object_name = argument
-                .split(['(', '[', '='])
-                .next()
-                .map(str::trim)
-                .unwrap_or(argument);
+            let object_name = if objtype == "lean" {
+                argument
+                    .split(['(', '[', '{', '=', ':'])
+                    .next()
+                    .map(str::trim)
+                    .unwrap_or(argument)
+            } else {
+                argument
+                    .split(['(', '[', '='])
+                    .next()
+                    .map(str::trim)
+                    .unwrap_or(argument)
+            };
             let is_cpp_alias = name == "cpp:alias";
             let sig_text = if is_cpp_alias {
                 argument.to_string()
@@ -2867,6 +2881,8 @@ fn parse_directive(
                 } else {
                     normalize_confval_id(object_name)
                 }
+            } else if objtype == "lean" {
+                format!("lean-{}", normalize_id(object_name))
             } else {
                 format!("{objtype}-{}", normalize_id(argument))
             };

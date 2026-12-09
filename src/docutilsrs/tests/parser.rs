@@ -1603,6 +1603,66 @@ fn rust_and_lean_source_directives_render_as_html_definitions() {
 }
 
 #[test]
+fn lean4_extended_directives_and_highlighting_render_cleanly() {
+    let source = "\
+.. lean:currentnamespace:: Demo
+
+.. lean:section:: Arithmetic
+
+   Section body.
+
+.. lean:def:: Demo.add (x : Nat) : Nat
+
+   Adds one.
+
+.. lean:example:: Demo.ex1
+
+   Example body.
+
+.. lean:macro:: Demo.myMacro
+
+   Macro body.
+
+.. lean:syntax:: Demo.mySyntax
+
+   Syntax body.
+
+.. lean:tactic:: Demo.myTactic
+
+   Tactic body.
+
+.. lean:attribute:: Demo.myAttr
+
+   Attribute body.
+
+.. code-block:: lean4
+
+   theorem t : True := by sorry
+";
+    let mut opts = docutilsrs::cli::Html5Options::default();
+    opts.highlight_object_signatures = true;
+    let html = html5(
+        &parse_rst(source),
+        &opts,
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    for expected in [
+        r#"id="lean-demo-add""#,
+        r#"id="lean-demo-ex1""#,
+        r#"id="lean-demo-mymacro""#,
+        r#"id="lean-demo-mysyntax""#,
+        r#"id="lean-demo-mytactic""#,
+        r#"id="lean-demo-myattr""#,
+        r#"id="lean-arithmetic""#,
+        r#"highlight-lean4"#,
+        "sorry",
+    ] {
+        assert!(html.contains(expected), "missing {expected} in:\n{html}");
+    }
+    assert!(!html.contains("currentnamespace"));
+}
+
+#[test]
 fn rst_directive_html5_renders_dl_dt_dd_with_anchor() {
     let src = ".. rst:directive:: toctree\n\n   Insert a toc tree.\n";
     let html = html5(

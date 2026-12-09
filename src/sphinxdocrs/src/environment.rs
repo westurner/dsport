@@ -1790,6 +1790,9 @@ impl BuildEnvironment {
         let autodoc_source = expanded_source.as_deref().unwrap_or(source);
         let expanded_attribute_docs = self.expand_autoattribute_docs(autodoc_source);
         let source = expanded_attribute_docs.as_deref().unwrap_or(autodoc_source);
+        let (expanded_lean_source, lean_snapshots) =
+            self.expand_lean_module_directives(docname, source)?;
+        let source = expanded_lean_source.as_deref().unwrap_or(source);
         let highlighted_source = self.apply_highlight_language(source);
         let parse_source = highlighted_source.as_deref().unwrap_or(source);
         let mut tree = self.parse_source(docname, parse_source)?;
@@ -1850,6 +1853,19 @@ impl BuildEnvironment {
         }
 
         self.note_domain_data(docname, parse_source);
+        for mut snapshot in lean_snapshots {
+            let (scanned_lean, _) = scan::scan_lean_domain_declarations(docname, parse_source);
+            for extra in scanned_lean {
+                if !snapshot.declarations.iter().any(|existing| {
+                    existing.qualified_name == extra.qualified_name && existing.kind == extra.kind
+                }) {
+                    snapshot.declarations.push(extra);
+                }
+            }
+            snapshot.normalize_and_sort();
+            self.note_source_snapshot(docname, snapshot)
+                .map_err(|error| BuildError::Other(error.to_string()))?;
+        }
         self.note_family_domain_data(docname, source, &tree)?;
         apply_signature_line_wrapping(&mut tree, source, &self.config)?;
 
@@ -2453,6 +2469,195 @@ impl BuildEnvironment {
         Some(rewritten)
     }
 
+    fn expand_lean_module_directives(
+        &self,
+        docname: &str,
+        source: &str,
+    ) -> Result<(Option<String>, Vec<AnalysisSnapshot>), BuildError> {
+        struct FixedSnapshotProvider(AnalysisSnapshot);
+        impl SourceSnapshotProvider for FixedSnapshotProvider {
+            fn analyze(
+                &self,
+                _request: &SourceAnalysisRequest,
+            ) -> Result<AnalysisSnapshot, AnalysisError> {
+                Ok(self.0.clone())
+            }
+        }
+
+        let lines: Vec<&str> = source.lines().collect();
+        let mut output = Vec::with_capacity(lines.len());
+        let mut snapshots = Vec::new();
+        let mut changed = false;
+        let mut index = 0usize;
+        let doc_dir = self
+            .doc2path(docname)
+            .parent()
+            .unwrap_or(self.srcdir.as_path())
+            .to_path_buf();
+
+        while index < lines.len() {
+            let line = lines[index];
+            let trimmed = line.trim_start();
+            let indent = source_indentation(line);
+            if indent == 0
+                && let Some(module_arg) = trimmed.strip_prefix(".. lean:module::")
+            {
+                let module_name = module_arg.trim();
+                let mut next = index + 1;
+                let mut source_opt: Option<String> = None;
+                while next < lines.len() {
+                    let opt_line = lines[next].trim();
+                    if opt_line.is_empty() {
+                        next += 1;
+                        continue;
+                    }
+                    if let Some(rest) = opt_line.strip_prefix(":source:") {
+                        source_opt = Some(rest.trim().to_string());
+                        next += 1;
+                        continue;
+                    }
+                    if opt_line.starts_with(':') {
+                        next += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if let Some(raw_source_path) = source_opt
+                    && !raw_source_path.is_empty()
+                {
+                    let candidate = Path::new(&raw_source_path);
+                    let resolved = if candidate.is_absolute() {
+                        candidate.to_path_buf()
+                    } else if doc_dir.join(candidate).is_file() {
+                        doc_dir.join(candidate)
+                    } else {
+                        self.srcdir.join(candidate)
+                    };
+                    if resolved.is_file() {
+                        let source_root = resolved
+                            .parent()
+                            .unwrap_or(self.srcdir.as_path())
+                            .to_path_buf();
+                        let mut request = SourceAnalysisRequest::new(&source_root);
+                        request.selected = vec![resolved.clone()];
+                        request.module = (!module_name.is_empty()).then(|| module_name.to_string());
+
+                        let snapshot = self.analyze_lean_module_source(&source_root, &request)?;
+                        let autodoc_req = crate::autodoc::SourceAutodocRequest {
+                            language: SourceLanguage::Lean,
+                            analysis: request,
+                            include_private: false,
+                            include_deprecated: true,
+                            include_hidden: false,
+                        };
+                        let provider = FixedSnapshotProvider(snapshot.clone());
+                        let descriptions = crate::autodoc::document_source(
+                            &autodoc_req,
+                            &provider,
+                            &crate::autodoc::LeanSourceRenderer,
+                        )
+                        .map_err(|error| BuildError::Other(error.to_string()))?;
+                        let url_template = self
+                            .config
+                            .get("source_lsp_definition_url_template")
+                            .and_then(|value| value.as_str().map(str::to_owned));
+                        let rendered = crate::autodoc::render_source_rst_with_definition_url_template(
+                            &descriptions,
+                            url_template.as_deref(),
+                        );
+
+                        output.push(line.to_string());
+                        for j in (index + 1)..next {
+                            output.push(lines[j].to_string());
+                        }
+                        if !rendered.is_empty() {
+                            output.push(String::new());
+                            output.extend(rendered.lines().map(str::to_owned));
+                            output.push(String::new());
+                        }
+                        snapshots.push(snapshot);
+                        index = next;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            output.push(line.to_string());
+            index += 1;
+        }
+
+        let merged_snapshots = if snapshots.is_empty() {
+            Vec::new()
+        } else {
+            let mut combined = snapshots.remove(0);
+            for extra in snapshots {
+                combined.declarations.extend(extra.declarations);
+                combined.diagnostics.extend(extra.diagnostics);
+            }
+            combined.normalize_and_sort();
+            vec![combined]
+        };
+
+        let rewritten = if changed {
+            let mut text = output.join("\n");
+            if source.ends_with('\n') && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            Some(text)
+        } else {
+            None
+        };
+        Ok((rewritten, merged_snapshots))
+    }
+
+    fn analyze_lean_module_source(
+        &self,
+        workspace_root: &Path,
+        request: &SourceAnalysisRequest,
+    ) -> Result<AnalysisSnapshot, BuildError> {
+        let settings =
+            crate::source_docs::config::SourceDocsSettings::from_sphinx_config(&self.config)
+                .map_err(BuildError::Other)?;
+        #[cfg(feature = "lean-source-analysis")]
+        let static_provider: Box<dyn SourceSnapshotProvider> =
+            Box::new(crate::source_analysis::lean::ArboriumLeanAnalyzer);
+        #[cfg(not(feature = "lean-source-analysis"))]
+        let static_provider: Box<dyn SourceSnapshotProvider> =
+            Box::new(crate::source_analysis::lean_lexer::PygmentsLeanAnalyzer);
+
+        #[cfg(feature = "lsp-source-analysis")]
+        let lsp_provider = if matches!(
+            settings.backend,
+            crate::source_docs::provider::SourceBackendMode::Lsp
+                | crate::source_docs::provider::SourceBackendMode::Hybrid
+        ) {
+            crate::source_docs::lsp_backend::LspSnapshotProvider::from_settings(
+                &settings,
+                SourceLanguage::Lean,
+                workspace_root,
+            )
+            .ok()
+            .map(|p| Box::new(p) as Box<dyn SourceSnapshotProvider>)
+        } else {
+            None
+        };
+        #[cfg(not(feature = "lsp-source-analysis"))]
+        let lsp_provider: Option<Box<dyn SourceSnapshotProvider>> = {
+            let _ = workspace_root;
+            None
+        };
+
+        let session = crate::source_docs::provider::SourceAnalysisSession::from_settings(
+            &settings,
+            "lean",
+            Some(static_provider),
+            lsp_provider,
+        );
+        session
+            .analyze(request)
+            .map_err(|error| BuildError::Other(error.to_string()))
+    }
+
     /// Populate the `std`/`rst`/`py`/`js` domains, `indexentries`, and
     /// `pending_xrefs` for `docname` from its source text
     /// (**H3a**/**H3b**/**H3c**/**H3d**/**H3e**/**H5b**).
@@ -2519,6 +2724,10 @@ impl BuildEnvironment {
 
         self.py_domain.note_source(docname, source);
         self.js_domain.note_source(docname, source);
+        let (lean_declarations, _) = scan::scan_lean_domain_declarations(docname, source);
+        if !lean_declarations.is_empty() {
+            self.lean_domain.note_snapshot(docname, &lean_declarations);
+        }
 
         let index_entries = scan::scan_index_entries(source);
         if index_entries.is_empty() {
@@ -11091,14 +11300,70 @@ mod tests {
             Vec::new(),
             Vec::new(),
         );
-
         env.note_source_snapshot("lean-api", snapshot).unwrap();
-
         assert_eq!(env.domaindata["lean"]["backend"], "lean-test");
-        assert_eq!(env.domaindata["lean"]["source_root"], "/tmp/lean");
-        assert_eq!(
-            env.source_snapshots["lean-api"].language,
-            SourceLanguage::Lean
+        assert_eq!(env.domaindata["lean"]["source_hash"], "lean-hash");
+    }
+
+    #[test]
+    fn read_one_expands_lean_module_source_and_resolves_lean_xrefs_with_matching_anchors() {
+        let dir = tempfile::tempdir().unwrap();
+        let srcdir = dir.path().join("src");
+        let doctreedir = dir.path().join("doctrees");
+        std::fs::create_dir_all(&srcdir).unwrap();
+
+        let demo_lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h14/lean/Demo.lean");
+        std::fs::copy(&demo_lean, srcdir.join("Demo.lean")).unwrap();
+
+        let api_rst = ".. lean:module:: Demo\n\n   :source: Demo.lean\n";
+        let index_rst = "\
+Lean Docs
+=========
+
+See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean:decl:`Demo.Arithmetic.Point`, and :lean:mod:`Demo`.
+";
+        std::fs::write(srcdir.join("Demo.rst"), api_rst).unwrap();
+        std::fs::write(srcdir.join("index.rst"), index_rst).unwrap();
+
+        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(
+            SphinxConfig::new_defaults(),
+            project,
+            &srcdir,
+            &doctreedir,
+        );
+        env.read_one("Demo").unwrap();
+        env.read_one("index").unwrap();
+
+        let resolutions = env.resolve_references("index");
+        assert_eq!(resolutions.len(), 4);
+        for res in &resolutions {
+            match res {
+                XrefResolution::Resolved { target, .. } => {
+                    assert_eq!(target.docname, "Demo");
+                }
+                XrefResolution::Unresolved { warning, .. } => {
+                    panic!("unexpected unresolved Lean xref: {warning}");
+                }
+            }
+        }
+
+        // Verify the rendered HTML `<dt id="...">` matches the resolved anchor exactly!
+        let mut demo_tree = env.get_doctree("Demo").unwrap();
+        env.resolve_xref_nodes(&mut demo_tree, "Demo");
+        let demo_html = docutilsrs::html5_writer::html5(
+            &demo_tree,
+            &docutilsrs::cli::Html5Options::default(),
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+        let thm_target = match &resolutions[0] {
+            XrefResolution::Resolved { target, .. } => target,
+            _ => unreachable!(),
+        };
+        assert!(
+            demo_html.contains(&format!(r#"id="{}""#, thm_target.anchor)),
+            "expected anchor {} in rendered HTML:\n{demo_html}",
+            thm_target.anchor
         );
     }
 

@@ -3333,21 +3333,20 @@ fn parse_directive(
                 let signature = line[indent..].trim();
                 let is_signature = if objtype == "directive" {
                     signature.starts_with(".. ")
-                        || (!signature.is_empty()
-                            && !signature.chars().any(char::is_whitespace))
+                        || (!signature.is_empty() && !signature.chars().any(char::is_whitespace))
                 } else {
                     !signature.is_empty() && !signature.chars().any(char::is_whitespace)
                 };
                 if !is_signature {
                     break;
                 }
-                let (alias_name, _) = parse_domain_object_sig(signature);
-                if alias_name != bare_name
-                    && !aliases.iter().any(|alias| {
-                        let (existing_name, _) = parse_domain_object_sig(alias);
-                        existing_name == alias_name
-                    })
-                {
+                let (alias_name, alias_args) = parse_domain_object_sig(signature);
+                let is_primary_signature = alias_name == bare_name && alias_args == extra_args;
+                let is_duplicate = aliases.iter().any(|alias| {
+                    let (existing_name, existing_args) = parse_domain_object_sig(alias);
+                    existing_name == alias_name && existing_args == alias_args
+                });
+                if !is_primary_signature && !is_duplicate {
                     aliases.push(signature.to_string());
                 }
                 next += 1;
@@ -4495,18 +4494,38 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                     }
                     _ => None,
                 };
+                let mut rendered_sig_text = sig_text.clone();
+                let mut peer_aliases = Vec::new();
+                if classes == "rst directive" {
+                    let (primary_name, _) = parse_domain_object_sig(&sig_text);
+                    for alias in aliases {
+                        let (alias_name, args) = parse_domain_object_sig(&alias);
+                        if alias_name == primary_name {
+                            rendered_sig_text.push('\n');
+                            if args.is_empty() {
+                                rendered_sig_text.push_str(&format!(".. {alias_name}::"));
+                            } else {
+                                rendered_sig_text.push_str(&format!(".. {alias_name}:: {args}"));
+                            }
+                        } else {
+                            peer_aliases.push(alias);
+                        }
+                    }
+                } else {
+                    peer_aliases = aliases;
+                }
                 let d = tree.append(
                     parent,
                     NodeKind::ObjectDescription {
                         classes: classes.clone(),
                         ids: ids.clone(),
                         no_contents_entry: no_contents_entry || !has_index,
-                        sig_text: sig_text.clone(),
+                        sig_text: rendered_sig_text,
                         signature_references: Vec::new(),
                         source_link: None,
                     },
                 );
-                for alias in aliases {
+                for alias in peer_aliases {
                     let (alias_id, alias_sig_text) = if classes == "rst directive" {
                         let (name, args) = parse_domain_object_sig(&alias);
                         let sig_text = if args.is_empty() {

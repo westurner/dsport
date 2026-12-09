@@ -264,56 +264,110 @@ fn c_typedef_pointer_array_and_cv_declarations_keep_declared_names() {
 
 #[test]
 fn c_fundamental_type_table_registers_declared_typedef_names() {
-    let types = [
-        "void",
-        "_Bool",
-        "bool",
+    fn signed(types: &mut Vec<String>, ty: &str) {
+        types.push(ty.to_string());
+        types.push(format!("signed  {ty}"));
+        types.push(format!("unsigned  {ty}"));
+    }
+
+    fn permutations(words: &mut [&str], index: usize, output: &mut Vec<String>) {
+        if index == words.len() {
+            output.push(words.join(" "));
+            return;
+        }
+        for next in index..words.len() {
+            words.swap(index, next);
+            permutations(words, index + 1, output);
+            words.swap(index, next);
+        }
+    }
+
+    let mut types = vec!["void".to_string(), "_Bool".to_string(), "bool".to_string()];
+    for ty in [
         "char",
-        "signed char",
-        "unsigned char",
         "short",
         "short int",
-        "signed short int",
-        "unsigned short int",
         "int",
-        "signed",
-        "unsigned",
         "long",
         "long int",
-        "signed long",
-        "unsigned long",
         "long long",
-        "unsigned long long int",
-        "__int128",
-        "__uint128",
-        "_Decimal32",
-        "_Decimal64",
-        "_Decimal128",
-        "float",
-        "double",
-        "long double",
-        "float _Complex",
-        "_Complex double",
-        "_Imaginary long double",
-        "__float80",
-        "__float128",
-        "__fp16",
-        "_Sat _Fract",
-        "long long _Accum",
-    ];
-    let source = types
-        .iter()
-        .enumerate()
-        .map(|(index, ty)| format!(".. c:type:: {ty} c_type_{index}\n\n"))
-        .collect::<String>();
+        "long long int",
+    ] {
+        signed(&mut types, ty);
+    }
+    types.extend([
+        "signed".to_string(),
+        "unsigned".to_string(),
+        "__int128".to_string(),
+        "__uint128".to_string(),
+    ]);
+    for ty in ["__int8", "__int16", "__int32", "__int64", "__int128"] {
+        signed(&mut types, ty);
+    }
+    types.extend([
+        "_Decimal32".to_string(),
+        "_Decimal64".to_string(),
+        "_Decimal128".to_string(),
+    ]);
+    for ty in ["float", "double", "long double"] {
+        types.extend([
+            ty.to_string(),
+            format!("{ty}  _Complex"),
+            format!("{ty}  complex"),
+            format!("_Complex  {ty}"),
+            format!("complex  {ty}"),
+            format!("_Imaginary  {ty}"),
+            format!("imaginary  {ty}"),
+        ]);
+    }
+    types.extend(
+        [
+            "__float80",
+            "_Float64x",
+            "__float128",
+            "_Float128",
+            "__ibm128",
+            "__fp16",
+        ]
+        .map(str::to_string),
+    );
+    for saturation in ["", "_Sat  "] {
+        for ty in ["_Fract", "fract", "_Accum", "accum"] {
+            for size in ["short  ", "", "long  ", "long long  "] {
+                let mut variants = Vec::new();
+                signed(&mut variants, &format!("{size}{ty}"));
+                types.extend(
+                    variants
+                        .into_iter()
+                        .map(|variant| format!("{saturation}{variant}")),
+                );
+            }
+        }
+    }
+
+    let mut source = String::new();
+    let mut expected = Vec::new();
+    for (type_index, ty) in types.iter().enumerate() {
+        let mut forms = vec![ty.clone()];
+        if ty.split_whitespace().count() > 1 {
+            let mut words = ty.split_whitespace().collect::<Vec<_>>();
+            permutations(&mut words, 0, &mut forms);
+            forms.sort();
+            forms.dedup();
+        }
+        for (form_index, form) in forms.into_iter().enumerate() {
+            let name = format!("c_type_{type_index}_{form_index}");
+            source.push_str(&format!(".. c:type:: typedef {form} {name}\n\n"));
+            expected.push(name);
+        }
+    }
     let (_src, _doctrees, mut env) = make_env(&source);
     env.find_files().unwrap();
     env.read_all().unwrap();
 
     let tree = env.get_doctree("index").unwrap();
     let ids = object_ids(&tree);
-    for (index, _) in types.iter().enumerate() {
-        let name = format!("c_type_{index}");
+    for name in expected {
         let anchor = format!("c.{name}");
         assert!(
             env.c_domain
@@ -1450,7 +1504,8 @@ fn c_short_references_skip_anonymous_member_scopes() {
 
       .. c:var:: int a
 
-Reference: :c:var:`Data.a`.
+   Short reference: :c:var:`Data.a`.
+   Explicit reference: :c:var:`Data.@data.a`.
 ";
     let (_src, _doctrees, mut env) = make_env(source);
     env.find_files().unwrap();
@@ -1463,6 +1518,12 @@ Reference: :c:var:`Data.a`.
         &tree.node(id).kind,
         NodeKind::Reference { refuri, .. } if refuri == "#c.Data.@data.a"
     )));
+    let html = docutilsrs::html5_writer::html5(
+        &tree,
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(html.contains("Data.[anonymous].a"), "{html}");
 }
 
 #[test]
@@ -1677,7 +1738,7 @@ References: :cpp:func:`fw`, :cpp:func:`fc8`, :cpp:func:`fc16`,
         "_CPPv43fc8Du",
         "_CPPv44fc16Ds",
         "_CPPv44fc32Di",
-        "_CPPv45fnptrDn",
+        "_CPPv45fnptrNSt9nullptr_tE",
     ] {
         assert!(
             ids.contains(&expected.to_string()),
@@ -1692,6 +1753,106 @@ References: :cpp:func:`fw`, :cpp:func:`fc8`, :cpp:func:`fc16`,
         "{unresolved:?}\n{}",
         docutilsrs::pseudo_xml(&tree)
     );
+}
+
+#[test]
+fn cpp_fundamental_type_id_matrix_matches_upstream() {
+    const TYPES: &[(&str, &str)] = &[
+        ("void", "v"),
+        ("bool", "b"),
+        ("char", "c"),
+        ("signed char", "a"),
+        ("unsigned char", "h"),
+        ("wchar_t", "w"),
+        ("char32_t", "Di"),
+        ("char16_t", "Ds"),
+        ("char8_t", "Du"),
+        ("short", "s"),
+        ("short int", "s"),
+        ("signed short", "s"),
+        ("signed short int", "s"),
+        ("unsigned short", "t"),
+        ("unsigned short int", "t"),
+        ("int", "i"),
+        ("signed", "i"),
+        ("signed int", "i"),
+        ("unsigned", "j"),
+        ("unsigned int", "j"),
+        ("long", "l"),
+        ("long int", "l"),
+        ("signed long", "l"),
+        ("signed long int", "l"),
+        ("unsigned long", "m"),
+        ("unsigned long int", "m"),
+        ("long long", "x"),
+        ("long long int", "x"),
+        ("signed long long", "x"),
+        ("signed long long int", "x"),
+        ("__int64", "x"),
+        ("unsigned long long", "y"),
+        ("unsigned long long int", "y"),
+        ("__int128", "n"),
+        ("signed __int128", "n"),
+        ("unsigned __int128", "o"),
+        ("float", "f"),
+        ("double", "d"),
+        ("long double", "e"),
+        ("__float80", "e"),
+        ("_Float64x", "e"),
+        ("__float128", "g"),
+        ("_Float128", "g"),
+        ("_Complex float", "Cf"),
+        ("_Complex double", "Cd"),
+        ("_Complex long double", "Ce"),
+        ("_Imaginary float", "f"),
+        ("_Imaginary double", "d"),
+        ("_Imaginary long double", "e"),
+        ("auto", "Da"),
+        ("decltype(auto)", "Dc"),
+        ("std::nullptr_t", "NSt9nullptr_tE"),
+    ];
+
+    fn permutations(words: &mut [&str], index: usize, output: &mut Vec<String>) {
+        if index == words.len() {
+            output.push(words.join(" "));
+            return;
+        }
+        for next in index..words.len() {
+            words.swap(index, next);
+            permutations(words, index + 1, output);
+            words.swap(index, next);
+        }
+    }
+
+    let mut source = String::new();
+    let mut expected = Vec::new();
+    for (type_index, (ty, code)) in TYPES.iter().enumerate() {
+        let mut forms = vec![ty.to_string()];
+        if ty.contains(' ') {
+            forms.push(ty.replace(' ', "  "));
+            let mut words = ty.split_whitespace().collect::<Vec<_>>();
+            permutations(&mut words, 0, &mut forms);
+            forms.sort();
+            forms.dedup();
+        }
+        for (form_index, form) in forms.into_iter().enumerate() {
+            let name = format!("f{type_index}_{form_index}");
+            source.push_str(&format!(".. cpp:function:: void {name}({form} value)\n\n"));
+            expected.push(format!("_CPPv4{}{}{}", name.len(), name, code));
+        }
+    }
+
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for anchor in expected {
+        assert!(
+            ids.contains(&anchor),
+            "expected canonical fundamental-type anchor {anchor}, got {ids:?}"
+        );
+    }
 }
 
 #[test]
@@ -3109,6 +3270,48 @@ fn cpp_template_introduction_signatures_link_concepts() {
 }
 
 #[test]
+fn cpp_concept_introduced_class_name_resolves_in_expression_roles() {
+    let source = "\
+.. cpp:concept:: template<typename T> std::LessThanComparable
+
+.. cpp:class:: std::LessThanComparable{T} MySortedContainer
+
+Expression: :cpp:expr:`const MySortedContainer<int>&`.
+Text: :cpp:texpr:`const MySortedContainer<int>&`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let anchor = env
+        .cpp_domain
+        .objects
+        .get(&("class".into(), "MySortedContainer".into()))
+        .map(|(_, anchor, _)| anchor.clone())
+        .expect("concept-introduced class name should be registered");
+    assert_eq!(
+        anchor,
+        "_CPPv4I0EXNSt18LessThanComparableEI1TEE17MySortedContainer"
+    );
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .filter(|uri| **uri == format!("#{anchor}"))
+        .count();
+    assert_eq!(links, 2, "{}", docutilsrs::pseudo_xml(&tree));
+    assert!(
+        unresolved_xrefs(&tree).is_empty(),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_anonymous_member_xrefs_resolve_with_and_without_scope() {
     let source = "\
 .. cpp:class:: Data
@@ -3195,16 +3398,93 @@ fn c_field_role_fixture_preserves_function_parameter_fields() {
     let mut tree = env.get_doctree("field-role").unwrap();
     env.resolve_xref_nodes(&mut tree, "field-role");
 
-    let fields = (0..tree.nodes_len())
-        .filter(|&id| matches!(tree.node(id).kind, NodeKind::FieldName))
-        .count();
-    assert_eq!(fields, 2, "{}", docutilsrs::pseudo_xml(&tree));
+    let field_list = (0..tree.nodes_len())
+        .find(|&id| matches!(tree.node(id).kind, NodeKind::FieldList))
+        .expect("C function should retain its field list");
+    assert_eq!(tree.node(field_list).children.len(), 1);
+    assert_eq!(
+        (0..tree.nodes_len())
+            .filter(|&id| matches!(tree.node(id).kind, NodeKind::ListItem))
+            .count(),
+        2,
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
     assert!(
         env.c_domain
             .objects
             .contains_key(&("function".into(), "f".into()))
     );
     assert!(unresolved_xrefs(&tree).is_empty());
+}
+
+#[test]
+fn c_function_info_fields_group_parameters_and_return_values() {
+    let source = "\
+.. c:function:: int compute(int value)
+
+   :param value: value to compute
+   :returns: calculated value
+   :retval NULL: if input is invalid
+   :retval ERROR: if computation fails
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let field_list = (0..tree.nodes_len())
+        .find(|&id| matches!(tree.node(id).kind, NodeKind::FieldList))
+        .expect("C function should retain its info fields");
+    assert_eq!(tree.node(field_list).children.len(), 3);
+    assert_eq!(
+        (0..tree.nodes_len())
+            .filter(|&id| matches!(tree.node(id).kind, NodeKind::ListItem))
+            .count(),
+        3
+    );
+    let text = docutilsrs::text_writer::text(&tree);
+    assert!(text.contains("Parameters:"), "{text}");
+    assert!(text.contains("Returns:"), "{text}");
+    assert!(text.contains("Return values:"), "{text}");
+    assert!(text.contains("value to compute"), "{text}");
+    assert!(text.contains("if input is invalid"), "{text}");
+}
+
+#[test]
+fn cpp_function_info_fields_group_parameters_exceptions_and_returns() {
+    let source = "\
+.. cpp:function:: int compute(int value)
+
+   :param value: value to compute
+   :throws Error: if the input is invalid
+   :throws Warning: if the result is approximate
+   :retval -1: on failure
+   :returns: the computed result
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let field_list = (0..tree.nodes_len())
+        .find(|&id| matches!(tree.node(id).kind, NodeKind::FieldList))
+        .expect("C++ function should retain its info fields");
+    assert_eq!(tree.node(field_list).children.len(), 4);
+    assert_eq!(
+        (0..tree.nodes_len())
+            .filter(|&id| matches!(tree.node(id).kind, NodeKind::ListItem))
+            .count(),
+        4
+    );
+    let text = docutilsrs::text_writer::text(&tree);
+    for label in ["Parameters:", "Throws:", "Return values:", "Returns:"] {
+        assert!(text.contains(label), "missing {label}:\n{text}");
+    }
+    assert!(text.contains("if the input is invalid"), "{text}");
+    assert!(text.contains("the computed result"), "{text}");
 }
 
 #[test]
@@ -3217,10 +3497,18 @@ fn cpp_field_role_fixture_preserves_function_exception_fields() {
     let mut tree = env.get_doctree("field-role").unwrap();
     env.resolve_xref_nodes(&mut tree, "field-role");
 
-    let fields = (0..tree.nodes_len())
-        .filter(|&id| matches!(tree.node(id).kind, NodeKind::FieldName))
-        .count();
-    assert_eq!(fields, 2, "{}", docutilsrs::pseudo_xml(&tree));
+    let field_list = (0..tree.nodes_len())
+        .find(|&id| matches!(tree.node(id).kind, NodeKind::FieldList))
+        .expect("C++ function should retain its field list");
+    assert_eq!(tree.node(field_list).children.len(), 1);
+    assert_eq!(
+        (0..tree.nodes_len())
+            .filter(|&id| matches!(tree.node(id).kind, NodeKind::ListItem))
+            .count(),
+        2,
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
     assert!(
         env.cpp_domain
             .objects

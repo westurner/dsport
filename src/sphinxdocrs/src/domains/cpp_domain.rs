@@ -152,14 +152,16 @@ impl CPPDomain {
             let line =
                 declaration_source_line(source, sig_text, *occurrence).or(tree.node(id).line);
             *occurrence += 1;
-            let name_declaration = strip_cpp_attributes(declaration);
+            let cleaned_declaration = strip_cpp_attributes(declaration);
+            let name_declaration = cpp_template_introduction_declaration(&cleaned_declaration)
+                .unwrap_or(&cleaned_declaration);
             let name = if objtype == "function" {
                 cpp_function_declaration_name(declaration)
             } else if name_declaration.trim_start().starts_with("template") {
-                last_top_level_word(&name_declaration).map(str::to_string)
+                last_top_level_word(name_declaration).map(str::to_string)
             } else {
-                parameter_name(&name_declaration)
-                    .or_else(|| last_top_level_word(&name_declaration))
+                parameter_name(name_declaration)
+                    .or_else(|| last_top_level_word(name_declaration))
                     .map(str::to_string)
             };
             let Some(name) = name else {
@@ -542,12 +544,62 @@ pub(crate) fn cpp_template_parameter_names(signature: &str) -> Vec<String> {
     names
 }
 
+fn cpp_template_introduction_span(declaration: &str) -> Option<(usize, usize)> {
+    let mut angle_depth = 0usize;
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut open = None;
+
+    for (index, character) in declaration.char_indices() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '"' | '\'' => quote = Some(character),
+            '<' => angle_depth += 1,
+            '>' => angle_depth = angle_depth.saturating_sub(1),
+            '(' => paren_depth += 1,
+            ')' => paren_depth = paren_depth.saturating_sub(1),
+            '[' => bracket_depth += 1,
+            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            '{' if angle_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
+                open = Some(index);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let open = open?;
+    let concept = declaration[..open].trim();
+    if concept.is_empty() || concept.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some((open, matching_delimiter(declaration, open, '{', '}')?))
+}
+
+fn cpp_template_introduction_declaration(declaration: &str) -> Option<&str> {
+    let (_, close) = cpp_template_introduction_span(declaration)?;
+    let declaration = declaration[close + 1..].trim_start();
+    (!declaration.is_empty()).then_some(declaration)
+}
+
 fn cpp_qualified_name(tree: &docutilsrs::doctree::Doctree, node_id: usize, name: &str) -> String {
     fn declaration_name(object_type: &str, signature: &str) -> Option<String> {
         let (_, declaration) = signature.split_once(' ')?;
         if object_type == "function" {
             cpp_function_declaration_name(declaration)
         } else {
+            let declaration =
+                cpp_template_introduction_declaration(declaration).unwrap_or(declaration);
             last_top_level_word(declaration).map(str::to_string)
         }
     }
@@ -921,8 +973,8 @@ impl Domain for CPPDomain {
             self.function_reference_title(_env, target)
         } else {
             target.to_string()
-        }
-        .replace("@data", "[anonymous]");
+        };
+        let title = super::display_anonymous_scope(&title);
         Some(XrefTarget {
             docname,
             anchor,

@@ -130,6 +130,10 @@ pub(crate) struct DeclarationOrigin {
     pub line: Option<u32>,
 }
 
+pub(crate) fn display_anonymous_scope(name: &str) -> String {
+    name.replace("@data", "[anonymous]")
+}
+
 pub(crate) fn duplicate_declaration_warning(
     domain: &str,
     signature: &str,

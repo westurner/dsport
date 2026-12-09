@@ -229,7 +229,7 @@ impl Domain for CDomain {
         Some(XrefTarget {
             docname,
             anchor,
-            title: target.to_string(),
+            title: super::display_anonymous_scope(target),
         })
     }
 

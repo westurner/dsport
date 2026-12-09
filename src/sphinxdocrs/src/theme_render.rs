@@ -834,6 +834,13 @@ pub(crate) fn local_toc_from_doctree(
         Some(scopes.join("::"))
     }
 
+    fn c_function_toc_title(sig_text: &str) -> Option<String> {
+        let (_, declaration) = sig_text.split_once(' ')?;
+        let (open, _) = crate::domains::function_parameter_range(declaration)?;
+        let name = crate::domains::last_top_level_word(&declaration[..open])?;
+        Some(format!("{}()", name.trim_start_matches(['*', '&'])))
+    }
+
     fn sections(
         tree: &docutilsrs::doctree::Doctree,
         parent: docutilsrs::doctree::NodeId,
@@ -1004,6 +1011,16 @@ pub(crate) fn local_toc_from_doctree(
                         && matches!(directive, "cpp:member" | "cpp:var")
                     {
                         cpp_member_toc_title(tree, id, sig_text).unwrap_or_else(|| {
+                            sig_text
+                                .split_once(' ')
+                                .map(|(_, signature)| signature.trim())
+                                .unwrap_or(sig_text)
+                                .to_string()
+                        })
+                    } else if classes.split_whitespace().any(|class| class == "c")
+                        && sig_text.starts_with("c:function ")
+                    {
+                        c_function_toc_title(sig_text).unwrap_or_else(|| {
                             sig_text
                                 .split_once(' ')
                                 .map(|(_, signature)| signature.trim())
@@ -2763,6 +2780,55 @@ mod tests {
         let entries = local_toc_from_doctree(Some(&doctree), "index");
 
         assert_eq!(entries[0].children[0].title, "Iterator::r");
+    }
+
+    #[test]
+    fn rst_directive_same_name_signatures_render_without_duplicate_toc_entries() {
+        let source = "\
+.. rst:directive:: .. cpp:type:: typedef declaration
+                   .. cpp:type:: name
+                   .. cpp:type:: type alias declaration
+
+   Describes C++ types.
+";
+        let doctree = docutilsrs::parse_rst_with_options(
+            source,
+            "usage/domains/cpp",
+            docutilsrs::TitlePromotion::Preserve,
+        );
+        let entries = local_toc_from_doctree(Some(&doctree), "usage/domains/cpp");
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].title, ".. cpp:type::");
+
+        let html = docutilsrs::html5_writer::html5(
+            &doctree,
+            &docutilsrs::cli::Html5Options::default(),
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+        for signature in [
+            ".. cpp:type:: typedef declaration",
+            ".. cpp:type:: name",
+            ".. cpp:type:: type alias declaration",
+        ] {
+            assert!(html.contains(signature), "{html}");
+        }
+        assert_eq!(
+            html.matches("id=\"directive-cpp-type\"").count(),
+            1,
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn local_toc_uses_short_titles_for_c_function_declarations() {
+        let doctree = docutilsrs::parse_rst_with_options(
+            ".. c:function:: PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems)\n",
+            "usage/domains/c",
+            docutilsrs::TitlePromotion::Preserve,
+        );
+        let entries = local_toc_from_doctree(Some(&doctree), "usage/domains/c");
+
+        assert_eq!(entries[0].title, "PyType_GenericAlloc()");
     }
 
     #[test]

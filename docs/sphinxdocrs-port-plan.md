@@ -159,15 +159,15 @@ parsed `width` and `height` attributes. The aggregate LLVM percentages above
 remain the last measured values; these focused tests have not been folded into
 a new coverage report yet.
 
-### Strict upstream documentation HTML gate (last measured 2026-12-05)
+### Strict upstream documentation HTML gate (latest run)
 
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
-visible text, link destinations, and heading/anchor IDs. The latest recorded
-comparison reports 131 shared pages, 99.66% visible-text overlap, 98.58% link
-overlap, and 98.57% heading/anchor overlap. This is not a fresh result after
-the Dec 8 autosummary resolution change; rebuild and rerun the comparator
-before updating the metrics. Duplicate named external targets
+visible text, link destinations, and heading/anchor IDs. The latest run reports
+131 shared pages, 99.86% visible-text overlap, 99.71% link overlap, and 99.60%
+heading/anchor overlap. The C and C++ domain pages each score 100.00% in all
+three categories; remaining whole-doc gaps are on other pages. Duplicate named
+external targets
 now consume generated IDs in source order, improving link overlap from 98.25%.
 Program-scoped `:option:` references now resolve aliases to their primary,
 case-preserving command-option anchors; `#cmdoption-sphinx-apidoc-F` is no
@@ -183,15 +183,15 @@ Python and Rust emit `section#cpp-config` plus `span#id5`, and the mismatch no
 longer appears in the anchor-only report. Earlier verified builds advanced
 from 99.50% text, 95.73% links, and 93.26% anchors as case-preserving
 command-option IDs, cached intersphinx lookup, environment-variable IDs, C/C++
-domain resolution, and generated-anchor handling landed. This remains an
-active parity gap, not an accepted deviation; comparator thresholds and
+domain resolution, and generated-anchor handling landed. The whole-document
+gate remains active, not an accepted deviation; comparator thresholds and
 known-page exclusions must not be relaxed.
 
-**C/C++ parity work is now assigned to H3f:** the selected native support is
-not enough to close the C/C++ page differences, so the full declaration
-grammars are a native implementation target rather than a keep-Python
-boundary. Keep H11 open until H3f tests and the strict comparator pass; do
-not substitute Python fallback, page exclusions, or lower overlap thresholds.
+**C/C++ parity work remains assigned to H3f:** its page-level text/link/anchor
+criterion now passes, but the full declaration grammars and upstream test maps
+remain incomplete. Keep H11 open until H3f tests and the whole-document strict
+comparator pass; do not substitute Python fallback, page exclusions, or lower
+overlap thresholds.
 
 For fast iterations, build Rust output under an isolated directory such as
 `src/sphinx/doc/_build_rs_probe/html` and invoke `tools/sphinx_html_diff.py`
@@ -328,7 +328,7 @@ work.
 
 | workstream | current state | tests to port or extend | plan items |
 | --- | --- | --- | --- |
-| HTML semantic parity | Active: last recorded 2026-12-05 result is below the strict gate; rerun after the Dec 8 autosummary change. C/C++ page gaps are now native H3f work, not a keep-Python exception | Comparator-driven regressions from `src/sphinx/doc` pages; C/C++ declarations from `test_domains/test_domain_cpp.py` and `test_domain_c.py`; retain `tests/otherdocs.rs` and the strict `tools/sphinx_html_diff.py` gate | H3f, H11.2 |
+| HTML semantic parity | Active: latest 131-page result is 99.86% visible text, 99.71% links, and 99.60% anchors. C and C++ pages now each score 100% in all three categories; remaining gaps are elsewhere | Comparator-driven regressions from `src/sphinx/doc` pages; C/C++ declarations from `test_domains/test_domain_cpp.py` and `test_domain_c.py`; retain `tests/otherdocs.rs` and the strict `tools/sphinx_html_diff.py` gate | H3f, H11.2 |
 | Directive, role, and reference behavior | Partial: typed nodes, structural pending xrefs, in-place resolution, and cached inventory fallback exist; state-machine behavior, role families, and `missing-reference` event parity remain | `test_directive_code.py`, `test_directive_other.py`, `test_directive_productionlist.py`, `test_roles.py`, `test_domains/test_domain_{std,py,c,cpp}.py`, and `test_ext_intersphinx.py`; add native directive and event regressions | H5a-H5c |
 | Builders | Texinfo body/menu/xref parity is open; EPUB retains narrowly scoped packaging deviations; platform-help metadata writers are a new native candidate | `test_build_texinfo.py`, still-unsupported `test_build_epub.py` cases, `test_build_changes.py`, and new pinned differential/golden fixtures for QtHelp, Devhelp, HTMLHelp, and Apple Help | H7d, H7f, H11.2 |
 | Parallel read/write | Deferred; `-j` remains sequential and no deterministic parallel contract is implemented | `test_build_html.py::test_html_parallel`, `test_application.py::test_add_is_parallel_allowed`, read/write parallel-safety fixtures, plus native `-j 1` versus `-j N` output/warning-order tests | H8d |
@@ -858,7 +858,7 @@ types, directives, roles, and index.
 | **H3c** | ✅ `rst` | `rst:directive` / `rst:directive:option` / `rst:role` object descriptions + xref resolution; nested directive-option aliases register under qualified owner names and resolve through `:rst:dir:` |
 | **H3d** | ✅ search objects | `BuildEnvironment::domain_objects()` aggregates every domain's `get_objects()`; `search.rs`'s `objects`/`objtypes`/`objnames` now mirror `IndexBuilder.get_objects`'s schema (prefix-grouped `[docindex, typeindex, priority, shortanchor, name]` tuples), and `indexentries` is populated from a new `.. index::` scanner (`domains/scan.rs::scan_index_entries`, `env.indexentries`). **Accepted deviation**: every object is treated as default priority (`0`) since `ObjectEntry` doesn't carry per-object priority, and `objnames`' human-readable type name is just the raw `objtype` string rather than a localized display name |
 | **H3e** | ✅ `js` | `js:module`/`function`/`class`/`method`/`attribute`/`data`, reusing the same nesting scanner as `py` but with a manual (non-`ruff`) paren-balance signature splitter (`domains/js_domain.rs`) since JS isn't Python; `:js:func:`/`class`/`meth`/`attr`/`data`/`mod` xref resolution. No `currentclass`-equivalent directive, matching upstream's smaller `js` domain surface |
-| **H3f** | ⚠ **partial; native port active** | `c_domain.rs`, `cpp_domain.rs`, and environment alias/xref paths cover selected objects and references. Complete the C and C++ declaration grammars natively; no Python-domain fallback counts as native H3f completion. The port is required by H11's strict Sphinx-doc parity gate |
+| **H3f** | ⚠ **partial; native port active** | `c_domain.rs`, `cpp_domain.rs`, and environment alias/xref paths cover selected objects and references. The C/C++ reference pages now have 100% visible-text, link, and anchor overlap, but the upstream grammar/test matrices remain incomplete; no Python-domain fallback counts as native H3f completion |
 | **H3g** | deferred → **H14** `rust` | Rust declarations, `::` paths, reexports, impl members, rustdoc links, and rendered documentation require semantic source data; do not extend the generic text scanner as the primary analyzer |
 | **H3h** | deferred → **H14** `lean` | Lean namespaces, theorem/type declarations, notation, and declaration comments require a tree-sitter parse; use Arborium rather than line-oriented matching |
 
@@ -1001,6 +1001,10 @@ name terminator for unqualified member functions.
 `cpp_fundamental_parameter_type_ids_match_upstream` ports the distinct v2
 encodings for `wchar_t`, `char8_t`, `char16_t`, `char32_t`, and
 `std::nullptr_t` from `test_domain_cpp_ast_fundamental_types`.
+`cpp_fundamental_type_id_matrix_matches_upstream` ports the full upstream
+fundamental-type ID table and all token-order permutations for multi-word
+types. It verifies `std::nullptr_t` is encoded as the qualified name
+`NSt9nullptr_tE`, not the fundamental-type code `Dn`.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.
@@ -1065,10 +1069,10 @@ and `test_domain_c_parse_cvar` object-registration contracts.
 `c_typedef_pointer_array_and_cv_declarations_keep_declared_names` ports
 pointer-level qualifiers, array typedefs, base-type `const`, and the named
 callback typedef from `test_domain_c_ast_type_definitions`.
-`c_fundamental_type_table_registers_declared_typedef_names` ports 35
-representative fundamental, complex, decimal, and extension spellings from
-`test_domain_c_ast_fundamental_types`, asserting each typedef keeps its
-declared name and target ID.
+`c_fundamental_type_table_registers_declared_typedef_names` ports the complete
+`test_domain_c_ast_fundamental_types` spelling set and token-order permutations,
+including integer extensions, complex/imaginary and decimal types, and
+fixed-point variants; each typedef must retain its declared name and target ID.
 `c_macro_definition_table_registers_fixed_and_variadic_names` ports the
 fixed-arity, variadic, and GNU trailing-ellipsis macro-name cases from
 `test_domain_c_ast_macro_definitions`.
@@ -1105,6 +1109,17 @@ indentation-based block parsing.
 tab-indented `:throws:` fields from `test_domain_cpp_build_field_role`,
 checking both fields remain in the doctree and the C++ function stays
 cross-referenceable.
+`c_function_info_fields_group_parameters_and_return_values` and
+`cpp_function_info_fields_group_parameters_exceptions_and_returns` port the
+C/C++ `doc_field_types` grouping for parameters, return values, returns, and
+C++ throws fields, beyond the directive-field role fixtures.
+`theme_render::tests::rst_directive_same_name_signatures_render_without_duplicate_toc_entries`
+keeps same-name alternative signatures visible in one RST directive
+description; `environment::tests::rst_directive_option_no_value_is_rendered_in_its_signature`
+renders no-value option types in the signature. Together they close the C/C++
+directive-description text gaps. `c_short_references_skip_anonymous_member_scopes`
+also checks that C xref titles display `[anonymous]` rather than the internal
+`@data` marker.
 `c_semicolon_declaration_table_registers_objects_without_diagnostics` ports
 the member/var/function/aggregate/enum/typedef terminator cases from
 `test_domain_c_build_semicolon`.
@@ -1152,34 +1167,36 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-09):** all 6 signature-helper unit tests, all 89
-`tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
-library tests plus all default integration/binary targets) pass.
-`cargo test -p docutilsrs` passes all 69 tests.
+**Verification (2026-12-09):** `cargo test -p sphinxdocrs` passed 1,254
+library tests plus all default integration/binary targets (including the then
+92 C/C++ integration tests). After expanding both fundamental-type matrices,
+`cargo test -p sphinxdocrs --test domains_c_cpp` passes all 93 C/C++
+integration tests. `cargo test -p docutilsrs` passes all library and
+integration targets, including 69 library tests and 88 parser integration
+tests.
 `theme_render::tests::local_toc_document_title_uses_page_anchor_after_leading_target`
 guards the root TOC anchor when a document preamble directive precedes its
 title section.
 `rustfmt --check` passes for `signature.rs` and `tests/domains_c_cpp.rs`;
 `environment.rs`, `html5_writer.rs`, and `text_writer.rs` have unrelated
 pre-existing formatting differences outside the changed C++ logic.
-`cargo fmt --package sphinxdocrs -- --check` still reports unrelated existing
-formatting differences elsewhere in the crate, including unrelated sections
-of `environment.rs`.
+`cargo fmt --package sphinxdocrs -- --check` and
+`cargo fmt --package docutilsrs -- --check` still report unrelated existing
+formatting differences elsewhere in both crates; the changed C/C++ and RST
+signature hunks are formatted.
 Package-wide `cargo clippy --all-targets -- -D warnings` remains blocked by
 existing workspace/crate lints; `cargo clippy -p sphinxdocrs --lib --no-deps`
 completes with 24 existing warnings; `cargo clippy -p docutilsrs --lib
 --no-deps` completes with 8 existing warnings.
 The latest `make otherdocs-sphinx-diff` run has 131 shared source pages and
-remains below the strict gate: 99.83% visible text, 99.71% link destinations,
+remains below the strict gate: 99.86% visible text, 99.71% link destinations,
 and 99.60% heading/anchor overlap. The leading-preamble TOC fix removes the
-extra `#the-c-domain` link; the C++ domain page is at 99.6% visible-text
-overlap; its `Iterator::r` member label matches, and the spurious
-`#cpp-overload-example` namespace-control entry is gone. Following
-signature-formatting fixes, the C++ domain page is no longer among the
-largest visible-text gaps. Remaining C++
-page text gaps include some signature formatting and rich directive
-descriptions. C++ type-alias titles also gained the expected declaration
-keywords; no whole-page snapshot refresh was used to mask remaining gaps.
+extra `#the-c-domain` link; C and C++ domain pages now each have 100% visible
+text, links, and anchors. The C++ `Iterator::r` member label matches, and the
+spurious `#cpp-overload-example` namespace-control entry is gone. Native
+field grouping, same-name RST directive signatures, no-value option types,
+and anonymous C xref titles close the remaining C/C++ page-text gaps. No
+whole-page snapshot refresh was used to mask gaps.
 The separate feature-gated parity target's latest recorded result is 95/106,
 with an unresolved role in `_modules/sphinx/directives.html` and snapshot
 assertions still to review. No snapshots were refreshed; H11 and the complete
@@ -1196,12 +1213,13 @@ operator-lookup roots; and `test_domain_cpp_parse_mix_decl_duplicate`.
 Continue with remaining `test_domain_cpp_build_*` and parse tests,
 intersphinx, and overload lookup. Extend `tests/domains_c_cpp.rs` with parser/domain cases
 and add a feature-gated C/C++ output-parity target if the current fixture
-target cannot express the upstream matrix. H3f is complete only when both
-upstream suites' in-scope cases are mapped to native tests and the strict
-whole-doc comparator has no C/C++-owned gaps. The new parameter regression
-extends the upstream C `test_domain_c_build_function_param_target` contract
-with nested function-pointer parameters; the call-operator regression
-extends the upstream `test_domain_cpp.py` operator and role fixtures.
+target cannot express the upstream matrix. The C/C++-owned page-gap criterion
+now passes; H3f remains incomplete until both upstream suites' in-scope cases
+are mapped to native tests and remaining grammar gaps are closed. The new
+parameter regression extends the upstream C
+`test_domain_c_build_function_param_target` contract with nested
+function-pointer parameters; the call-operator regression extends the upstream
+`test_domain_cpp.py` operator and role fixtures.
 The native flat-map equivalent of the merge portion of
 `test_domain_cpp_normalize_unspecialized_template_args` is covered; the
 upstream hierarchical symbol-tree dump and full environment merge lifecycle
@@ -3464,10 +3482,11 @@ must remain green throughout.
 - **H10:** native-first highlighting and lexer breadth are implemented.
   Sphinx lexer-error logging, relaxed retry, `raiseonerror`, and
   location-rich diagnostics remain.
-- **H11:** the last recorded strict documentation comparison (2026-12-05)
-  remains below threshold at 99.66% text, 98.58% links, and 98.57%
-  anchors. The external-document matrix last passed 11 of 15 cases. Rerun
-  both after the Dec 8 autosummary change; H11 is not complete.
+- **H11:** the latest strict documentation comparison remains below threshold
+  at 99.86% text, 99.71% links, and 99.60% anchors. C and C++ domain pages
+  individually meet all three thresholds; remaining gaps are on other pages.
+  The external-document matrix last passed 11 of 15 cases and still needs a
+  fresh run. H11 is not complete.
 - **H13:** H13.1-H13.4 are implemented; H13.5 fixture and diagnostic parity
   remains open, with upstream test mapping recorded in that tier.
 - **H14:** native Rust/Lean source-analysis paths are implemented. Boundaries

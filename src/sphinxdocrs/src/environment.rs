@@ -963,6 +963,8 @@ impl BuildEnvironment {
         apply_js_object_ids(&mut tree, source);
         apply_c_family_object_ids(&mut tree, source);
         apply_python_docfield_transform(&mut tree);
+        apply_c_family_docfield_transform(&mut tree);
+        apply_rst_directive_option_type(&mut tree);
         if self.config.smartquotes() {
             apply_smartquotes(&mut tree);
         }
@@ -7419,6 +7421,48 @@ fn split_cpp_parameters(parameters: &str) -> Vec<&str> {
     crate::domains::split_parameters(parameters)
 }
 
+fn cpp_fundamental_type_code(ty: &str) -> Option<&'static str> {
+    let mut words = ty.split_whitespace().collect::<Vec<_>>();
+    words.sort_unstable();
+    let canonical = words.join(" ");
+    Some(match canonical.as_str() {
+        "void" => "v",
+        "bool" => "b",
+        "char" => "c",
+        "char signed" => "a",
+        "char unsigned" => "h",
+        "wchar_t" => "w",
+        "char32_t" => "Di",
+        "char16_t" => "Ds",
+        "char8_t" => "Du",
+        "short" | "int short" | "short signed" | "int short signed" => "s",
+        "short unsigned" | "int short unsigned" => "t",
+        "int" | "signed" | "int signed" => "i",
+        "unsigned" | "int unsigned" => "j",
+        "long" | "int long" | "long signed" | "int long signed" => "l",
+        "long unsigned" | "int long unsigned" => "m",
+        "long long" | "int long long" | "long long signed" | "int long long signed" => "x",
+        "long long unsigned" | "int long long unsigned" => "y",
+        "__int64" => "x",
+        "__int128" | "__int128 signed" => "n",
+        "__int128 unsigned" => "o",
+        "float" => "f",
+        "double" => "d",
+        "double long" => "e",
+        "__float80" | "_Float64x" => "e",
+        "__float128" | "_Float128" => "g",
+        "_Complex float" => "Cf",
+        "_Complex double" => "Cd",
+        "_Complex double long" => "Ce",
+        "_Imaginary float" => "f",
+        "_Imaginary double" => "d",
+        "_Imaginary double long" => "e",
+        "auto" => "Da",
+        "decltype(auto)" => "Dc",
+        _ => return None,
+    })
+}
+
 fn cpp_encode_type(parameter: &str) -> Option<String> {
     let parameter = crate::domains::strip_initializer(parameter).trim();
     let parameter = parameter
@@ -7472,8 +7516,7 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
         return Some(encoded);
     }
 
-    if let Some((member_type, class_name, pointer_qualifiers)) =
-        cpp_member_pointer_type_parts(&ty)
+    if let Some((member_type, class_name, pointer_qualifiers)) = cpp_member_pointer_type_parts(&ty)
     {
         let mut encoded = String::new();
         if pointer_qualifiers
@@ -7525,40 +7568,20 @@ fn cpp_encode_type(parameter: &str) -> Option<String> {
     if let Some(pointed_to) = ty.strip_suffix('*') {
         return Some(format!("{prefix}P{}", cpp_encode_type(pointed_to)?));
     }
-    Some(format!(
-        "{prefix}{}",
-        match ty.as_str() {
-            "void" => "v",
-            "bool" => "b",
-            "char" => "c",
-            "signed char" => "a",
-            "unsigned char" => "h",
-            "short" | "short int" | "signed short" | "signed short int" => "s",
-            "unsigned short" | "unsigned short int" => "t",
-            "int" | "signed" | "signed int" => "i",
-            "unsigned" | "unsigned int" => "j",
-            "long" | "long int" | "signed long" | "signed long int" => "l",
-            "unsigned long" | "unsigned long int" => "m",
-            "long long" | "long long int" | "signed long long" | "signed long long int" => "x",
-            "unsigned long long" | "unsigned long long int" => "y",
-            "wchar_t" => "w",
-            "char16_t" => "Ds",
-            "char32_t" => "Di",
-            "char8_t" => "Du",
-            "float" => "f",
-            "double" => "d",
-            "long double" => "e",
-            "std::nullptr_t" => "Dn",
-            other => return cpp_encode_name(other),
-        }
-    ))
+    let encoded = cpp_fundamental_type_code(&ty)
+        .map(str::to_string)
+        .or_else(|| cpp_encode_name(&ty))?;
+    Some(format!("{prefix}{encoded}"))
 }
 
 fn cpp_encode_function_pointer_type(ty: &str) -> Option<String> {
     let open = ty.find('(')?;
     let close = cpp_matching_paren(ty, open)?;
     let declarator = ty[open + 1..close].trim();
-    let pointer_count = declarator.chars().take_while(|character| *character == '*').count();
+    let pointer_count = declarator
+        .chars()
+        .take_while(|character| *character == '*')
+        .count();
     if pointer_count == 0 {
         return None;
     }
@@ -8455,6 +8478,248 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
     }
 }
 
+fn apply_rst_directive_option_type(tree: &mut Doctree) {
+    fn text_content(tree: &Doctree, root: usize) -> String {
+        let mut text = String::new();
+        let mut pending = vec![root];
+        while let Some(node_id) = pending.pop() {
+            let node = tree.node(node_id);
+            if let NodeKind::Text(value) = &node.kind {
+                text.push_str(value);
+            }
+            pending.extend(node.children.iter().rev().copied());
+        }
+        text
+    }
+
+    let options = (0..tree.nodes_len())
+        .filter(|&node_id| {
+            matches!(
+                &tree.node(node_id).kind,
+                NodeKind::ObjectDescription { classes, .. } if classes == "rst directive:option"
+            )
+        })
+        .collect::<Vec<_>>();
+
+    for option in options {
+        let field_lists = tree
+            .node(option)
+            .children
+            .iter()
+            .copied()
+            .filter(|&child| matches!(tree.node(child).kind, NodeKind::FieldList))
+            .collect::<Vec<_>>();
+        for field_list in field_lists {
+            for field in tree.node(field_list).children.clone() {
+                let children = &tree.node(field).children;
+                let (Some(&name), Some(&body)) = (children.first(), children.get(1)) else {
+                    continue;
+                };
+                if !matches!(tree.node(name).kind, NodeKind::FieldName)
+                    || text_content(tree, name).trim() != "type"
+                    || text_content(tree, body).trim() != "no value"
+                {
+                    continue;
+                }
+
+                if let NodeKind::ObjectDescription { sig_text, .. } =
+                    &mut tree.node_mut(option).kind
+                    && !sig_text.ends_with(" (no value)")
+                {
+                    sig_text.push_str(" (no value)");
+                }
+                tree.detach(field);
+            }
+            if tree.node(field_list).children.is_empty() {
+                tree.detach(field_list);
+            }
+        }
+    }
+}
+
+fn apply_c_family_docfield_transform(tree: &mut Doctree) {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    enum Group {
+        Parameters,
+        Throws,
+        ReturnValues,
+        TemplateParameters,
+    }
+
+    struct GroupItem {
+        name: String,
+        body: usize,
+    }
+
+    fn text_content(tree: &Doctree, root: usize) -> String {
+        let mut text = String::new();
+        let mut pending = vec![root];
+        while let Some(node_id) = pending.pop() {
+            let node = tree.node(node_id);
+            if let NodeKind::Text(value) = &node.kind {
+                text.push_str(value);
+            }
+            pending.extend(node.children.iter().rev().copied());
+        }
+        text
+    }
+
+    fn set_field_name(tree: &mut Doctree, field_name: usize, value: &str) {
+        for child in tree.node(field_name).children.clone() {
+            tree.detach(child);
+        }
+        tree.append(field_name, NodeKind::Text(value.to_string()));
+    }
+
+    fn move_field_body(tree: &mut Doctree, body: usize, item: usize, paragraph: usize) {
+        let children = tree.node(body).children.clone();
+        if children.len() == 1 && matches!(tree.node(children[0]).kind, NodeKind::Paragraph) {
+            for child in tree.node(children[0]).children.clone() {
+                tree.detach(child);
+                tree.node_mut(child).parent = Some(paragraph);
+                tree.node_mut(paragraph).children.push(child);
+            }
+        } else {
+            for child in children {
+                tree.detach(child);
+                tree.node_mut(child).parent = Some(item);
+                tree.node_mut(item).children.push(child);
+            }
+        }
+    }
+
+    let field_lists = (0..tree.nodes_len())
+        .filter(|&node_id| {
+            let Some(parent_id) = tree.node(node_id).parent else {
+                return false;
+            };
+            if !matches!(tree.node(node_id).kind, NodeKind::FieldList) {
+                return false;
+            }
+            matches!(
+                &tree.node(parent_id).kind,
+                NodeKind::ObjectDescription { classes, .. }
+                    if classes.split_whitespace().any(|class| matches!(class, "c" | "cpp"))
+            )
+        })
+        .collect::<Vec<_>>();
+
+    for field_list in field_lists {
+        let parent = tree
+            .node(field_list)
+            .parent
+            .expect("field list has a parent");
+        let (domain, object_type) = match &tree.node(parent).kind {
+            NodeKind::ObjectDescription { classes, .. } => {
+                let mut classes = classes.split_whitespace();
+                let domain = classes
+                    .find(|class| matches!(*class, "c" | "cpp"))
+                    .unwrap_or_default();
+                let object_type = classes.last().unwrap_or_default();
+                (domain, object_type)
+            }
+            _ => continue,
+        };
+        let is_function = matches!(object_type, "function" | "macro");
+        let original_fields = tree.node(field_list).children.clone();
+        let mut groups = HashMap::<Group, Vec<GroupItem>>::new();
+        let mut field_groups = HashMap::<usize, Group>::new();
+        let mut renamed_fields = Vec::<(usize, String)>::new();
+
+        for &field in &original_fields {
+            let children = &tree.node(field).children;
+            let (Some(&name_id), Some(&body_id)) = (children.first(), children.get(1)) else {
+                continue;
+            };
+            if !matches!(tree.node(name_id).kind, NodeKind::FieldName)
+                || !matches!(tree.node(body_id).kind, NodeKind::FieldBody)
+            {
+                continue;
+            }
+            let parts = text_content(tree, name_id)
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            let Some(field_kind) = parts.first().map(String::as_str) else {
+                continue;
+            };
+            let (group, item_name) = match field_kind {
+                "param" | "parameter" | "arg" | "argument" if is_function => {
+                    (Group::Parameters, parts[1..].join(" "))
+                }
+                "throws" | "throw" | "exception" if domain == "cpp" && is_function => {
+                    (Group::Throws, parts[1..].join(" "))
+                }
+                "retval" | "retvals" if is_function => (Group::ReturnValues, parts[1..].join(" ")),
+                "tparam" if domain == "cpp" => (Group::TemplateParameters, parts[1..].join(" ")),
+                "template" if domain == "cpp" && parts.get(1).is_some_and(|p| p == "parameter") => {
+                    (Group::TemplateParameters, parts[2..].join(" "))
+                }
+                "return" | "returns" if is_function => {
+                    renamed_fields.push((name_id, "Returns".to_string()));
+                    continue;
+                }
+                "rtype" if domain == "c" && is_function => {
+                    renamed_fields.push((name_id, "Return type".to_string()));
+                    continue;
+                }
+                _ => continue,
+            };
+            groups.entry(group).or_default().push(GroupItem {
+                name: item_name,
+                body: body_id,
+            });
+            field_groups.insert(field, group);
+        }
+
+        for (name_id, label) in renamed_fields {
+            set_field_name(tree, name_id, &label);
+        }
+
+        let labels = [
+            (Group::Parameters, "Parameters"),
+            (Group::Throws, "Throws"),
+            (Group::ReturnValues, "Return values"),
+            (Group::TemplateParameters, "Template Parameters"),
+        ]
+        .into_iter()
+        .collect::<HashMap<_, _>>();
+        let mut ordered_fields = Vec::with_capacity(original_fields.len());
+        let mut inserted_groups = std::collections::HashSet::new();
+        for field in original_fields {
+            if let Some(&group) = field_groups.get(&field) {
+                if inserted_groups.insert(group) {
+                    let group_field = tree.append(field_list, NodeKind::Field);
+                    let field_name = tree.append(group_field, NodeKind::FieldName);
+                    tree.append(field_name, NodeKind::Text(labels[&group].to_string()));
+                    let field_body = tree.append(group_field, NodeKind::FieldBody);
+                    let bullet_list = tree.append(field_body, NodeKind::BulletList { bullet: '-' });
+                    for entry in &groups[&group] {
+                        let item = tree.append(bullet_list, NodeKind::ListItem);
+                        let paragraph = tree.append(item, NodeKind::Paragraph);
+                        if !entry.name.is_empty() {
+                            let strong = tree.append(paragraph, NodeKind::Strong);
+                            tree.append(strong, NodeKind::Text(entry.name.clone()));
+                            if !tree.node(entry.body).children.is_empty() {
+                                tree.append(paragraph, NodeKind::Text(" – ".to_string()));
+                            }
+                        }
+                        move_field_body(tree, entry.body, item, paragraph);
+                    }
+                    ordered_fields.push(group_field);
+                }
+                tree.detach(field);
+            } else {
+                ordered_fields.push(field);
+            }
+        }
+        tree.node_mut(field_list).children = ordered_fields;
+        if tree.node(field_list).children.is_empty() {
+            tree.detach(field_list);
+        }
+    }
+}
+
 // ── inline tests ──────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -8840,6 +9105,29 @@ mod tests {
         assert!(
             expanded.contains(".. rst:directive:option:: @py:function@single-line-parameter-list")
         );
+    }
+
+    #[test]
+    fn rst_directive_option_no_value_is_rendered_in_its_signature() {
+        let env = make_env();
+        let source = "\
+.. rst:directive:option:: @cpp:function@single-line-parameter-list
+   :type: no value
+
+   Keeps the parameter list on one line.
+";
+        let tree = env.parse_source("options", source).unwrap();
+        let html = docutilsrs::html5_writer::html5(
+            &tree,
+            &docutilsrs::cli::Html5Options::default(),
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+
+        assert!(
+            html.contains(":single-line-parameter-list: (no value)"),
+            "{html}"
+        );
+        assert!(!html.contains("<dt>type</dt>"), "{html}");
     }
 
     fn source_snapshot() -> AnalysisSnapshot {

@@ -1031,8 +1031,9 @@ operators, assignments, comma expressions, folds, and `typeid`, encoded as
 array bounds. The native encoder emits exact v2 IDs for `nullptr`, booleans,
 decimal integer primaries, names, parentheses, arithmetic, logical/bitwise and
 comparison operators, shifts, pointer-to-member operators, prefix unary
-operators, and conditional expressions; remaining matrix entries still use
-source spellings.
+operators, `sizeof`/`alignof`/`noexcept`, the fundamental C-style cast,
+conditional expressions, assignments, and comma expressions; remaining matrix
+entries still use source spellings.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.
@@ -1290,9 +1291,10 @@ function-pointer parameters; the call-operator regression extends the upstream
 matrices remain outstanding beyond the C++ array-bound v2 ID subset. That
 subset now encodes `nullptr`, booleans, decimal integer primaries, simple names,
 parentheses, arithmetic, logical/bitwise and comparison operators, shifts,
-pointer-to-member operators, prefix unary operators, and conditional
-expressions, but still does not port AST/display behavior or the remaining
-literal/operator encodings. Full
+pointer-to-member operators, prefix unary operators, `sizeof`/`alignof`/
+`noexcept`, a fundamental C-style cast, conditional expressions, assignments,
+and comma expressions, but still does not port AST/display behavior or the
+remaining literal/operator encodings. Full
 expression-role parsing, AST/display parity, v3/v4 expression IDs, and complex
 operator-call forms remain open.
 The native flat-map equivalent of the merge portion of

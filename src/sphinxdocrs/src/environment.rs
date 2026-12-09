@@ -7947,6 +7947,15 @@ fn cpp_encode_template_argument(argument: &str) -> Option<String> {
     cpp_encode_type(argument)
 }
 
+fn cpp_parenthesized_expression(expression: &str) -> Option<&str> {
+    let expression = expression.trim();
+    if !expression.starts_with('(') {
+        return None;
+    }
+    let close = cpp_matching_paren(expression, 0)?;
+    (close + 1 == expression.len()).then_some(&expression[1..close])
+}
+
 fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
     let expression = expression.trim();
     if expression.is_empty() {
@@ -7969,22 +7978,106 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
     {
         return cpp_encode_expression_v2(&expression[1..expression.len() - 1]);
     }
-    if ["sizeof", "alignof", "noexcept"].iter().any(|keyword| {
-        expression
-            .strip_prefix(keyword)
-            .is_some_and(|rest| {
-                rest.starts_with('(') || rest.starts_with(char::is_whitespace)
-            })
-    }) {
-        return None;
-    }
-    if let Some((condition, consequent, alternative)) = cpp_conditional_expression_parts(expression)
+    if expression.starts_with('(')
+        && let Some(close) = cpp_matching_paren(expression, 0)
+        && close + 1 < expression.len()
     {
+        let type_id = expression[1..close].trim();
+        if cpp_fundamental_type_code(type_id).is_some() {
+            let operand = expression[close + 1..].trim_start();
+            return Some(format!(
+                "cv{}{}",
+                cpp_encode_type(type_id)?,
+                cpp_encode_expression_v2(operand)?
+            ));
+        }
+    }
+    if let Some((left, right)) = cpp_split_expression_token(expression, ",", true) {
+        return Some(format!(
+            "cm{}{}",
+            cpp_encode_expression_v2(left)?,
+            cpp_encode_expression_v2(right)?
+        ));
+    }
+    if let Some(rest) = expression.strip_prefix("sizeof...")
+        && let Some(operand) = cpp_parenthesized_expression(rest)
+    {
+        return Some(format!("sZ{}", cpp_encode_expression_v2(operand)?));
+    }
+    if let Some(rest) = expression.strip_prefix("sizeof") {
+        let rest = rest.trim_start();
+        if let Some(operand) = cpp_parenthesized_expression(rest) {
+            let is_type = cpp_fundamental_type_code(operand).is_some()
+                || operand
+                    .chars()
+                    .next()
+                    .is_some_and(|character| character.is_ascii_uppercase());
+            let encoded_type = cpp_encode_type(operand)?;
+            return Some(format!(
+                "{}{encoded_type}",
+                if is_type { "st" } else { "sz" }
+            ));
+        }
+        if !rest.is_empty() && !rest.starts_with('(') {
+            return Some(format!("sz{}", cpp_encode_expression_v2(rest)?));
+        }
+    }
+    if let Some(rest) = expression.strip_prefix("alignof")
+        && let Some(operand) = cpp_parenthesized_expression(rest)
+    {
+        return Some(format!("at{}", cpp_encode_type(operand)?));
+    }
+    if let Some(rest) = expression.strip_prefix("noexcept")
+        && let Some(operand) = cpp_parenthesized_expression(rest)
+    {
+        return Some(format!("nx{}", cpp_encode_expression_v2(operand)?));
+    }
+
+    let conditional = cpp_conditional_expression_parts(expression);
+    let assignment = [
+        (">>=", "rS"),
+        ("<<=", "lS"),
+        ("*=", "mL"),
+        ("/=", "dV"),
+        ("%=", "rM"),
+        ("+=", "pL"),
+        ("-=", "mI"),
+        ("&=", "aN"),
+        ("^=", "eO"),
+        ("|=", "oR"),
+        ("and_eq", "aN"),
+        ("xor_eq", "eO"),
+        ("or_eq", "oR"),
+        ("=", "aS"),
+    ]
+    .into_iter()
+    .find_map(|(operator, code)| {
+        cpp_split_expression_token(expression, operator, false).map(|split| (split, code))
+    });
+    if let Some(((left, right), code)) = assignment
+        && conditional
+            .as_ref()
+            .is_none_or(|(condition, _, _)| left.len() < condition.len())
+    {
+        return Some(format!(
+            "{code}{}{}",
+            cpp_encode_expression_v2(left)?,
+            cpp_encode_expression_v2(right)?
+        ));
+    }
+    if let Some((condition, consequent, alternative)) = conditional {
         return Some(format!(
             "qu{}{}{}",
             cpp_encode_expression_v2(condition)?,
             cpp_encode_expression_v2(consequent)?,
             cpp_encode_expression_v2(alternative)?
+        ));
+    }
+    if let Some(((left, right), code)) = assignment {
+        return Some(format!(
+            "{code}{}{}",
+            cpp_encode_expression_v2(left)?,
+            cpp_encode_expression_v2(right)?
         ));
     }
     for (operator, code) in [
@@ -8011,7 +8104,7 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
         ("->*", "pm"),
         (".*", "ds"),
     ] {
-        if let Some((left, right)) = cpp_split_expression_token(expression, operator) {
+        if let Some((left, right)) = cpp_split_expression_token(expression, operator, true) {
             return Some(format!(
                 "{code}{}{}",
                 cpp_encode_expression_v2(left)?,
@@ -8085,7 +8178,11 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
     is_name.then(|| cpp_encode_name(expression)).flatten()
 }
 
-fn cpp_split_expression_token<'a>(expression: &'a str, token: &str) -> Option<(&'a str, &'a str)> {
+fn cpp_split_expression_token<'a>(
+    expression: &'a str,
+    token: &str,
+    rightmost: bool,
+) -> Option<(&'a str, &'a str)> {
     let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
     let mut quote = None;
     let mut escaped = false;
@@ -8137,6 +8234,11 @@ fn cpp_split_expression_token<'a>(expression: &'a str, token: &str) -> Option<(&
             let compound_operator = !matches!(token, "|" | "&" | "^")
                 || (!matches!(previous, Some('|' | '&' | '^'))
                     && !matches!(next, Some('|' | '&' | '^' | '=')));
+            let standalone_equal = token != "="
+                || (!matches!(
+                    previous,
+                    Some('=' | '!' | '<' | '>' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^')
+                ) && next != Some('='));
             let binary_left_operand = !matches!(token, "|" | "&" | "^")
                 || previous_nonspace.is_some_and(|character| {
                     !matches!(
@@ -8144,7 +8246,15 @@ fn cpp_split_expression_token<'a>(expression: &'a str, token: &str) -> Option<(&
                         '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '!' | '=' | '?' | ':' | '(' | ','
                     )
                 });
-            if word_boundary && spaced_comparison && compound_operator && binary_left_operand {
+            if word_boundary
+                && spaced_comparison
+                && compound_operator
+                && standalone_equal
+                && binary_left_operand
+            {
+                if !rightmost {
+                    return Some((&expression[..cursor], &expression[end..]));
+                }
                 split = Some((cursor, end));
                 cursor = end;
                 continue;
@@ -8201,7 +8311,21 @@ fn cpp_split_expression_operator(expression: &str, operator: char) -> Option<(&s
                 || next.is_none()
                 || matches!(
                     previous_nonspace,
-                    Some('+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '!' | '=' | '?' | ':' | '(' | ',')
+                    Some(
+                        '+' | '-'
+                            | '*'
+                            | '/'
+                            | '%'
+                            | '&'
+                            | '|'
+                            | '^'
+                            | '!'
+                            | '='
+                            | '?'
+                            | ':'
+                            | '('
+                            | ','
+                    )
                 )
                 || matches!(next, Some('+' | '-' | '*' | '/' | '%'))
                 || matches!(previous_nonspace, Some('e' | 'E' | 'p' | 'P'))

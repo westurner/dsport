@@ -1013,6 +1013,10 @@ canonical name encoding.
 `cpp_global_scope_nested_names_match_upstream` ports class and function
 parameter cases from `test_domain_cpp_ast_nested_name`, including absolute
 `::A` and `::A::B` names.
+`cpp_class_definition_matrix_registers_canonical_names` ports class access,
+`final`, nested-name, and base-specifier declarations from
+`test_domain_cpp_ast_class_definitions`, checking each canonical anchor and
+the normalized `virtual private` signature.
 `cpp_placeholder_type_parameters_match_upstream` ports all five cases from
 `test_domain_cpp_ast_placeholder_types`, including constrained `auto`,
 `decltype(auto)`, const references, and whitespace normalization.
@@ -1187,8 +1191,8 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 **Verification (2026-12-09):** `cargo test -p sphinxdocrs` passed 1,254
 library tests plus all default integration/binary targets (including the then
 92 C/C++ integration tests). After expanding both fundamental-type matrices
-and the C++ type-definition, placeholder, and nested-name matrices,
-`cargo test -p sphinxdocrs --test domains_c_cpp` passes all 96 C/C++
+and the C++ type-definition, placeholder, nested-name, and class-definition
+matrices, `cargo test -p sphinxdocrs --test domains_c_cpp` passes all 97 C/C++
 integration tests. `cargo test -p docutilsrs` passes all
 library and integration targets, including 69 library tests and 88 parser
 integration tests.

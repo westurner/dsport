@@ -6328,6 +6328,7 @@ fn wrap_domain_function_signature(signature: &str, maximum: usize) -> Option<Str
 fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {
     normalize_cpp_signature_continuations(tree);
     normalize_cpp_placeholder_signatures(tree);
+    normalize_cpp_class_specifiers(tree);
     let c_namespaces = c_namespace_contexts(tree);
     let cpp_namespaces = cpp_namespace_contexts(tree);
     let cpp_parents = cpp_parent_contexts(tree, source);
@@ -6520,6 +6521,37 @@ fn normalize_cpp_placeholder_signatures(tree: &mut Doctree) {
                 classes, sig_text, ..
             } if classes.split_whitespace().any(|class| class == "cpp") => {
                 normalize_cpp_decltype_auto(sig_text)
+            }
+            _ => continue,
+        };
+        if let NodeKind::ObjectDescription { sig_text, .. } = &mut tree.node_mut(node_id).kind
+            && *sig_text != normalized
+        {
+            *sig_text = normalized;
+        }
+    }
+}
+
+fn normalize_cpp_class_specifiers(tree: &mut Doctree) {
+    for node_id in 0..tree.nodes_len() {
+        let normalized = match &tree.node(node_id).kind {
+            NodeKind::ObjectDescription {
+                classes, sig_text, ..
+            } if classes.split_whitespace().any(|class| class == "cpp")
+                && matches!(classes.split_whitespace().last(), Some("class" | "struct")) =>
+            {
+                let Some((directive, declaration)) = sig_text.split_once(' ') else {
+                    continue;
+                };
+                let declaration = declaration
+                    .replace("virtual public ", "public virtual ")
+                    .replace("virtual protected ", "protected virtual ")
+                    .replace("virtual private ", "private virtual ")
+                    .replace(" final :", " :");
+                let declaration = declaration
+                    .strip_suffix(" final")
+                    .unwrap_or(&declaration);
+                format!("{directive} {declaration}")
             }
             _ => continue,
         };

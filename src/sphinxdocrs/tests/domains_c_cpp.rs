@@ -1828,7 +1828,6 @@ fn cpp_type_definition_matrix_matches_upstream() {
     let (_src, _doctrees, mut env) = make_env(&source);
     env.find_files().unwrap();
     env.read_all().unwrap();
-
     let tree = env.get_doctree("index").unwrap();
     let ids = object_ids(&tree);
     for (_, expected) in declarations {
@@ -2235,6 +2234,70 @@ References: :cpp:func:`f`, :cpp:func:`g`, and :cpp:func:`h`.
         "{unresolved:?}\n{}",
         docutilsrs::pseudo_xml(&tree)
     );
+}
+
+#[test]
+fn cpp_class_definition_matrix_registers_canonical_names() {
+    let declarations = [
+        ("public PublicClass", "_CPPv411PublicClass"),
+        ("private PrivateClass", "_CPPv412PrivateClass"),
+        ("FinalClass final", "_CPPv410FinalClass"),
+        ("A::B::Nested", "_CPPv4N1A1B6NestedE"),
+        ("BaseClass : Base", "_CPPv49BaseClass"),
+        ("PrivateBase : private Base", "_CPPv411PrivateBase"),
+        ("PublicBase : public Base", "_CPPv410PublicBase"),
+        ("MultipleBases : Base, Other", "_CPPv413MultipleBases"),
+        (
+            "MixedBases : Base, protected Other, Third",
+            "_CPPv410MixedBases",
+        ),
+        (
+            "VirtualPrivateBase : virtual private Base",
+            "_CPPv418VirtualPrivateBase",
+        ),
+        (
+            "PrivateVirtualBase : private virtual Base",
+            "_CPPv418PrivateVirtualBase",
+        ),
+        ("VirtualBase : Base, virtual Other", "_CPPv411VirtualBase"),
+        (
+            "PublicVirtualBase : public virtual Base",
+            "_CPPv417PublicVirtualBase",
+        ),
+        ("BasePackEnd : Base, Other...", "_CPPv411BasePackEnd"),
+        ("BasePackStart : Base..., Other", "_CPPv413BasePackStart"),
+    ];
+    let source = declarations
+        .iter()
+        .map(|(declaration, _)| format!(".. cpp:class:: {declaration}\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("class".into(), "FinalClass".into()))
+    );
+    assert!(
+        !env.cpp_domain
+            .objects
+            .contains_key(&("class".into(), "final".into()))
+    );
+    assert!((0..tree.nodes_len()).any(|node_id| matches!(
+        &tree.node(node_id).kind,
+        NodeKind::ObjectDescription { sig_text, .. }
+            if sig_text == "cpp:class VirtualPrivateBase : private virtual Base"
+    )));
+    for (_, expected) in declarations {
+        assert!(
+            ids.contains(&expected.to_string()),
+            "expected class anchor {expected}, got {ids:?}"
+        );
+    }
 }
 
 #[test]

@@ -693,4 +693,59 @@ mod tests {
         domain.clear_doc("first");
         assert!(domain.get_objects().is_empty());
     }
+
+    #[test]
+    fn branch_coverage_filters_wrong_language_empty_targets_and_missing_context() {
+        let mut lean = LeanDomain::new();
+        let mut rust_decl = declaration(
+            SourceLanguage::Rust,
+            "crate::wrong::Lang",
+            DeclarationKind::Function,
+        );
+        rust_decl.noindex = true;
+        let mut hidden_lean = declaration(
+            SourceLanguage::Lean,
+            "Demo.Hidden",
+            DeclarationKind::Definition,
+        );
+        hidden_lean.noindex = true;
+        let visible_lean = declaration(
+            SourceLanguage::Lean,
+            "Demo.Sub.Visible",
+            DeclarationKind::Definition,
+        );
+        lean.note_snapshot("doc", &[rust_decl, hidden_lean, visible_lean]);
+        assert_eq!(lean.source_objects().len(), 1);
+
+        let empty_env = env();
+        assert!(lean.resolve_xref(&empty_env, "index", "def", "").is_none());
+        assert!(
+            lean.resolve_xref(&empty_env, "index", "def", "self.Visible")
+                .is_none()
+        );
+        assert!(
+            lean.resolve_xref(&empty_env, "index", "def", "super.Visible")
+                .is_none()
+        );
+        assert!(
+            lean.resolve_xref(&empty_env, "index", "def", "Demo.Missing")
+                .is_none()
+        );
+        let mut flat_ctx_env = env();
+        flat_ctx_env
+            .ref_context
+            .insert("lean:namespace".into(), "TopOnly".into());
+        assert!(
+            lean.resolve_xref(&flat_ctx_env, "index", "def", "super.Visible")
+                .is_none()
+        );
+        assert!(
+            lean.resolve_xref(&flat_ctx_env, "index", "def", "Visible")
+                .is_some()
+        );
+        assert!(
+            lean.resolve_xref(&flat_ctx_env, "index", "obj", "Demo.Sub.Visible")
+                .is_some()
+        );
+    }
 }

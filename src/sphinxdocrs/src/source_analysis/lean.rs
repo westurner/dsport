@@ -1210,6 +1210,79 @@ end DocAttrs
         let mut explicit = SourceAnalysisRequest::new(directory.path());
         explicit.selected = vec![directory.path().join("lakefile.lean")];
         assert!(ArboriumLeanAnalyzer.analyze(&explicit).is_ok());
+
+        // Missing explicitly-selected file returns AnalysisError::Io.
+        let mut missing_sel = SourceAnalysisRequest::new(directory.path());
+        missing_sel.selected = vec![
+            directory.path().join("does_not_exist.lean"),
+            directory.path().join("not_lean.rs"),
+        ];
+        assert!(matches!(
+            ArboriumLeanAnalyzer.analyze(&missing_sel),
+            Err(AnalysisError::Io { .. })
+        ));
+    }
+
+    #[test]
+    fn scope_pop_nested_declarations_and_flat_end_commands() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("Scopes.lean");
+        fs::write(
+            &file,
+            r#"namespace Outer.Inner
+section SecA
+def inside_sec : Nat := 1
+end SecA
+def after_sec : Nat := 2
+end Inner
+def after_inner : Nat := 3
+end
+def after_outer : Nat := 4
+
+structure PrivateFields where
+  _hiddenField : Nat
+  visibleField : Nat
+
+inductive PrivateCtors where
+  | _hiddenCtor : PrivateCtors
+  | visibleCtor : PrivateCtors
+
+@[simp]
+theorem attr_on_decl : True := trivial
+
+module_broken syntax error (
+"#,
+        )
+        .unwrap();
+
+        let snap = ArboriumLeanAnalyzer
+            .analyze(&SourceAnalysisRequest::new(&file))
+            .unwrap();
+        let names = snap
+            .declarations
+            .iter()
+            .map(|d| d.qualified_name.as_str())
+            .collect::<BTreeSet<_>>();
+        assert!(names.contains("Outer.Inner.SecA.inside_sec"));
+        assert!(names.contains("Outer.Inner.after_sec"));
+        assert!(names.contains("after_inner") || names.contains("Outer.after_inner"));
+        assert!(names.contains("after_outer"));
+        assert!(names.contains("PrivateFields.visibleField"));
+        assert!(!names.contains("PrivateFields._hiddenField"));
+        assert!(names.contains("PrivateCtors.visibleCtor"));
+        assert!(!names.contains("PrivateCtors._hiddenCtor"));
+        assert!(!snap.diagnostics.is_empty());
+
+        let mut priv_req = SourceAnalysisRequest::new(&file);
+        priv_req.include_private = true;
+        let priv_snap = ArboriumLeanAnalyzer.analyze(&priv_req).unwrap();
+        let priv_names = priv_snap
+            .declarations
+            .iter()
+            .map(|d| d.qualified_name.as_str())
+            .collect::<BTreeSet<_>>();
+        assert!(priv_names.contains("PrivateFields._hiddenField"));
+        assert!(priv_names.contains("PrivateCtors._hiddenCtor"));
     }
 
     #[test]

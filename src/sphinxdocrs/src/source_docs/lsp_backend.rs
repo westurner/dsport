@@ -3992,6 +3992,116 @@ mod tests {
             SourceLanguage::Rust,
         ));
     }
+
+    #[test]
+    fn readiness_protocol_and_lean_rpc_probe_cover_edge_cases() {
+        let lean_init = json!({"serverInfo": {"name": "Lean 4 Language Server"}});
+        let rust_init = json!({"serverInfo": {"name": "rust-analyzer"}});
+        let lean_proto = DocumentReadinessProtocol::from_initialize(SourceLanguage::Lean, &lean_init);
+        assert!(matches!(
+            lean_proto,
+            DocumentReadinessProtocol::NotificationProgress {
+                method: "$/lean/fileProgress",
+                ..
+            }
+        ));
+        let imm_proto = DocumentReadinessProtocol::from_initialize(SourceLanguage::Rust, &lean_init);
+        assert_eq!(imm_proto, DocumentReadinessProtocol::Immediate);
+        assert_eq!(
+            DocumentReadinessProtocol::from_initialize(SourceLanguage::Lean, &rust_init),
+            DocumentReadinessProtocol::Immediate
+        );
+
+        let msg_active = RpcMessage {
+            id: None,
+            method: Some("$/lean/fileProgress".into()),
+            params: Some(json!({
+                "textDocument": {"uri": "file:///a.lean"},
+                "processing": [{"range": {}}]
+            })),
+            result: None,
+            error: None,
+        };
+        let msg_done = RpcMessage {
+            id: None,
+            method: Some("$/lean/fileProgress".into()),
+            params: Some(json!({
+                "textDocument": {"uri": "file:///a.lean"},
+                "processing": []
+            })),
+            result: None,
+            error: None,
+        };
+        let msg_other_uri = RpcMessage {
+            id: None,
+            method: Some("$/lean/fileProgress".into()),
+            params: Some(json!({
+                "textDocument": {"uri": "file:///other.lean"},
+                "processing": []
+            })),
+            result: None,
+            error: None,
+        };
+        let msg_other_method = RpcMessage {
+            id: None,
+            method: Some("textDocument/publishDiagnostics".into()),
+            params: None,
+            result: None,
+            error: None,
+        };
+        assert_eq!(
+            imm_proto.notification_processing_state(&msg_active, "file:///a.lean"),
+            None
+        );
+        assert_eq!(
+            lean_proto.notification_processing_state(&msg_other_method, "file:///a.lean"),
+            None
+        );
+        assert_eq!(
+            lean_proto.notification_processing_state(&msg_other_uri, "file:///a.lean"),
+            None
+        );
+        assert_eq!(
+            lean_proto.notification_processing_state(&msg_active, "file:///a.lean"),
+            Some(true)
+        );
+        assert_eq!(
+            lean_proto.notification_processing_state(&msg_done, "file:///a.lean"),
+            Some(false)
+        );
+
+        let workspace = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let lean_file = workspace.path().join("Demo.lean");
+        let outside_file = outside.path().join("Out.lean");
+        std::fs::write(&lean_file, "def x : Nat := 1\n").unwrap();
+        std::fs::write(&outside_file, "def y : Nat := 2\n").unwrap();
+
+        let mut cfg = fake_server_config(workspace.path(), "lean-rpc-unsupported");
+        cfg.language = SourceLanguage::Lean;
+        let provider_unsup = LspSnapshotProvider::new(cfg);
+        assert!(
+            provider_unsup
+                .probe_lean_rpc(&outside_file, &["Demo.x".into()])
+                .is_err()
+        );
+        assert_eq!(
+            provider_unsup
+                .probe_lean_rpc(&lean_file, &["Demo.x".into()])
+                .unwrap(),
+            None
+        );
+
+        let mut cfg_null = fake_server_config(workspace.path(), "symbols");
+        cfg_null.language = SourceLanguage::Lean;
+        let provider_null = LspSnapshotProvider::new(cfg_null);
+        assert_eq!(
+            provider_null
+                .probe_lean_rpc(&lean_file, &["Demo.x".into()])
+                .unwrap(),
+            None
+        );
+    }
 }
 
 #[test]

@@ -7,15 +7,14 @@
 //! default builds. It preserves the same syntax-only boundary: it never infers
 //! elaboration, typechecking, or blueprint `leanok`/`uses` semantics.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use pygmentsrs::lexer::Lexer;
 use pygmentsrs::lexers::generated::lean4::Lean4Lexer;
 use pygmentsrs::token::{
-    COMMENT_MULTILINE, COMMENT_SINGLE, GENERIC_ERROR, KEYWORD_DECLARATION, KEYWORD_NAMESPACE,
-    NAME, OPERATOR, STRING_DOC, STRING_SYMBOL, TokenType, WHITESPACE,
+    COMMENT, COMMENT_MULTILINE, COMMENT_SINGLE, GENERIC_ERROR, KEYWORD_DECLARATION,
+    KEYWORD_NAMESPACE, NAME, OPERATOR, STRING_DOC, STRING_SYMBOL, TokenType, WHITESPACE,
 };
 
 use super::{
@@ -180,9 +179,9 @@ fn analyze_lean_tokens(
     let tokens = tokenize_with_spans(source);
     let mut declarations = Vec::new();
     let mut diagnostics = Vec::new();
-    let mut seen = BTreeSet::new();
 
     let mut scopes: Vec<ScopeEntry> = Vec::new();
+    let min_scope_depth = usize::from(file_module.is_some());
     if let Some(module) = file_module {
         scopes.push(ScopeEntry {
             name: Some(module.to_string()),
@@ -191,28 +190,17 @@ fn analyze_lean_tokens(
     }
 
     let mut pending_doc = String::new();
-    let mut pending_line_docs: Vec<String> = Vec::new();
     let mut pending_attrs: Vec<String> = Vec::new();
     let mut is_private = false;
 
     let mut i = 0usize;
     while i < tokens.len() {
         let tok = &tokens[i];
-        if tok.kind == WHITESPACE {
-            if tok.text.matches('\n').count() > 1 && !pending_line_docs.is_empty() {
-                pending_line_docs.clear();
-            }
-            i += 1;
-            continue;
-        }
-        if tok.kind == COMMENT_MULTILINE {
-            i += 1;
-            continue;
-        }
-        if tok.kind == COMMENT_SINGLE {
-            if let Some(doc) = tok.text.trim_start().strip_prefix("///") {
-                pending_line_docs.push(doc.trim_start().to_string());
-            }
+        if tok.kind == WHITESPACE
+            || tok.kind == COMMENT
+            || tok.kind == COMMENT_MULTILINE
+            || tok.kind == COMMENT_SINGLE
+        {
             i += 1;
             continue;
         }
@@ -223,26 +211,20 @@ fn analyze_lean_tokens(
                 body.push_str(&tokens[i].text);
             }
             pending_doc = clean_doc_comment(&body);
-            pending_line_docs.clear();
             i += 1;
             continue;
         }
-        if tok.kind == KEYWORD_DECLARATION && tok.text == "@[" {
+        if tok.kind == KEYWORD_DECLARATION {
             let attr_start = tok.start_byte;
             let mut attr_end = tok.end_byte;
-            let mut depth = 1usize;
-            while i + 1 < tokens.len() && depth > 0 {
+            while i + 1 < tokens.len() {
                 i += 1;
                 attr_end = tokens[i].end_byte;
-                if tokens[i].kind == KEYWORD_DECLARATION && tokens[i].text == "@[" {
-                    depth += 1;
-                } else if tokens[i].kind == KEYWORD_DECLARATION && tokens[i].text == "]" {
-                    depth -= 1;
+                if tokens[i].kind == KEYWORD_DECLARATION {
+                    break;
                 }
             }
-            if let Some(slice) = source.get(attr_start..attr_end) {
-                pending_attrs.push(normalize_text(slice));
-            }
+            pending_attrs.push(normalize_text(&source[attr_start..attr_end]));
             i += 1;
             continue;
         }
@@ -289,9 +271,8 @@ fn analyze_lean_tokens(
 
         if kw == "end" {
             let end_name = next_qualified_name_on_same_line(&tokens, i + 1);
-            pop_scope(&mut scopes, end_name.as_deref());
+            pop_scope(&mut scopes, end_name.as_deref(), min_scope_depth);
             pending_doc.clear();
-            pending_line_docs.clear();
             pending_attrs.clear();
             is_private = false;
             i += 1;
@@ -300,7 +281,6 @@ fn analyze_lean_tokens(
 
         if !is_declaration_keyword(kw) {
             pending_doc.clear();
-            pending_line_docs.clear();
             pending_attrs.clear();
             is_private = false;
             i += 1;
@@ -324,7 +304,6 @@ fn analyze_lean_tokens(
                 end_label: None,
             });
             pending_doc.clear();
-            pending_line_docs.clear();
             pending_attrs.clear();
             is_private = false;
             i += 1;
@@ -341,7 +320,6 @@ fn analyze_lean_tokens(
 
         let Some(local_name) = resolved_name else {
             pending_doc.clear();
-            pending_line_docs.clear();
             pending_attrs.clear();
             is_private = false;
             i += 1;
@@ -349,10 +327,12 @@ fn analyze_lean_tokens(
         };
 
         let scope_prefix = current_scope_prefix(&scopes);
+        let at_file_root_only = scopes.len() == 1 && scopes[0].end_label.is_none();
         let (full_name, pushed_segment) = if kw == "namespace" {
             if let Some(prefix) = scope_prefix.as_deref() {
-                if prefix == local_name
-                    || prefix.rsplit('.').next() == Some(local_name.as_str())
+                if at_file_root_only
+                    && (prefix == local_name
+                        || prefix.rsplit('.').next() == Some(local_name.as_str()))
                 {
                     (prefix.to_string(), None)
                 } else if let Some(rest) = local_name.strip_prefix(&format!("{prefix}.")) {
@@ -363,16 +343,12 @@ fn analyze_lean_tokens(
             } else {
                 (local_name.clone(), Some(local_name.clone()))
             }
-        } else if local_name.contains('.') || scope_prefix.is_none() {
+        } else if local_name.contains('.') {
             (local_name.clone(), Some(local_name.clone()))
+        } else if let Some(prefix) = scope_prefix.as_deref() {
+            (format!("{prefix}.{local_name}"), Some(local_name.clone()))
         } else {
-            (
-                format!(
-                    "{}.{local_name}",
-                    scope_prefix.as_deref().unwrap_or_default()
-                ),
-                Some(local_name.clone()),
-            )
+            (local_name.clone(), Some(local_name.clone()))
         };
 
         let hidden = is_private || local_name.starts_with('_');
@@ -380,15 +356,9 @@ fn analyze_lean_tokens(
             .find('\n')
             .map_or(source.len(), |rel| decl_start_byte + rel);
         let header_sig = normalize_text(source.get(decl_start_byte..line_end_byte).unwrap_or(""));
-        let doc = if !pending_doc.is_empty() {
-            pending_doc.clone()
-        } else if !pending_line_docs.is_empty() {
-            normalize_text(&pending_line_docs.join("\n"))
-        } else {
-            String::new()
-        };
+        let doc = pending_doc.clone();
 
-        if (include_private || !hidden) && seen.insert((decl_start_byte, kind.clone(), full_name.clone())) {
+        if include_private || !hidden {
             let mut decl = SourceDeclaration::new(
                 SourceLanguage::Lean,
                 BACKEND,
@@ -432,7 +402,6 @@ fn analyze_lean_tokens(
         }
 
         pending_doc.clear();
-        pending_line_docs.clear();
         pending_attrs.clear();
         is_private = false;
         i += 1;
@@ -521,7 +490,11 @@ fn next_qualified_name(tokens: &[SpanToken], mut idx: usize) -> Option<String> {
     let mut parts = Vec::new();
     while idx < tokens.len() {
         let tok = &tokens[idx];
-        if tok.kind == WHITESPACE || tok.kind == COMMENT_MULTILINE || tok.kind == COMMENT_SINGLE {
+        if tok.kind == WHITESPACE
+            || tok.kind == COMMENT
+            || tok.kind == COMMENT_MULTILINE
+            || tok.kind == COMMENT_SINGLE
+        {
             if !parts.is_empty() {
                 break;
             }
@@ -553,18 +526,17 @@ fn current_scope_prefix(scopes: &[ScopeEntry]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("."))
 }
 
-fn pop_scope(scopes: &mut Vec<ScopeEntry>, target: Option<&str>) {
-    if let Some(target) = target {
-        if let Some(pos) = scopes.iter().rposition(|scope| {
+fn pop_scope(scopes: &mut Vec<ScopeEntry>, target: Option<&str>, min_depth: usize) {
+    if let Some(target) = target
+        && let Some(pos) = scopes.iter().rposition(|scope| {
             scope.end_label.as_deref() == Some(target) || scope.name.as_deref() == Some(target)
-        }) {
-            if pos > 0 {
-                scopes.truncate(pos);
-                return;
-            }
-        }
+        })
+        && pos >= min_depth
+    {
+        scopes.truncate(pos);
+        return;
     }
-    if scopes.len() > 1 {
+    if scopes.len() > min_depth {
         scopes.pop();
     }
 }
@@ -573,7 +545,6 @@ fn clean_doc_comment(raw: &str) -> String {
     let stripped = raw
         .trim()
         .strip_prefix("/--")
-        .or_else(|| raw.trim().strip_prefix("/-!"))
         .unwrap_or(raw)
         .strip_suffix("-/")
         .unwrap_or(raw);
@@ -603,6 +574,7 @@ fn clean_doc_comment(raw: &str) -> String {
 mod tests {
     use super::*;
     use crate::source_analysis::normalize_path;
+    use std::collections::BTreeSet;
     use tempfile::tempdir;
 
     #[test]
@@ -750,7 +722,7 @@ end Demo
         let single_file = dir.path().join("Edge.lean");
         fs::write(
             &single_file,
-            "/-! Module doc\n\n  Indented line -/\nnamespace Edge\nsection NamedSec\n@[simp [foo]]\ndef fn1 := 1\nend\nend Edge\n",
+            "/-- Multi-line doc\n\n  Indented line -/\nnamespace Edge\nsection NamedSec\n@[simp [foo]]\ndef fn1 := 1\nend\nend Edge\n",
         )
         .unwrap();
         let single_snap = PygmentsLeanAnalyzer
@@ -777,5 +749,112 @@ end Demo
         assert_eq!(kind_for_keyword("attribute"), DeclarationKind::Attribute);
         assert_eq!(kind_for_keyword("syntax"), DeclarationKind::Syntax);
         assert_eq!(kind_for_keyword("elab"), DeclarationKind::Tactic);
+
+        // Additional branch coverage for PygmentsLeanAnalyzer:
+        // - selected non-existent file (IO error)
+        // - `///` doc comments (both kept and cleared by blank lines)
+        // - `/- block comment -/`, `protected`, `noncomputable`
+        // - `namespace Sub` re-opening current segment, `namespace Outer.Inner` stripping prefix,
+        //   and `namespace Sibling` nested under prefix
+        // - nameless `example`, `instance`, `macro`, `syntax`, `elab`, `section` newline, `def` with
+        //   quoted name / inline comment / operator break / EOF
+        let missing = dir.path().join("Missing.lean");
+        let mut missing_req = SourceAnalysisRequest::new(dir.path());
+        missing_req.selected = vec![missing, dir.path().join("ignore.txt")];
+        assert!(matches!(
+            PygmentsLeanAnalyzer.analyze(&missing_req),
+            Err(AnalysisError::Io { .. })
+        ));
+
+        let extra = dir.path().join("ExtraBranches.lean");
+        fs::write(
+            &extra,
+            concat!(
+                "/- regular block comment -/\n",
+                "-- regular line comment\n",
+                "/-- -/\n",
+                "/-- kept doc -/\n",
+                "protected noncomputable def `quoted_fn` /- comment -/ : Nat := 1\n",
+                "namespace Extra -- trailing comment\n",
+                "namespace Extra.Deep\n",
+                "namespace Sibling\n",
+                "def inside : Nat := 2\n",
+                "def Dotted.Name : Nat := 3\n",
+                "end Sibling\n",
+                "end Deep\n",
+                "end Extra\n",
+                "end MissingScope\n",
+                "end\n",
+                "namespace .\n",
+                "section\n",
+                "example : True := trivial\n",
+                "instance : Inhabited Nat := ⟨0⟩\n",
+                "macro \"m_unnamed\" : term => `(1)\n",
+                "syntax \"s_unnamed\" : term\n",
+                "elab \"e_unnamed\" : term => do pure (Lean.mkNatLit 0)\n",
+                "def (x : Nat) := x\n",
+                "def .dotStart := 1\n",
+                "def /- c -/ comment_before_name -- c2\n",
+                "  : Nat := 4\n",
+                "def spaced_name extra := 5\n",
+                "namespace NsA NsB\n",
+                "namespace NsC +\n",
+                "end\n",
+                "@[unterminated_attr\n",
+                "/--",
+            ),
+        )
+        .unwrap();
+        let extra_snap = PygmentsLeanAnalyzer
+            .analyze(&SourceAnalysisRequest::new(&extra))
+            .unwrap();
+        let extra_names = extra_snap
+            .declarations
+            .iter()
+            .map(|d| d.qualified_name.as_str())
+            .collect::<BTreeSet<_>>();
+        assert!(extra_names.contains("quoted_fn"));
+        assert!(extra_names.contains("Dotted.Name"));
+        assert!(extra_names.contains("comment_before_name"));
+        assert!(extra_names.contains("Extra.Deep.Sibling.inside"));
+
+        // `namespace Sub` inside `Dir/Sub.lean` re-opens the file module without duplicating `.Sub`,
+        // `end Dir.SubMod` cannot pop the root module scope, and `namespace` at EOF is ignored.
+        let sub_dir = dir.path().join("Dir");
+        fs::create_dir_all(&sub_dir).unwrap();
+        let sub_file = sub_dir.join("SubMod.lean");
+        fs::write(
+            &sub_file,
+            "namespace SubMod\ndef insideMod := 1\nend Dir.SubMod\nend SubMod\nnamespace",
+        )
+        .unwrap();
+        let mut dir_req = SourceAnalysisRequest::new(dir.path());
+        dir_req.selected = vec![sub_file];
+        let dir_snap = PygmentsLeanAnalyzer.analyze(&dir_req).unwrap();
+        assert!(
+            dir_snap
+                .declarations
+                .iter()
+                .any(|d| d.qualified_name == "Dir.SubMod.insideMod")
+        );
+        assert_eq!(clean_doc_comment("plain doc"), "plain doc");
+        assert!(
+            extra_snap
+                .declarations
+                .iter()
+                .any(|d| d.qualified_name == "quoted_fn" && d.documentation == "kept doc")
+        );
+        assert!(
+            extra_snap
+                .declarations
+                .iter()
+                .any(|d| d.qualified_name.starts_with("example_line_"))
+        );
+        assert!(
+            extra_snap
+                .declarations
+                .iter()
+                .any(|d| d.qualified_name.starts_with("instance_line_"))
+        );
     }
 }

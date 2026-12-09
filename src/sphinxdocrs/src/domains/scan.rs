@@ -1848,16 +1848,33 @@ Example::
 .. lean:def:: hiddenDecl
    :no-index:
 
+.. lean:module:: Demo.Core
+.. lean:namespace:: Extra
+.. lean:unknown:: skipped
+.. lean:no_colons
+.. py:function:: ignoredPy()
+.. lean:def::
+.. lean:def:: explicitNoIndex
+
+   :noindex:
+.. lean:currentnamespace:: None
+.. lean:def:: topLevelDecl
+
 See :lean:thm:`Demo.add_zero`, :lean:decl:`Demo.Point`, :lean:tactic:`Demo.myTac`, :rust:func:`crate::f`.
 ";
         let (decls, ns) = scan_lean_domain_declarations("api", src);
-        assert_eq!(ns.as_deref(), Some("Demo"));
+        assert_eq!(ns, None);
+        assert!(decls.iter().any(|d| d.qualified_name == "Demo.Core" && d.kind == crate::source_docs::DeclarationKind::Module));
+        assert!(decls.iter().any(|d| d.qualified_name == "Extra" && d.kind == crate::source_docs::DeclarationKind::Namespace));
+        assert!(decls.iter().any(|d| d.qualified_name == "Demo.explicitNoIndex" && d.noindex));
+        assert!(decls.iter().any(|d| d.qualified_name == "topLevelDecl" && d.kind == crate::source_docs::DeclarationKind::Definition));
         assert!(decls.iter().any(|d| d.qualified_name == "Demo.add" && d.kind == crate::source_docs::DeclarationKind::Definition));
         assert!(decls.iter().any(|d| d.qualified_name == "Demo.myTac" && d.kind == crate::source_docs::DeclarationKind::Tactic));
         assert!(decls.iter().any(|d| d.qualified_name == "Demo.myStx" && d.kind == crate::source_docs::DeclarationKind::Syntax));
         assert!(decls.iter().any(|d| d.qualified_name == "Demo.myAttr" && d.kind == crate::source_docs::DeclarationKind::Attribute));
         assert!(decls.iter().any(|d| d.qualified_name == "Demo.hiddenDecl" && d.noindex));
         assert!(!decls.iter().any(|d| d.qualified_name.contains("ignoredInCode")));
+        assert!(!decls.iter().any(|d| d.qualified_name == "skipped"));
 
         let xrefs = scan_xref_roles(src);
         assert_eq!(xrefs.len(), 4);

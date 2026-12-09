@@ -1239,4 +1239,108 @@ mod tests {
                 .contains(".. lean:module:: Demo")
         );
     }
+
+    #[test]
+    fn lake_manifest_discovery_supports_toml_and_lean_multi_library_layouts() {
+        let tmp = TempDir::new().unwrap();
+        let toml_proj = tmp.path().join("toml_proj");
+        let toml_out = tmp.path().join("toml_out");
+        std::fs::create_dir_all(toml_proj.join("src/Core")).unwrap();
+        std::fs::create_dir_all(toml_proj.join("extra")).unwrap();
+        std::fs::create_dir_all(&toml_out).unwrap();
+        std::fs::write(
+            toml_proj.join("lakefile.toml"),
+            r#"
+name = "MyPkg"
+defaultTargets = ["Core"]
+
+[[lean_lib]]
+# missing name should be skipped cleanly
+srcDir = "ignored"
+
+[[lean_lib]]
+name = "Core"
+srcDir = "src"
+roots = ["Core"]
+
+[[lean_lib]]
+name = "Extras"
+srcDir = "extra"
+
+[[lean_lib]]
+name = "MissingDir"
+srcDir = "does_not_exist"
+"#,
+        )
+        .unwrap();
+        std::fs::write(toml_proj.join("src/Core.lean"), "def coreRoot : Nat := 1\n").unwrap();
+        std::fs::write(
+            toml_proj.join("src/Core/Sub.lean"),
+            "def coreSub : Nat := 2\n",
+        )
+        .unwrap();
+        std::fs::write(
+            toml_proj.join("extra/Extras.lean"),
+            "def extraMod : Nat := 3\n",
+        )
+        .unwrap();
+
+        let manifest = discover_lake_manifest(&toml_proj.join("lakefile.toml")).unwrap();
+        assert_eq!(manifest.package_name.as_deref(), Some("MyPkg"));
+        assert_eq!(manifest.libraries[0].name, "Core");
+        assert!(manifest.libraries[0].is_default);
+
+        let mut opts = ApidocOptions::new(toml_proj.clone(), toml_out.clone());
+        opts.source_mode = SourceMode::Lean;
+        opts.force = true;
+        opts.quiet = true;
+        let (written, entries) = recurse_tree(&toml_proj, &[], &opts, &templates()).unwrap();
+        assert!(entries.contains(&"Core-lib".to_string()));
+        assert!(entries.contains(&"Extras-lib".to_string()));
+        assert!(written.iter().any(|p| p.ends_with("Core-lib.rst")));
+
+        // Separate-modules mode skips per-library *-lib.rst grouping.
+        opts.separate_modules = true;
+        let (_, flat_entries) = recurse_tree(&toml_proj, &[], &opts, &templates()).unwrap();
+        assert!(flat_entries.contains(&"Core".to_string()));
+        assert!(flat_entries.contains(&"Core.Sub".to_string()));
+
+        // lakefile.lean discovery (including comments, @[default_target], srcDir, roots, and empty manifest).
+        let lean_proj = tmp.path().join("lean_proj");
+        let lean_out = tmp.path().join("lean_out");
+        std::fs::create_dir_all(lean_proj.join("lib")).unwrap();
+        std::fs::create_dir_all(&lean_out).unwrap();
+        std::fs::write(
+            lean_proj.join("lakefile.lean"),
+            r#"
+-- comment line
+package «LeanPkg» where
+  srcDir := "lib"
+
+@[default_target]
+lean_lib «MainLib» where
+  srcDir := "lib"
+  roots := #[`CustomRoot]
+"#,
+        )
+        .unwrap();
+        // No file matches CustomRoot -> single-library fallback includes lib/Unmatched.lean!
+        std::fs::write(lean_proj.join("lib/Unmatched.lean"), "def x := 1\n").unwrap();
+        let lean_manifest = discover_lake_manifest(&lean_proj.join("lakefile.lean")).unwrap();
+        assert_eq!(lean_manifest.package_name.as_deref(), Some("LeanPkg"));
+        assert!(lean_manifest.libraries[0].is_default);
+
+        let mut lean_opts = ApidocOptions::new(lean_proj.clone(), lean_out.clone());
+        lean_opts.source_mode = SourceMode::Lean;
+        lean_opts.force = true;
+        lean_opts.quiet = true;
+        let (_, lean_entries) = recurse_tree(&lean_proj, &[], &lean_opts, &templates()).unwrap();
+        assert_eq!(lean_entries, vec!["Unmatched"]);
+
+        // Empty lakefile.lean (no package/lean_lib) returns None and falls back.
+        let bare_proj = tmp.path().join("bare_proj");
+        std::fs::create_dir_all(&bare_proj).unwrap();
+        std::fs::write(bare_proj.join("lakefile.lean"), "-- empty\n").unwrap();
+        assert!(discover_lake_manifest(&bare_proj).is_none());
+    }
 }

@@ -2571,8 +2571,8 @@ impl BuildEnvironment {
                         );
 
                         output.push(line.to_string());
-                        for j in (index + 1)..next {
-                            output.push(lines[j].to_string());
+                        for opt in &lines[(index + 1)..next] {
+                            output.push((*opt).to_string());
                         }
                         if !rendered.is_empty() {
                             output.push(String::new());
@@ -11451,6 +11451,29 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
                 .resolve_xref(&env, "index", "def", "Demo.answer")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn expand_lean_module_handles_abs_srcdir_missing_and_multi_module_merging() {
+        let dir = tempfile::tempdir().unwrap();
+        let srcdir = dir.path().join("src");
+        let doctreedir = dir.path().join("doctrees");
+        std::fs::create_dir_all(srcdir.join("sub")).unwrap();
+        let abs_lean = dir.path().join("Abs.lean");
+        std::fs::write(&abs_lean, "def absFn : Nat := 1\n").unwrap();
+        std::fs::write(srcdir.join("FromRoot.lean"), "def rootFn : Nat := 2\n").unwrap();
+        std::fs::write(srcdir.join("Empty.lean"), "-- no declarations\n").unwrap();
+        let rst = format!(
+            ".. lean:module:: Abs\n   :noindex:\n   :source: {}\n\nProse after.\n\n.. lean:module:: FromRoot\n\n   :source: FromRoot.lean\n\n.. lean:module:: Empty\n   :source: Empty.lean\n\n.. lean:module:: Missing\n   :source: does_not_exist.lean",
+            abs_lean.display()
+        );
+        std::fs::write(srcdir.join("sub/multi.rst"), &rst).unwrap();
+
+        let config = SphinxConfig::new_defaults();
+        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(config, project, &srcdir, &doctreedir);
+        env.read_one("sub/multi").unwrap();
+        assert!(env.source_snapshots.contains_key("sub/multi"));
     }
 
     #[test]

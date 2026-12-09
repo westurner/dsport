@@ -839,11 +839,23 @@ MANPAGE_DOCS_DIRS := \
 	src/rdfhdt/docs \
 	src/sustainablefactory/src/transform_md/docs
 
-.PHONY: manpages manpagesls
+.PHONY: manpages
 manpages:
 	@for dir in $(MANPAGE_DOCS_DIRS); do \
 		$(MAKE) -C "$$dir" html man; \
 	done
+	$(MAKE) manpages-ls-with-src
 
-manpagesls:
-	ls -al $(addsuffix /_build/man/*,$(MANPAGE_DOCS_DIRS))
+.PHONY: manpages-ls
+manpages-ls:
+	ls -ld $(addsuffix /_build/man/*,$(MANPAGE_DOCS_DIRS))
+
+.PHONY: manpages-ls-with-src
+manpages-ls-with-src:
+	ls -ld \
+		$(addsuffix /cli.md,$(MANPAGE_DOCS_DIRS)) \
+		$(addsuffix /_build/man/*,$(MANPAGE_DOCS_DIRS))
+
+.PHONY: manpages-open-all
+manpages-open-all:
+	man $$(ls $(addsuffix /_build/man/*,$(MANPAGE_DOCS_DIRS)))

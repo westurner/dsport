@@ -440,7 +440,7 @@ fn c_member_attribute_table_preserves_declared_names() {
 }
 
 #[test]
-fn cpp_member_attribute_table_preserves_declared_names_and_ids() {
+fn cpp_member_and_function_attribute_table_preserves_declared_names_and_ids() {
     let attributes = [
         ("empty", "[[]]"),
         ("spaced", "[ [ ] ]"),
@@ -461,7 +461,7 @@ fn cpp_member_attribute_table_preserves_declared_names_and_ids() {
         .map(|(name, attribute)| (name, format!("{attribute} int {name}")))
         .collect::<Vec<_>>();
     let source = format!(
-        ".. cpp:class:: Attributes\n\n{}\nReferences: {}.\n",
+        ".. cpp:class:: Attributes\n\n{}\n.. cpp:function:: void attributed() [[attr1]] [[attr2]]\n\nReferences: {} and :cpp:func:`attributed`.\n",
         declarations
             .iter()
             .map(|(_, declaration)| format!("   .. cpp:member:: {declaration}\n\n"))
@@ -493,6 +493,16 @@ fn cpp_member_attribute_table_preserves_declared_names_and_ids() {
             docutilsrs::pseudo_xml(&tree)
         );
     }
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("function".into(), "attributed".into()))
+    );
+    assert!(
+        ids.contains(&"_CPPv410attributedv".to_string()),
+        "missing attributed function ID: {ids:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
 
     env.resolve_xref_nodes(&mut tree, "index");
     let unresolved = unresolved_xrefs(&tree);

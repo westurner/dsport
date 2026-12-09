@@ -1056,10 +1056,10 @@ specifiers, thread-local forms, and bit-fields from
 `c_member_attribute_table_preserves_declared_names` ports representative
 bracket, GNU, and user-defined attribute forms from
 `test_domain_c_ast_attributes`.
-`cpp_member_attribute_table_preserves_declared_names_and_ids` ports the
-bracket, GNU, and user-defined member-attribute forms from
-`test_domain_cpp_ast_attributes`, checking canonical member IDs and local
-cross-reference resolution.
+`cpp_member_and_function_attribute_table_preserves_declared_names_and_ids`
+ports bracket, GNU, and user-defined member attributes plus trailing function
+attributes from `test_domain_cpp_ast_attributes`, checking canonical IDs and
+local cross-reference resolution.
 `c_field_role_fixture_preserves_function_parameter_fields` ports the
 tab-indented `field-role.rst` fixture from `test_domain_c_build_field_role`;
 the docutils parser now expands source tabs to eight-column stops before

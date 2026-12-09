@@ -1175,6 +1175,9 @@ upstream function-definition group.
 `c_function_initializer_table_preserves_function_and_parameter_names` ports
 ordinary and braced default-argument initializers from
 `test_domain_c_ast_initializers`, including parameter-target registration.
+`c_member_initializer_table_preserves_declared_names` covers the matching C
+member-initializer cases from that upstream group: no initializer, assignment,
+empty braces, braced values, and a trailing comma.
 `c_nested_name_declarations_match_upstream_ids` ports leading-dot and nested
 type names from `test_domain_c_ast_nested_name`, stripping the absolute-root
 marker before canonical target generation.
@@ -1208,7 +1211,7 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 
 **Verification (2026-12-09):** `cargo test -p sphinxdocrs --lib` passes all
 1,256 library tests, and `cargo test -p sphinxdocrs --test domains_c_cpp`
-passes all 106 native C/C++ integration tests. A prior full
+passes all 107 native C/C++ integration tests. A prior full
 `cargo test -p sphinxdocrs` run passed 1,255 library tests and all then-current
 package targets. `cargo test -p docutilsrs` passes all library and integration
 targets, including 70 library tests and 88 parser integration tests.

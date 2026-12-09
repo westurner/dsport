@@ -1132,6 +1132,40 @@ fn c_function_initializer_table_preserves_function_and_parameter_names() {
 }
 
 #[test]
+fn c_member_initializer_table_preserves_declared_names() {
+    let declarations = [
+        ("v0", "T v0"),
+        ("v1", "T v1 = 42"),
+        ("v2", "T v2 = {}"),
+        ("v3", "T v3 = {42, 42, 42}"),
+        ("v4", "T v4 = {42, 42, 42,}"),
+    ];
+    let source = declarations
+        .iter()
+        .map(|(_, declaration)| format!(".. c:member:: {declaration}\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (name, _) in declarations {
+        let expected = format!("c.{name}");
+        assert!(
+            ids.contains(&expected),
+            "missing member ID {expected}: {ids:?}"
+        );
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&("member".into(), name.into())),
+            "missing C member {name}"
+        );
+    }
+}
+
+#[test]
 fn c_nested_name_declarations_match_upstream_ids() {
     let source = "\
 .. c:struct:: .A
@@ -3578,6 +3612,8 @@ fn cpp_template_array_bound_expressions_match_upstream() {
         "5 = 6 ? 7 = 8 : 3",
         "a, 5",
         "a(b(c, 1 + d...)..., e(f..., g))",
+        "operator()()",
+        "operator()<int>()",
     ] {
         let encoded = match expression {
             "5 + 42" => "plL5EL42E",
@@ -3602,6 +3638,8 @@ fn cpp_template_array_bound_expressions_match_upstream() {
             "a = {{1, 2, 3}}" => "aS1ailL1EL2EL3EE",
             "5 ? 7 : 3" => "quL5EL7EL3E",
             "a(b(c, 1 + d...)..., e(f..., g))" => "cl1aspcl1b1cspplL1E1dEcl1esp1f1gEE",
+            "operator()()" => "clclE",
+            "operator()<int>()" => "clclIiEE",
             "5 || 42" | "5 or 42" => "ooL5EL42E",
             "5 && 42" | "5 and 42" => "aaL5EL42E",
             "5 | 42" | "5 bitor 42" => "orL5EL42E",
@@ -3696,6 +3734,22 @@ fn cpp_unicode_character_literal_template_bound_uses_encoded_expression_id() {
     assert!(
         ids.contains(&"_CPPv4IE1CIAc127820_1aE".to_string()),
         "{ids:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
+fn cpp_template_operator_call_expression_id_matches_upstream() {
+    let source = ".. cpp:class:: template<> C<a[operator()()]>\n";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let expected = "_CPPv4IE1CIAclclE_1aE";
+    assert!(
+        object_ids(&tree).contains(&expected.to_string()),
+        "expected {expected}: {}",
         docutilsrs::pseudo_xml(&tree)
     );
 }

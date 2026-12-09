@@ -961,7 +961,8 @@ impl BuildEnvironment {
         apply_module_section_ids(&mut tree, source);
         apply_python_object_ids(&mut tree, source);
         apply_js_object_ids(&mut tree, source);
-        apply_c_family_object_ids(&mut tree, source);
+        let (c_id_attributes, c_paren_attributes) = configured_c_attributes(&self.config)?;
+        apply_c_family_object_ids(&mut tree, source, &c_id_attributes, &c_paren_attributes);
         apply_python_docfield_transform(&mut tree);
         apply_c_family_docfield_transform(&mut tree);
         apply_rst_directive_option_type(&mut tree);
@@ -1842,7 +1843,7 @@ impl BuildEnvironment {
         }
 
         self.note_domain_data(docname, parse_source);
-        self.note_family_domain_data(docname, source, &tree);
+        self.note_family_domain_data(docname, source, &tree)?;
         apply_signature_line_wrapping(&mut tree, source, &self.config)?;
 
         self.store_doctree(docname, &tree)?;
@@ -2527,11 +2528,23 @@ impl BuildEnvironment {
         }
     }
 
-    fn note_family_domain_data(&mut self, docname: &str, source: &str, tree: &Doctree) {
-        self.domain_warnings
-            .extend(self.c_domain.note_tree(docname, source, tree));
+    fn note_family_domain_data(
+        &mut self,
+        docname: &str,
+        source: &str,
+        tree: &Doctree,
+    ) -> Result<(), BuildError> {
+        let (c_id_attributes, c_paren_attributes) = configured_c_attributes(&self.config)?;
+        self.domain_warnings.extend(self.c_domain.note_tree(
+            docname,
+            source,
+            tree,
+            &c_id_attributes,
+            &c_paren_attributes,
+        ));
         self.domain_warnings
             .extend(self.cpp_domain.note_tree(docname, source, tree));
+        Ok(())
     }
 
     // ── H3d: search-object population ─────────────────────────────────────────
@@ -6722,7 +6735,58 @@ fn wrap_domain_function_signature(signature: &str, maximum: usize) -> Option<Str
     ))
 }
 
-fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {
+fn configured_c_attributes(
+    config: &SphinxConfig,
+) -> Result<(Vec<String>, Vec<String>), BuildError> {
+    Ok((
+        configured_c_attribute_names(config, "c_id_attributes")?,
+        configured_c_attribute_names(config, "c_paren_attributes")?,
+    ))
+}
+
+fn configured_c_attribute_names(
+    config: &SphinxConfig,
+    option: &str,
+) -> Result<Vec<String>, BuildError> {
+    let value = config
+        .get(option)
+        .ok_or_else(|| BuildError::Other(format!("missing built-in C config option {option}")))?;
+    let Some(values) = value.as_list() else {
+        return Err(BuildError::Other(format!(
+            "C config option {option} must be a list of identifiers"
+        )));
+    };
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let Some(name) = value.as_str() else {
+                return Err(BuildError::Other(format!(
+                    "C config option {option}[{index}] must be a string identifier"
+                )));
+            };
+            let mut characters = name.chars();
+            if !characters
+                .next()
+                .is_some_and(|character| character == '_' || character.is_ascii_alphabetic())
+                || !characters
+                    .all(|character| character == '_' || character.is_ascii_alphanumeric())
+            {
+                return Err(BuildError::Other(format!(
+                    "C config option {option}[{index}] is not a C identifier: {name:?}"
+                )));
+            }
+            Ok(name.to_string())
+        })
+        .collect()
+}
+
+fn apply_c_family_object_ids(
+    tree: &mut Doctree,
+    source: &str,
+    c_id_attributes: &[String],
+    c_paren_attributes: &[String],
+) {
     normalize_cpp_signature_continuations(tree);
     normalize_cpp_placeholder_signatures(tree);
     normalize_cpp_class_specifiers(tree);
@@ -6810,7 +6874,14 @@ fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {
             None
         };
         let canonical_id = if domain == "c" {
-            c_domain_id(declaration, &object_type, is_function, c_scope.as_deref())
+            c_domain_id(
+                declaration,
+                &object_type,
+                is_function,
+                c_scope.as_deref(),
+                c_id_attributes,
+                c_paren_attributes,
+            )
         } else {
             cpp_domain_id(declaration, is_function, cpp_scope.as_deref())
         };
@@ -7268,8 +7339,16 @@ fn c_domain_id(
     objtype: &str,
     is_function: bool,
     namespace: Option<&str>,
+    id_attributes: &[String],
+    paren_attributes: &[String],
 ) -> Option<String> {
     let declaration = crate::domains::strip_cpp_attributes(declaration);
+    let declaration = crate::domains::strip_c_user_attribute_prefix(
+        &declaration,
+        id_attributes,
+        paren_attributes,
+    )
+    .ok()?;
     let name = if is_function {
         c_function_declaration_name(&declaration)?
     } else if objtype == "macro" {

@@ -1133,34 +1133,23 @@ qualifier attributes, and spaced `[ [ ] ]` from
 `malformed_c_user_attribute_delimiters_report_diagnostics` ports all six
 malformed `paren_attr` delimiters from that fixture and verifies that native
 C domain processing warns and declines to register those declarations.
-Full parser-level `DefinitionError` parity and support for configured
-`c_paren_attributes` remain pending.
-**Next implementation plan — configured C user attributes:** upstream
-`DefinitionParser.id_attributes` and `.paren_attributes` read
-`c_id_attributes` and `c_paren_attributes` from configuration; the native
-config does not yet register either option. The delimiter-only integration
-test above is not a substitute for these configured grammar cases. Proceed
-test-first:
-
-1. Register both options with empty-list defaults and verify values supplied
-   through `SphinxConfig` are available to C declaration processing.
-2. Extend the upstream-derived C attribute table to cover configured
-   identifier attributes (`id_attr`, `LIGHTGBM_C_EXPORT`) and configured
-   parenthesized attributes (`paren_attr()`, `(a)`, `("")`, and nested
-   `(()[{}][]{})`), checking that the declared identifier and signature
-   rendering remain stable.
-3. Exercise the six already-ported malformed `paren_attr` inputs with the
-   configured parser path. Require a diagnostic and no C-domain registration;
-   preserve quote-aware delimiter handling and reject mismatched nesting.
-4. Implement a config-driven C attribute scanner that recognizes only the
-   configured user attributes, consumes balanced arguments without changing
-   displayed signatures, and feeds the same cleaned declaration to canonical
-   ID and function-parameter extraction. Keep the existing GNU and `[[...]]`
-   handling intact; `c_extra_keywords` and full C AST/`DefinitionError`
-   parity are separate work.
-5. Run the focused attribute tests, `domains_c_cpp`, and the Sphinx/docutilsrs
-   library suites, then update this map with the actual compatibility
-   boundary.
+**Implemented configured C user-attribute slice (H3f):** native config now
+registers `c_id_attributes` and `c_paren_attributes` with empty-list defaults
+and rejects non-list, non-string, or non-identifier values. A config-driven
+prefix scanner consumes only listed C user attributes, handles balanced
+nested/quoted parenthesized arguments, and supplies the cleaned declaration
+to canonical ID and function-parameter extraction without rewriting displayed
+signatures. `configured_c_user_attributes_preserve_declaration_names` ports
+the upstream identifier and parenthesized attribute forms, including the
+declared-name collision and function-parameter cases.
+`malformed_c_user_attribute_delimiters_report_diagnostics` now runs the six
+upstream malformed `paren_attr` forms with the option configured; native
+processing warns and skips registration.
+`invalid_c_user_attribute_configuration_is_reported` covers bad config values.
+The scanner currently handles declaration-prefix attributes; full
+parser-level `DefinitionError` parity and configured attributes in other
+declarator positions remain pending. `c_extra_keywords` and the full C AST are
+separate work.
 
 `cpp_member_and_function_attribute_table_preserves_declared_names_and_ids`
 ports bracket, GNU, and user-defined member attributes plus trailing function

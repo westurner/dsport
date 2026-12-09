@@ -1343,6 +1343,18 @@ impl SphinxConfig {
             "Max signature line length",
         );
         add(
+            "c_id_attributes",
+            List(vec![]),
+            Env,
+            "User-defined C identifier attributes",
+        );
+        add(
+            "c_paren_attributes",
+            List(vec![]),
+            Env,
+            "User-defined C parenthesized attributes",
+        );
+        add(
             "c_maximum_signature_line_length",
             Null,
             Env,

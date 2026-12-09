@@ -146,6 +146,59 @@ pub(crate) fn c_declaration_delimiters_balanced(source: &str) -> bool {
     quote.is_none() && expected.is_empty()
 }
 
+pub(crate) fn strip_c_user_attribute_prefix(
+    source: &str,
+    id_attributes: &[String],
+    paren_attributes: &[String],
+) -> Result<String, &'static str> {
+    if !c_declaration_delimiters_balanced(source) {
+        return Err("unbalanced delimiters");
+    }
+
+    let mut cursor = 0;
+    loop {
+        while let Some(character) = source[cursor..].chars().next()
+            && character.is_whitespace()
+        {
+            cursor += character.len_utf8();
+        }
+        let start = cursor;
+        let Some(first) = source[cursor..].chars().next() else {
+            break;
+        };
+        if !first.is_ascii_alphabetic() && first != '_' {
+            break;
+        }
+        cursor += first.len_utf8();
+        while let Some(character) = source[cursor..].chars().next()
+            && (character.is_ascii_alphanumeric() || character == '_')
+        {
+            cursor += character.len_utf8();
+        }
+        let attribute = &source[start..cursor];
+        if id_attributes.iter().any(|name| name == attribute) {
+            continue;
+        }
+        if !paren_attributes.iter().any(|name| name == attribute) {
+            cursor = start;
+            break;
+        }
+
+        while let Some(character) = source[cursor..].chars().next()
+            && character.is_whitespace()
+        {
+            cursor += character.len_utf8();
+        }
+        if !source[cursor..].starts_with('(') {
+            return Err("expected '(' after configured parenthesized attribute");
+        }
+        cursor = matching_delimiter(source, cursor, '(', ')')
+            .map(|close| close + 1)
+            .ok_or("unbalanced delimiters")?;
+    }
+    Ok(source[cursor..].trim_start().to_string())
+}
+
 pub(crate) fn split_parameters(parameters: &str) -> Vec<&str> {
     if parameters.trim().is_empty() {
         return Vec::new();

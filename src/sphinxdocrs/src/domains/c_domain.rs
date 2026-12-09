@@ -51,6 +51,8 @@ impl CDomain {
         docname: &str,
         source: &str,
         tree: &docutilsrs::doctree::Doctree,
+        id_attributes: &[String],
+        paren_attributes: &[String],
     ) -> Vec<String> {
         let mut warnings = Vec::new();
         let mut signature_occurrences = HashMap::<String, usize>::new();
@@ -71,13 +73,20 @@ impl CDomain {
             let line =
                 declaration_source_line(source, sig_text, *occurrence).or(tree.node(id).line);
             *occurrence += 1;
-            if !crate::domains::c_declaration_delimiters_balanced(&declaration) {
-                warnings.push(format!(
-                    "{docname}:{}: WARNING: C {objtype} declaration has unbalanced delimiters: {sig_text}",
-                    line.unwrap_or_default()
-                ));
-                continue;
-            }
+            let declaration = match crate::domains::strip_c_user_attribute_prefix(
+                &declaration,
+                id_attributes,
+                paren_attributes,
+            ) {
+                Ok(declaration) => declaration,
+                Err(error) => {
+                    warnings.push(format!(
+                        "{docname}:{}: WARNING: Invalid C {objtype} declaration ({error}): {sig_text}",
+                        line.unwrap_or_default()
+                    ));
+                    continue;
+                }
+            };
             if ids.is_empty() {
                 continue;
             }

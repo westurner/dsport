@@ -650,7 +650,12 @@ fn malformed_c_user_attribute_delimiters_report_diagnostics() {
         .iter()
         .map(|declaration| format!(".. c:member:: {declaration}\n\n"))
         .collect::<String>();
-    let (_src, _doctrees, mut env) = make_env(&source);
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "c_paren_attributes",
+        ConfigVal::List(vec![ConfigVal::Str("paren_attr".into())]),
+    );
+    let (_src, _doctrees, mut env) = make_env_with_config("index.rst", &source, config);
     env.find_files().unwrap();
     env.read_all().unwrap();
 
@@ -673,6 +678,116 @@ fn malformed_c_user_attribute_delimiters_report_diagnostics() {
             .contains_key(&("member".into(), "f".into())),
         "malformed declarations must not be registered"
     );
+}
+
+#[test]
+fn configured_c_user_attributes_preserve_declaration_names() {
+    let mut config = SphinxConfig::new_defaults();
+    assert_eq!(
+        config.get("c_id_attributes"),
+        Some(ConfigVal::List(Vec::new()))
+    );
+    assert_eq!(
+        config.get("c_paren_attributes"),
+        Some(ConfigVal::List(Vec::new()))
+    );
+    config.set(
+        "c_id_attributes",
+        ConfigVal::List(vec![
+            ConfigVal::Str("id_attr".into()),
+            ConfigVal::Str("LIGHTGBM_C_EXPORT".into()),
+        ]),
+    );
+    config.set(
+        "c_paren_attributes",
+        ConfigVal::List(vec![ConfigVal::Str("paren_attr".into())]),
+    );
+    let source = "\
+.. c:member:: id_attr int id_attribute_member
+
+.. c:member:: LIGHTGBM_C_EXPORT int export_attribute_member
+
+.. c:member:: paren_attr() int empty_paren_attribute
+
+.. c:member:: paren_attr(a) int argument_paren_attribute
+
+.. c:member:: paren_attr(\"\") int quoted_paren_attribute
+
+.. c:member:: paren_attr(()[{}][]{}) int nested_paren_attribute
+
+.. c:member:: int id_attr
+
+.. c:function:: paren_attr(a) static inline void configured_attribute_function(int parameter)
+";
+    let (_src, _doctrees, mut env) = make_env_with_config("index.rst", source, config);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for name in [
+        "id_attribute_member",
+        "export_attribute_member",
+        "empty_paren_attribute",
+        "argument_paren_attribute",
+        "quoted_paren_attribute",
+        "nested_paren_attribute",
+        "id_attr",
+        "configured_attribute_function",
+    ] {
+        assert!(
+            ids.contains(&format!("c.{name}")),
+            "missing configured C attribute target c.{name}: {ids:?}\n{}",
+            docutilsrs::pseudo_xml(&tree)
+        );
+    }
+    assert!(
+        env.c_domain.objects.contains_key(&(
+            "functionParam".into(),
+            "configured_attribute_function.parameter".into()
+        )),
+        "configured function attribute should not hide parameter registration"
+    );
+    assert!(env.domain_warnings.is_empty(), "{:?}", env.domain_warnings);
+    let text = docutilsrs::text_writer::text(&tree);
+    assert!(
+        text.contains("paren_attr(()[{}][]{}) int nested_paren_attribute"),
+        "{text}"
+    );
+}
+
+#[test]
+fn invalid_c_user_attribute_configuration_is_reported() {
+    let invalid_options = [
+        (
+            "c_id_attributes",
+            ConfigVal::Int(1),
+            "must be a list of identifiers",
+        ),
+        (
+            "c_id_attributes",
+            ConfigVal::List(vec![ConfigVal::Int(1)]),
+            "must be a string identifier",
+        ),
+        (
+            "c_paren_attributes",
+            ConfigVal::List(vec![ConfigVal::Str("paren-attr".into())]),
+            "is not a C identifier",
+        ),
+    ];
+    for (option, value, expected_error) in invalid_options {
+        let mut config = SphinxConfig::new_defaults();
+        config.set(option, value);
+        let (_src, _doctrees, env) =
+            make_env_with_config("index.rst", ".. c:member:: int value\n", config);
+        let error = env
+            .parse_source("index", ".. c:member:: int value\n")
+            .expect_err("invalid C attribute configuration should fail");
+        assert!(
+            error.to_string().contains(expected_error),
+            "{option}: {error}"
+        );
+    }
 }
 
 #[test]

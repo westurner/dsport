@@ -440,6 +440,70 @@ fn c_member_attribute_table_preserves_declared_names() {
 }
 
 #[test]
+fn cpp_member_attribute_table_preserves_declared_names_and_ids() {
+    let attributes = [
+        ("empty", "[[]]"),
+        ("spaced", "[ [ ] ]"),
+        ("standard", "[[a]]"),
+        ("gnu_empty", "__attribute__(())"),
+        ("gnu", "__attribute__((a))"),
+        ("gnu_list", "__attribute__((a, b))"),
+        ("gnu_optimize", "__attribute__((optimize(3)))"),
+        ("gnu_call", "__attribute__((format(printf, 1, 2)))"),
+        ("id", "id_attr"),
+        ("paren_empty", "paren_attr()"),
+        ("paren_arg", "paren_attr(a)"),
+        ("paren_string", "paren_attr(\"\")"),
+        ("paren_nested", "paren_attr(()[{}][]{})"),
+    ];
+    let declarations = attributes
+        .iter()
+        .map(|(name, attribute)| (name, format!("{attribute} int {name}")))
+        .collect::<Vec<_>>();
+    let source = format!(
+        ".. cpp:class:: Attributes\n\n{}\nReferences: {}.\n",
+        declarations
+            .iter()
+            .map(|(_, declaration)| format!("   .. cpp:member:: {declaration}\n\n"))
+            .collect::<String>(),
+        attributes
+            .iter()
+            .map(|(name, _)| format!(":cpp:member:`Attributes::{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (name, _) in attributes {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&("member".into(), format!("Attributes::{name}"))),
+            "missing member {name}: {:?}",
+            env.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+        let expected = format!("_CPPv4N10Attributes{}{}E", name.len(), name);
+        assert!(
+            ids.contains(&expected),
+            "missing {expected}: {ids:?}\n{}",
+            docutilsrs::pseudo_xml(&tree)
+        );
+    }
+
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn c_macro_definition_table_registers_fixed_and_variadic_names() {
     let definitions = [
         "M0",

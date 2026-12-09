@@ -1056,6 +1056,10 @@ specifiers, thread-local forms, and bit-fields from
 `c_member_attribute_table_preserves_declared_names` ports representative
 bracket, GNU, and user-defined attribute forms from
 `test_domain_c_ast_attributes`.
+`cpp_member_attribute_table_preserves_declared_names_and_ids` ports the
+bracket, GNU, and user-defined member-attribute forms from
+`test_domain_cpp_ast_attributes`, checking canonical member IDs and local
+cross-reference resolution.
 `c_field_role_fixture_preserves_function_parameter_fields` ports the
 tab-indented `field-role.rst` fixture from `test_domain_c_build_field_role`;
 the docutils parser now expands source tabs to eight-column stops before
@@ -1107,7 +1111,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 74
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 75
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

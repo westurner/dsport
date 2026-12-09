@@ -1266,9 +1266,13 @@ anonymous scope tokens without losing linked signature spans, covered by
 `c_and_cpp_expression_roles_ignore_quoted_identifier_text` ports literal
 handling from the C and C++ `test_domain_*_ast_expressions` suites, ensuring
 string/character contents, escaped quotes, and literal prefixes are not linked
-as identifiers. The native scanners preserve ASCII quoting through smartquote
-processing. The C++ expression fixture now exercises the selected ID mappings
-listed above; it does not claim full C/C++ expression AST or display parity.
+as identifiers. The
+`c_and_cpp_expression_identifier_ranges_skip_quoted_literals` unit test in
+`environment.rs` checks the upstream octal, hex, universal-character, and
+prefixed character literal shapes directly in both scanners. The native
+scanners preserve ASCII quoting through smartquote processing. The C++
+expression fixture now exercises the selected ID mappings listed above; it
+does not claim full C/C++ expression AST or display parity.
 `c_and_cpp_expression_roles_link_identifiers_across_operator_spellings`
 ports C and C++ `expr`/`texpr` role resolution across 38 binary, symbolic,
 alternative, unary, postfix, cast, call, and member-access forms, and verifies

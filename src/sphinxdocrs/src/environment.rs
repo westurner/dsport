@@ -13886,7 +13886,9 @@ chapters:
 
     #[test]
     fn c_and_cpp_expression_identifier_ranges_skip_quoted_literals() {
-        let expression = r#"a + "b\"f" + 'c' + u8'd' + U"e" + L'f' + f(a)"#;
+        let expression = r#"a + "b\"f" + 'c' + u8'd' + U"e" + L'f'
+            + '\n' + '\012' + '\0' + '\x0a' + '\x0A' + '\u0a42' + '\u0A42'
+            + '\U0001f34c' + '\U0001F34C' + u'\n' + U'\x0a' + L'\u0a42' + f(a)"#;
         for ranges in [
             c_expression_identifier_ranges(expression),
             cpp_expression_identifier_ranges(expression),

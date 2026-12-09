@@ -1203,7 +1203,7 @@ latest 102 C/C++ integration tests). After expanding both fundamental-type
 matrices and the C++ type-definition, placeholder, nested-name,
 class-definition, and literal-expression matrices,
 `cargo test -p sphinxdocrs --test domains_c_cpp`
-passes all 102 C/C++
+passes all 103 C/C++
 integration tests. `cargo test -p docutilsrs` passes all
 library and integration targets, including 70 library tests and 88 parser
 integration tests.
@@ -1245,6 +1245,9 @@ closes that diagnostics case, not the broader H3f grammar or parity gates.
 ports the C and C++ `test_domain_*_build_anon_dup_decl` cases, checking their
 two expected unresolved anonymous-scope identifier warnings in nitpicky mode.
 It exercises diagnostics from both domain inventories in one native build.
+The C++ mismatch check is restricted to object roles; `expr`, `texpr`, and
+`any` remain exempt, as covered by
+`cpp_expression_and_any_roles_do_not_warn_for_member_targets`.
 `c_anonymous_aggregate_signatures_use_anonymous_labels` now includes the
 nested `@a.A` case from `test_domain_c_ast_anon_definitions`;
 `cpp_anonymous_signature_ids_and_display_match_upstream` ports the anonymous

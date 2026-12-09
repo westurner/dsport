@@ -1561,6 +1561,22 @@ impl BuildEnvironment {
                 if xref.domain != "cpp" {
                     return None;
                 }
+                if !matches!(
+                    xref.reftype.as_str(),
+                    "class"
+                        | "struct"
+                        | "union"
+                        | "func"
+                        | "function"
+                        | "member"
+                        | "var"
+                        | "type"
+                        | "concept"
+                        | "enum"
+                        | "enumerator"
+                ) {
+                    return None;
+                }
                 let object_type = self.cpp_domain.object_type_for_target(&xref.target)?;
                 let object_type = if object_type == "var" {
                     "member"

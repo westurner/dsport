@@ -4323,6 +4323,24 @@ Expression: :cpp:expr:`a * f(a)`. Text expression: :cpp:texpr:`a * f(a)`.
 }
 
 #[test]
+fn cpp_expression_and_any_roles_do_not_warn_for_member_targets() {
+    let source = "\
+.. cpp:member:: int r
+
+References: :cpp:expr:`r`, :cpp:texpr:`r`, and :cpp:any:`r`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert!(
+        env.domain_warnings.is_empty(),
+        "special C++ roles should not use object-role mismatch warnings: {:?}",
+        env.domain_warnings
+    );
+}
+
+#[test]
 fn c_and_cpp_expression_roles_ignore_quoted_identifier_text() {
     let source = r#"
 .. c:var:: int a

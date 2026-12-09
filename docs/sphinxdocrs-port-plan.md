@@ -1070,6 +1070,9 @@ enumerator; trailing C++ attributes are excluded from registered names and IDs.
 `cpp_backslash_character_literal_fixture_registers_without_warning` ports the
 positive `test_domain_cpp_build_backslash_ok_true` fixture and verifies that a
 backslash character literal retains its variable target without diagnostics.
+`test_domain_cpp_build_backslash_ok_false` remains pending: it depends on the
+optional `strip_signature_backslash` config and the C++ expression parser's
+fallback-warning behavior, neither of which is modeled in Rust yet.
 `c_field_role_fixture_preserves_function_parameter_fields` ports the
 tab-indented `field-role.rst` fixture from `test_domain_c_build_field_role`;
 the docutils parser now expands source tabs to eight-column stops before

@@ -4,9 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::signature::{
-    declaration_source_line, function_parameter_range, parameter_name, split_parameters,
-};
+use super::signature::{declaration_source_line, function_parameter_range, split_parameters};
 use super::{DeclarationOrigin, Domain, ObjectEntry, XrefTarget, duplicate_declaration_warning};
 use crate::environment::BuildEnvironment;
 
@@ -53,6 +51,7 @@ impl CDomain {
         tree: &docutilsrs::doctree::Doctree,
         id_attributes: &[String],
         paren_attributes: &[String],
+        extra_keywords: &[String],
     ) -> Vec<String> {
         let mut warnings = Vec::new();
         let mut signature_occurrences = HashMap::<String, usize>::new();
@@ -68,13 +67,14 @@ impl CDomain {
             let Some(("c", objtype)) = qualified_type.split_once(':') else {
                 continue;
             };
-            let declaration = crate::domains::strip_cpp_attributes(declaration);
+            let attributed_declaration = crate::domains::strip_cpp_attributes(declaration);
             let occurrence = signature_occurrences.entry(sig_text.clone()).or_default();
             let line =
                 declaration_source_line(source, sig_text, *occurrence).or(tree.node(id).line);
             *occurrence += 1;
-            let declaration = match crate::domains::strip_c_user_attribute_prefix(
-                &declaration,
+            let declaration = match crate::domains::strip_c_user_attributes(
+                &attributed_declaration,
+                objtype,
                 id_attributes,
                 paren_attributes,
             ) {
@@ -86,6 +86,52 @@ impl CDomain {
                     ));
                     continue;
                 }
+            };
+            let declared_name =
+                crate::domains::c_declared_identifier(&declaration, objtype, objtype == "function");
+            if declared_name.is_none() && declaration != attributed_declaration {
+                warnings.push(format!(
+                    "{docname}:{}: WARNING: Invalid C {objtype} declaration (expected declarator identifier after user-defined attribute): {sig_text}",
+                    line.unwrap_or_default()
+                ));
+                continue;
+            }
+            if let Some(name) = declared_name
+                && extra_keywords.iter().any(|keyword| keyword == name)
+            {
+                warnings.push(format!(
+                    "{docname}:{}: WARNING: Invalid C {objtype} declaration (user-defined keyword {name}): {sig_text}",
+                    line.unwrap_or_default()
+                ));
+                continue;
+            }
+            let function_parameters = if objtype == "function" {
+                let Some((open_paren, close_paren)) = function_parameter_range(&declaration) else {
+                    warnings.push(format!(
+                        "{docname}:{}: WARNING: Invalid C function declaration (expected parameter list): {sig_text}",
+                        line.unwrap_or_default()
+                    ));
+                    continue;
+                };
+                let parameters = split_parameters(&declaration[open_paren + 1..close_paren]);
+                let mut invalid_parameter = false;
+                for parameter in &parameters {
+                    if let Some(name) = crate::domains::c_parameter_identifier(parameter)
+                        && extra_keywords.iter().any(|keyword| keyword == name)
+                    {
+                        warnings.push(format!(
+                            "{docname}:{}: WARNING: Invalid C function parameter (user-defined keyword {name}): {sig_text}",
+                            line.unwrap_or_default()
+                        ));
+                        invalid_parameter = true;
+                    }
+                }
+                if invalid_parameter {
+                    continue;
+                }
+                Some((&declaration[..open_paren], parameters))
+            } else {
+                None
             };
             if ids.is_empty() {
                 continue;
@@ -115,18 +161,15 @@ impl CDomain {
                 ids.clone(),
                 sig_text.clone(),
             );
-            if objtype != "function" {
-                continue;
-            }
-            let Some((open_paren, close_paren)) = function_parameter_range(&declaration) else {
+            let Some((function_declaration, parameters)) = function_parameters else {
                 continue;
             };
-            let function_name = declaration[..open_paren]
+            let function_name = function_declaration
                 .split_whitespace()
                 .last()
                 .unwrap_or_default();
-            for parameter in split_parameters(&declaration[open_paren + 1..close_paren]) {
-                let Some(parameter_name) = parameter_name(parameter) else {
+            for parameter in parameters {
+                let Some(parameter_name) = crate::domains::c_parameter_identifier(parameter) else {
                     continue;
                 };
                 for alias in [

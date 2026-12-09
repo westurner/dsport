@@ -961,8 +961,15 @@ impl BuildEnvironment {
         apply_module_section_ids(&mut tree, source);
         apply_python_object_ids(&mut tree, source);
         apply_js_object_ids(&mut tree, source);
-        let (c_id_attributes, c_paren_attributes) = configured_c_attributes(&self.config)?;
-        apply_c_family_object_ids(&mut tree, source, &c_id_attributes, &c_paren_attributes);
+        let (c_id_attributes, c_paren_attributes, c_extra_keywords) =
+            configured_c_attributes(&self.config)?;
+        apply_c_family_object_ids(
+            &mut tree,
+            source,
+            &c_id_attributes,
+            &c_paren_attributes,
+            &c_extra_keywords,
+        );
         apply_python_docfield_transform(&mut tree);
         apply_c_family_docfield_transform(&mut tree);
         apply_rst_directive_option_type(&mut tree);
@@ -2534,13 +2541,15 @@ impl BuildEnvironment {
         source: &str,
         tree: &Doctree,
     ) -> Result<(), BuildError> {
-        let (c_id_attributes, c_paren_attributes) = configured_c_attributes(&self.config)?;
+        let (c_id_attributes, c_paren_attributes, c_extra_keywords) =
+            configured_c_attributes(&self.config)?;
         self.domain_warnings.extend(self.c_domain.note_tree(
             docname,
             source,
             tree,
             &c_id_attributes,
             &c_paren_attributes,
+            &c_extra_keywords,
         ));
         self.domain_warnings
             .extend(self.cpp_domain.note_tree(docname, source, tree));
@@ -6737,10 +6746,11 @@ fn wrap_domain_function_signature(signature: &str, maximum: usize) -> Option<Str
 
 fn configured_c_attributes(
     config: &SphinxConfig,
-) -> Result<(Vec<String>, Vec<String>), BuildError> {
+) -> Result<(Vec<String>, Vec<String>, Vec<String>), BuildError> {
     Ok((
         configured_c_attribute_names(config, "c_id_attributes")?,
         configured_c_attribute_names(config, "c_paren_attributes")?,
+        configured_c_attribute_names(config, "c_extra_keywords")?,
     ))
 }
 
@@ -6786,6 +6796,7 @@ fn apply_c_family_object_ids(
     source: &str,
     c_id_attributes: &[String],
     c_paren_attributes: &[String],
+    c_extra_keywords: &[String],
 ) {
     normalize_cpp_signature_continuations(tree);
     normalize_cpp_placeholder_signatures(tree);
@@ -6873,22 +6884,30 @@ fn apply_c_family_object_ids(
         } else {
             None
         };
-        let canonical_id = if domain == "c" {
-            c_domain_id(
+        if domain == "c" {
+            let canonical_id = c_domain_id(
                 declaration,
                 &object_type,
                 is_function,
                 c_scope.as_deref(),
                 c_id_attributes,
                 c_paren_attributes,
-            )
+                c_extra_keywords,
+            );
+            if let NodeKind::ObjectDescription { ids, .. } = &mut tree.node_mut(node_id).kind {
+                match canonical_id {
+                    Ok(Some(canonical_id)) => *ids = canonical_id,
+                    Ok(None) => {}
+                    Err(_) => ids.clear(),
+                }
+            }
         } else {
-            cpp_domain_id(declaration, is_function, cpp_scope.as_deref())
-        };
-        if let Some(canonical_id) = canonical_id
-            && let NodeKind::ObjectDescription { ids, .. } = &mut tree.node_mut(node_id).kind
-        {
-            *ids = canonical_id;
+            let canonical_id = cpp_domain_id(declaration, is_function, cpp_scope.as_deref());
+            if let Some(canonical_id) = canonical_id
+                && let NodeKind::ObjectDescription { ids, .. } = &mut tree.node_mut(node_id).kind
+            {
+                *ids = canonical_id;
+            }
         }
     }
 }
@@ -7341,25 +7360,42 @@ fn c_domain_id(
     namespace: Option<&str>,
     id_attributes: &[String],
     paren_attributes: &[String],
-) -> Option<String> {
+    extra_keywords: &[String],
+) -> Result<Option<String>, String> {
     let declaration = crate::domains::strip_cpp_attributes(declaration);
-    let declaration = crate::domains::strip_c_user_attribute_prefix(
+    let attributed_declaration = declaration.clone();
+    let declaration = crate::domains::strip_c_user_attributes(
         &declaration,
+        objtype,
         id_attributes,
         paren_attributes,
-    )
-    .ok()?;
-    let name = if is_function {
-        c_function_declaration_name(&declaration)?
-    } else if objtype == "macro" {
-        crate::domains::last_top_level_word(declaration.split('(').next()?)?
-    } else {
-        crate::domains::parameter_name(&declaration)
-            .or_else(|| crate::domains::last_top_level_word(&declaration))?
+    )?;
+    let Some(name) = crate::domains::c_declared_identifier(&declaration, objtype, is_function)
+    else {
+        return if declaration != attributed_declaration {
+            Err("expected declarator identifier after user-defined attribute".into())
+        } else {
+            Ok(None)
+        };
     };
+    if extra_keywords.iter().any(|keyword| keyword == name) {
+        return Err(format!("user-defined keyword {name}"));
+    }
+    if is_function {
+        let Some((open, close)) = crate::domains::function_parameter_range(&declaration) else {
+            return Err("expected function parameter list".into());
+        };
+        for parameter in crate::domains::split_parameters(&declaration[open + 1..close]) {
+            if let Some(name) = crate::domains::c_parameter_identifier(parameter)
+                && extra_keywords.iter().any(|keyword| keyword == name)
+            {
+                return Err(format!("user-defined keyword {name}"));
+            }
+        }
+    }
     let name = name.trim_start_matches('.');
     if name.is_empty() {
-        return None;
+        return Ok(None);
     }
     let name = namespace
         .filter(|namespace| name != *namespace && !name.starts_with(&format!("{namespace}.")))
@@ -7367,15 +7403,7 @@ fn c_domain_id(
             || name.to_string(),
             |namespace| format!("{namespace}.{name}"),
         );
-    Some(format!("c.{name}"))
-}
-
-fn c_function_declaration_name(declaration: &str) -> Option<&str> {
-    let (open, _) = crate::domains::function_parameter_range(declaration)?;
-    declaration[..open]
-        .trim_end()
-        .rsplit(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-        .find(|word| !word.is_empty())
+    Ok(Some(format!("c.{name}")))
 }
 
 fn cpp_split_leading_requires(prefix: &str) -> (Option<&str>, &str) {

@@ -35,8 +35,9 @@
 mod py_sig;
 mod signature;
 pub(crate) use signature::{
-    function_parameter_range, last_top_level_word, parameter_name, split_parameters,
-    strip_c_user_attribute_prefix, strip_cpp_attributes, strip_initializer,
+    c_declared_identifier, c_parameter_identifier, function_parameter_range, last_top_level_word,
+    parameter_name, split_parameters, strip_c_user_attributes, strip_cpp_attributes,
+    strip_initializer,
 };
 
 pub mod scan;

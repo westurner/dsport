@@ -146,57 +146,407 @@ pub(crate) fn c_declaration_delimiters_balanced(source: &str) -> bool {
     quote.is_none() && expected.is_empty()
 }
 
-pub(crate) fn strip_c_user_attribute_prefix(
+fn c_identifier_end(source: &str, start: usize) -> Option<usize> {
+    let first = source[start..].chars().next()?;
+    if !first.is_ascii_alphabetic() && first != '_' {
+        return None;
+    }
+    let mut end = start + first.len_utf8();
+    while let Some(character) = source[end..].chars().next()
+        && (character.is_ascii_alphanumeric() || character == '_')
+    {
+        end += character.len_utf8();
+    }
+    Some(end)
+}
+
+fn configured_c_attribute_end(
     source: &str,
+    start: usize,
     id_attributes: &[String],
     paren_attributes: &[String],
-) -> Result<String, &'static str> {
-    if !c_declaration_delimiters_balanced(source) {
-        return Err("unbalanced delimiters");
+) -> Result<Option<usize>, String> {
+    let Some(name_end) = c_identifier_end(source, start) else {
+        return Ok(None);
+    };
+    let name = &source[start..name_end];
+    if id_attributes.iter().any(|attribute| attribute == name) {
+        return Ok(Some(name_end));
+    }
+    if !paren_attributes.iter().any(|attribute| attribute == name) {
+        return Ok(None);
     }
 
+    let mut open = name_end;
+    while source[open..]
+        .chars()
+        .next()
+        .is_some_and(char::is_whitespace)
+    {
+        open += source[open..].chars().next().unwrap_or_default().len_utf8();
+    }
+    if !source[open..].starts_with('(') {
+        return Err("Expected '(' after user-defined paren-attribute.".into());
+    }
+    let arguments_start = open + 1;
+    let mut expected = Vec::new();
+    let mut quote = None;
+    let mut escaped = false;
+    for (offset, character) in source[arguments_start..].char_indices() {
+        let index = arguments_start + offset;
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(character, '"' | '\'') {
+            quote = Some(character);
+            continue;
+        }
+        match character {
+            '(' => expected.push(')'),
+            '[' => expected.push(']'),
+            '{' => expected.push('}'),
+            ')' if expected.is_empty() => return Ok(Some(index + 1)),
+            ')' | ']' | '}' if expected.pop() != Some(character) => {
+                return Err(format!("Unexpected '{character}' in balanced-token-seq."));
+            }
+            _ => {}
+        }
+    }
+    Err(format!(
+        "Could not find end of balanced-token-seq starting at {arguments_start}."
+    ))
+}
+
+fn strip_c_attributes_before_name(
+    source: &str,
+    name_start: usize,
+    id_attributes: &[String],
+    paren_attributes: &[String],
+) -> Result<String, String> {
+    let mut ranges = Vec::new();
     let mut cursor = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    while cursor < name_start {
+        let character = source[cursor..].chars().next().unwrap_or_default();
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            cursor += character.len_utf8();
+            continue;
+        }
+        if matches!(character, '"' | '\'') {
+            quote = Some(character);
+            cursor += character.len_utf8();
+            continue;
+        }
+        if character == '_' || character.is_ascii_alphabetic() {
+            if let Some(end) =
+                configured_c_attribute_end(source, cursor, id_attributes, paren_attributes)?
+            {
+                if end > name_start {
+                    return Err("user-defined attribute overlaps declarator identifier".into());
+                }
+                ranges.push(cursor..end);
+                cursor = end;
+                continue;
+            }
+        }
+        cursor += character.len_utf8();
+    }
+    Ok(remove_c_attribute_ranges(source, ranges))
+}
+
+fn consume_c_user_attributes(
+    source: &str,
+    mut cursor: usize,
+    id_attributes: &[String],
+    paren_attributes: &[String],
+) -> Result<(usize, Vec<std::ops::Range<usize>>), String> {
+    let mut ranges = Vec::new();
     loop {
         while let Some(character) = source[cursor..].chars().next()
             && character.is_whitespace()
         {
             cursor += character.len_utf8();
         }
-        let start = cursor;
-        let Some(first) = source[cursor..].chars().next() else {
+        let attribute_start = cursor;
+        let Some(end) =
+            configured_c_attribute_end(source, cursor, id_attributes, paren_attributes)?
+        else {
             break;
         };
-        if !first.is_ascii_alphabetic() && first != '_' {
-            break;
-        }
-        cursor += first.len_utf8();
-        while let Some(character) = source[cursor..].chars().next()
-            && (character.is_ascii_alphanumeric() || character == '_')
-        {
+        ranges.push(attribute_start..end);
+        cursor = end;
+    }
+    Ok((cursor, ranges))
+}
+
+fn remove_c_attribute_ranges(source: &str, mut ranges: Vec<std::ops::Range<usize>>) -> String {
+    if ranges.is_empty() {
+        return source.to_string();
+    }
+    ranges.sort_by_key(|range| range.start);
+    let mut cleaned = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for range in ranges {
+        cleaned.push_str(&source[cursor..range.start]);
+        cursor = range.end;
+    }
+    cleaned.push_str(&source[cursor..]);
+    cleaned
+}
+
+fn strip_c_pointer_attributes(
+    source: &str,
+    id_attributes: &[String],
+    paren_attributes: &[String],
+) -> Result<String, String> {
+    let mut ranges = Vec::new();
+    let mut cursor = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    while cursor < source.len() {
+        let character = source[cursor..].chars().next().unwrap_or_default();
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
             cursor += character.len_utf8();
-        }
-        let attribute = &source[start..cursor];
-        if id_attributes.iter().any(|name| name == attribute) {
             continue;
         }
-        if !paren_attributes.iter().any(|name| name == attribute) {
-            cursor = start;
-            break;
+        if matches!(character, '"' | '\'') {
+            quote = Some(character);
+            cursor += character.len_utf8();
+            continue;
+        }
+        if character != '*' {
+            cursor += character.len_utf8();
+            continue;
         }
 
-        while let Some(character) = source[cursor..].chars().next()
-            && character.is_whitespace()
-        {
-            cursor += character.len_utf8();
+        let mut after_pointer = cursor + character.len_utf8();
+        loop {
+            let (after_attributes, found_attributes) =
+                consume_c_user_attributes(source, after_pointer, id_attributes, paren_attributes)?;
+            ranges.extend(found_attributes);
+            after_pointer = after_attributes;
+            let mut word_start = after_pointer;
+            while source[word_start..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace)
+            {
+                word_start += source[word_start..]
+                    .chars()
+                    .next()
+                    .unwrap_or_default()
+                    .len_utf8();
+            }
+            let Some(word_end) = c_identifier_end(source, word_start) else {
+                break;
+            };
+            if matches!(
+                &source[word_start..word_end],
+                "const" | "restrict" | "volatile"
+            ) {
+                after_pointer = word_end;
+                continue;
+            }
+            break;
         }
-        if !source[cursor..].starts_with('(') {
-            return Err("expected '(' after configured parenthesized attribute");
-        }
-        cursor = matching_delimiter(source, cursor, '(', ')')
-            .map(|close| close + 1)
-            .ok_or("unbalanced delimiters")?;
+        cursor += character.len_utf8();
     }
-    Ok(source[cursor..].trim_start().to_string())
+    Ok(remove_c_attribute_ranges(source, ranges))
+}
+
+fn strip_c_user_attributes_in_fragment(
+    source: &str,
+    objtype: &str,
+    id_attributes: &[String],
+    paren_attributes: &[String],
+) -> Result<String, String> {
+    let (_, mut ranges) = consume_c_user_attributes(source, 0, id_attributes, paren_attributes)?;
+    let mut cleaned = remove_c_attribute_ranges(source, std::mem::take(&mut ranges));
+    cleaned = strip_c_pointer_attributes(&cleaned, id_attributes, paren_attributes)?;
+
+    if objtype == "function" {
+        if let (Some((open, _)), Some(name)) = (
+            function_parameter_range(&cleaned),
+            c_declared_identifier(&cleaned, objtype, true),
+        ) && let Some(name_start) = cleaned[..open].rfind(name)
+        {
+            cleaned = strip_c_attributes_before_name(
+                &cleaned,
+                name_start,
+                id_attributes,
+                paren_attributes,
+            )?;
+        }
+    } else if objtype != "enumerator"
+        && let Some(name) = c_declared_identifier(&cleaned, objtype, false)
+    {
+        let declaration_prefix = strip_initializer(&cleaned);
+        if let Some(name_start) = declaration_prefix.rfind(name) {
+            cleaned = strip_c_attributes_before_name(
+                &cleaned,
+                name_start,
+                id_attributes,
+                paren_attributes,
+            )?;
+        }
+    }
+
+    if objtype == "function"
+        && let Some((open, close)) = function_parameter_range(&cleaned)
+    {
+        let trailing_start = close + 1;
+        let (_, trailing_ranges) =
+            consume_c_user_attributes(&cleaned, trailing_start, id_attributes, paren_attributes)?;
+        cleaned = remove_c_attribute_ranges(&cleaned, trailing_ranges);
+
+        let parameter_source = &cleaned[open + 1..close];
+        let parameters = split_parameters(parameter_source);
+        if parameters.is_empty() {
+            return Ok(cleaned);
+        }
+        let cleaned_parameters = parameters
+            .iter()
+            .map(|parameter| {
+                strip_c_parameter_attributes(parameter, id_attributes, paren_attributes)
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .join(", ");
+        cleaned.replace_range(open + 1..close, &cleaned_parameters);
+    } else if objtype == "enumerator" {
+        let start = cleaned
+            .char_indices()
+            .find_map(|(index, character)| (!character.is_whitespace()).then_some(index));
+        if let Some(start) = start
+            && let Some(name_end) = c_identifier_end(&cleaned, start)
+        {
+            let (_, trailing_ranges) =
+                consume_c_user_attributes(&cleaned, name_end, id_attributes, paren_attributes)?;
+            cleaned = remove_c_attribute_ranges(&cleaned, trailing_ranges);
+        }
+    } else if let Some(name) = c_declared_identifier(&cleaned, objtype, false) {
+        let declaration_prefix = strip_initializer(&cleaned);
+        if let Some(name_start) = declaration_prefix.rfind(name) {
+            let name_end = name_start + name.len();
+            let (_, trailing_ranges) =
+                consume_c_user_attributes(&cleaned, name_end, id_attributes, paren_attributes)?;
+            cleaned = remove_c_attribute_ranges(&cleaned, trailing_ranges);
+        }
+    }
+    Ok(cleaned)
+}
+
+fn strip_c_parameter_attributes(
+    source: &str,
+    id_attributes: &[String],
+    paren_attributes: &[String],
+) -> Result<String, String> {
+    let (_, ranges) = consume_c_user_attributes(source, 0, id_attributes, paren_attributes)?;
+    let mut cleaned = remove_c_attribute_ranges(source, ranges);
+    cleaned = strip_c_pointer_attributes(&cleaned, id_attributes, paren_attributes)?;
+    if let Some(name) = parameter_name(&cleaned) {
+        let declaration_prefix = strip_initializer(&cleaned);
+        if let Some(name_start) = declaration_prefix.rfind(name) {
+            cleaned = strip_c_attributes_before_name(
+                &cleaned,
+                name_start,
+                id_attributes,
+                paren_attributes,
+            )?;
+            let declaration_prefix = strip_initializer(&cleaned);
+            let Some(name) = parameter_name(&cleaned) else {
+                return Err("Expected identifier in declarator.".into());
+            };
+            let Some(name_start) = declaration_prefix.rfind(name) else {
+                return Err("Expected identifier in declarator.".into());
+            };
+            let name_end = name_start + name.len();
+            let (_, ranges) =
+                consume_c_user_attributes(&cleaned, name_end, id_attributes, paren_attributes)?;
+            cleaned = remove_c_attribute_ranges(&cleaned, ranges);
+        }
+    } else if cleaned != source {
+        return Err("Expected identifier in declarator.".into());
+    }
+    Ok(cleaned)
+}
+
+pub(crate) fn strip_c_user_attributes(
+    source: &str,
+    objtype: &str,
+    id_attributes: &[String],
+    paren_attributes: &[String],
+) -> Result<String, String> {
+    let cleaned =
+        strip_c_user_attributes_in_fragment(source, objtype, id_attributes, paren_attributes)?;
+    if cleaned != source
+        && c_declared_identifier(&cleaned, objtype, objtype == "function").is_none()
+    {
+        return Err("Expected identifier in declarator.".into());
+    }
+    if !c_declaration_delimiters_balanced(&cleaned) {
+        return Err(format!("unbalanced delimiters in {cleaned:?}"));
+    }
+    Ok(cleaned)
+}
+
+pub(crate) fn c_declared_identifier<'a>(
+    declaration: &'a str,
+    objtype: &str,
+    is_function: bool,
+) -> Option<&'a str> {
+    let name = if is_function {
+        let (open, _) = function_parameter_range(declaration)?;
+        declaration[..open]
+            .trim_end()
+            .rsplit(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+            .find(|word| !word.is_empty())
+    } else if objtype == "macro" {
+        last_top_level_word(declaration.split('(').next()?)
+    } else {
+        parameter_name(declaration).or_else(|| last_top_level_word(declaration))
+    }?;
+    let name = name.trim_start_matches('.');
+    for segment in name.split('.') {
+        let identifier = segment.strip_prefix('@').unwrap_or(segment);
+        let mut characters = identifier.chars();
+        if !characters
+            .next()
+            .is_some_and(|character| character == '_' || character.is_ascii_alphabetic())
+            || !characters.all(|character| character == '_' || character.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+    }
+    Some(name)
+}
+
+pub(crate) fn c_parameter_identifier(parameter: &str) -> Option<&str> {
+    parameter_name(parameter).or_else(|| {
+        let name = last_top_level_word(strip_initializer(parameter))?;
+        (name == "bool").then_some(name)
+    })
 }
 
 pub(crate) fn split_parameters(parameters: &str) -> Vec<&str> {
@@ -596,8 +946,8 @@ fn strip_trailing_semicolon(declaration: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::{
-        declaration_source_line, function_parameter_range, parameter_name, split_parameters,
-        template_parameter_name,
+        c_declared_identifier, declaration_source_line, function_parameter_range, parameter_name,
+        split_parameters, strip_c_user_attributes, template_parameter_name,
     };
 
     #[test]
@@ -638,6 +988,44 @@ mod tests {
         ] {
             assert_eq!(parameter_name(declaration), Some(name), "{declaration}");
         }
+    }
+
+    #[test]
+    fn configured_c_attributes_are_removed_only_in_attribute_positions() {
+        let id_attributes = vec!["id_attr".to_string()];
+        let paren_attributes = vec!["paren_attr".to_string()];
+        for (objtype, declaration, expected) in [
+            ("member", "id_attr int value", " int value"),
+            ("member", "int id_attr", "int id_attr"),
+            (
+                "member",
+                "int *const id_attr volatile value",
+                "int *const  volatile value",
+            ),
+            ("member", "paren_attr(a) int value", " int value"),
+            ("member", "int value id_attr", "int value id_attr"),
+            ("function", "void fn() paren_attr(a)", "void fn() "),
+            ("enumerator", "Value id_attr = 1", "Value  = 1"),
+        ] {
+            let actual =
+                strip_c_user_attributes(declaration, objtype, &id_attributes, &paren_attributes)
+                    .unwrap_or_else(|error| panic!("{declaration}: {error}"));
+            assert_eq!(actual, expected, "{declaration}");
+        }
+        assert_eq!(
+            c_declared_identifier("int id_attr", "member", false),
+            Some("id_attr")
+        );
+    }
+
+    #[test]
+    fn configured_c_attribute_parser_reports_mismatched_delimiters() {
+        let paren_attributes = vec!["paren_attr".to_string()];
+        assert_eq!(
+            strip_c_user_attributes("paren_attr([) int value", "member", &[], &paren_attributes,)
+                .unwrap_err(),
+            "Unexpected ')' in balanced-token-seq."
+        );
     }
 
     #[test]

@@ -665,13 +665,16 @@ fn malformed_c_user_attribute_delimiters_report_diagnostics() {
         "{:?}",
         env.domain_warnings
     );
-    assert!(
-        env.domain_warnings
-            .iter()
-            .all(|warning| warning.contains("unbalanced delimiters")),
-        "{:?}",
-        env.domain_warnings
-    );
+    for (warning, expected) in env.domain_warnings.iter().zip([
+        "Could not find end of balanced-token-seq",
+        "Unexpected ')' in balanced-token-seq.",
+        "Unexpected ')' in balanced-token-seq.",
+        "Unexpected ')' in balanced-token-seq.",
+        "Unexpected ']' in balanced-token-seq.",
+        "Unexpected ']' in balanced-token-seq.",
+    ]) {
+        assert!(warning.contains(expected), "{warning}");
+    }
     assert!(
         !env.c_domain
             .objects
@@ -717,7 +720,23 @@ fn configured_c_user_attributes_preserve_declaration_names() {
 
 .. c:member:: int id_attr
 
+.. c:member:: int id_attr mid_spec_attribute_member
+
+.. c:member:: int paren_attr(a) paren_spec_attribute_member
+
 .. c:function:: paren_attr(a) static inline void configured_attribute_function(int parameter)
+
+.. c:member:: int *const id_attr volatile pointer_attribute_member
+
+.. c:function:: id_attr void function_prefix_attribute(int paren_attr(a) parameter)
+
+.. c:function:: void function_trailing_attribute() paren_attr(a)
+
+.. c:function:: void paren_attr()
+
+.. c:enum:: ConfiguredAttributeEnum
+
+   .. c:enumerator:: Item id_attr
 ";
     let (_src, _doctrees, mut env) = make_env_with_config("index.rst", source, config);
     env.find_files().unwrap();
@@ -733,7 +752,15 @@ fn configured_c_user_attributes_preserve_declaration_names() {
         "quoted_paren_attribute",
         "nested_paren_attribute",
         "id_attr",
+        "mid_spec_attribute_member",
+        "paren_spec_attribute_member",
         "configured_attribute_function",
+        "pointer_attribute_member",
+        "function_prefix_attribute",
+        "function_trailing_attribute",
+        "paren_attr",
+        "ConfiguredAttributeEnum",
+        "ConfiguredAttributeEnum.Item",
     ] {
         assert!(
             ids.contains(&format!("c.{name}")),
@@ -748,12 +775,29 @@ fn configured_c_user_attributes_preserve_declaration_names() {
         )),
         "configured function attribute should not hide parameter registration"
     );
+    assert!(
+        env.c_domain.objects.contains_key(&(
+            "functionParam".into(),
+            "function_prefix_attribute.parameter".into()
+        )),
+        "parameter prefix attribute should not hide parameter registration"
+    );
     assert!(env.domain_warnings.is_empty(), "{:?}", env.domain_warnings);
     let text = docutilsrs::text_writer::text(&tree);
     assert!(
         text.contains("paren_attr(()[{}][]{}) int nested_paren_attribute"),
         "{text}"
     );
+    for unchanged_signature in [
+        "int *const id_attr volatile pointer_attribute_member",
+        "id_attr void function_prefix_attribute(int paren_attr(a) parameter)",
+        "void function_trailing_attribute() paren_attr(a)",
+    ] {
+        assert!(
+            text.contains(unchanged_signature),
+            "configured attribute parsing must not rewrite displayed signatures:\n{text}"
+        );
+    }
 }
 
 #[test]
@@ -774,6 +818,11 @@ fn invalid_c_user_attribute_configuration_is_reported() {
             ConfigVal::List(vec![ConfigVal::Str("paren-attr".into())]),
             "is not a C identifier",
         ),
+        (
+            "c_extra_keywords",
+            ConfigVal::List(vec![ConfigVal::Bool(true)]),
+            "must be a string identifier",
+        ),
     ];
     for (option, value, expected_error) in invalid_options {
         let mut config = SphinxConfig::new_defaults();
@@ -788,6 +837,123 @@ fn invalid_c_user_attribute_configuration_is_reported() {
             "{option}: {error}"
         );
     }
+}
+
+#[test]
+fn c_extra_keywords_reject_reserved_names_and_allow_overrides() {
+    let default_config = SphinxConfig::new_defaults();
+    let default_keywords = default_config
+        .get("c_extra_keywords")
+        .and_then(|value| {
+            value.as_list().map(|items| {
+                items
+                    .iter()
+                    .filter_map(ConfigVal::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+        })
+        .unwrap();
+    assert!(default_keywords.iter().any(|keyword| keyword == "bool"));
+    let invalid_source = "\
+.. c:member:: int bool
+
+.. c:function:: void function(int bool)
+";
+    let (_src, _doctrees, mut invalid_env) =
+        make_env_with_config("index.rst", invalid_source, default_config);
+    invalid_env.find_files().unwrap();
+    invalid_env.read_all().unwrap();
+    assert!(
+        invalid_env
+            .domain_warnings
+            .iter()
+            .any(|warning| warning.contains("user-defined keyword bool")),
+        "{:?}",
+        invalid_env.domain_warnings
+    );
+    assert!(
+        !invalid_env
+            .c_domain
+            .objects
+            .contains_key(&("member".into(), "bool".into()))
+    );
+    assert!(
+        !invalid_env
+            .c_domain
+            .objects
+            .contains_key(&("function".into(), "function".into())),
+        "invalid parameter names must prevent registration of the declaration"
+    );
+
+    let mut permissive_config = SphinxConfig::new_defaults();
+    permissive_config.set("c_extra_keywords", ConfigVal::List(vec![]));
+    let (_src, _doctrees, mut permissive_env) =
+        make_env_with_config("index.rst", invalid_source, permissive_config);
+    permissive_env.find_files().unwrap();
+    permissive_env.read_all().unwrap();
+    assert!(permissive_env.domain_warnings.is_empty());
+    assert!(
+        permissive_env
+            .c_domain
+            .objects
+            .contains_key(&("member".into(), "bool".into()))
+    );
+    assert!(
+        permissive_env
+            .c_domain
+            .objects
+            .contains_key(&("function".into(), "function".into()))
+    );
+    assert!(
+        permissive_env
+            .c_domain
+            .objects
+            .contains_key(&("functionParam".into(), "function.bool".into())),
+        "overridden keyword spelling should be available as a parameter name"
+    );
+}
+
+#[test]
+fn configured_c_attribute_names_follow_declarator_parse_context() {
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "c_id_attributes",
+        ConfigVal::List(vec![ConfigVal::Str("id_attr".into())]),
+    );
+    let source = "\
+.. c:member:: id_attr int prefixed_attribute_member
+
+.. c:member:: int id_attr
+
+.. c:member:: int *id_attr
+";
+    let (_src, _doctrees, mut env) = make_env_with_config("index.rst", source, config);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert!(
+        env.c_domain
+            .objects
+            .contains_key(&("member".into(), "prefixed_attribute_member".into()))
+    );
+    assert!(
+        env.c_domain
+            .objects
+            .contains_key(&("member".into(), "id_attr".into())),
+        "a configured attribute spelling remains a name in declarator-id position"
+    );
+    assert_eq!(
+        object_ids(&env.get_doctree("index").unwrap()),
+        ["c.prefixed_attribute_member", "c.id_attr"]
+    );
+    assert!(
+        env.domain_warnings
+            .iter()
+            .any(|warning| { warning.contains("Expected identifier in declarator.") }),
+        "{:?}",
+        env.domain_warnings
+    );
 }
 
 #[test]

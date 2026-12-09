@@ -1355,6 +1355,26 @@ impl SphinxConfig {
             "User-defined C parenthesized attributes",
         );
         add(
+            "c_extra_keywords",
+            List(
+                [
+                    "alignas",
+                    "alignof",
+                    "bool",
+                    "complex",
+                    "imaginary",
+                    "noreturn",
+                    "static_assert",
+                    "thread_local",
+                ]
+                .into_iter()
+                .map(|keyword| Str(keyword.into()))
+                .collect(),
+            ),
+            Env,
+            "C identifiers treated as keywords when the corresponding headers are included",
+        );
+        add(
             "c_maximum_signature_line_length",
             Null,
             Env,

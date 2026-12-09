@@ -203,7 +203,7 @@ pub fn build_blueprint_site(req: &BuildRequest) -> Result<BuildReport, Blueprint
 
         let index_html = render_index_html(&ast, &snapshot);
         let sect_html = render_sect_html(&ast, &snapshot, &statuses, &resolve_url);
-        let dep_html = render_dep_graph_html(&snapshot, &statuses, &colors, &resolve_url);
+        let dep_html = render_dep_graph_html(&snapshot, &statuses, &colors, resolve_url);
         let summary_json = snapshot.to_json_pretty()?;
         let decls_txt = export_lean_decls(&snapshot);
 

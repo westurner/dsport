@@ -69,6 +69,7 @@ impl CDomain {
             if ids.is_empty() {
                 continue;
             }
+            let declaration = crate::domains::strip_cpp_attributes(declaration);
             let occurrence = signature_occurrences.entry(sig_text.clone()).or_default();
             let line =
                 declaration_source_line(source, sig_text, *occurrence).or(tree.node(id).line);
@@ -101,7 +102,7 @@ impl CDomain {
             if objtype != "function" {
                 continue;
             }
-            let Some((open_paren, close_paren)) = function_parameter_range(declaration) else {
+            let Some((open_paren, close_paren)) = function_parameter_range(&declaration) else {
                 continue;
             };
             let function_name = declaration[..open_paren]

@@ -7269,13 +7269,14 @@ fn c_domain_id(
     is_function: bool,
     namespace: Option<&str>,
 ) -> Option<String> {
+    let declaration = crate::domains::strip_cpp_attributes(declaration);
     let name = if is_function {
-        c_function_declaration_name(declaration)?
+        c_function_declaration_name(&declaration)?
     } else if objtype == "macro" {
         crate::domains::last_top_level_word(declaration.split('(').next()?)?
     } else {
-        crate::domains::parameter_name(declaration)
-            .or_else(|| crate::domains::last_top_level_word(declaration))?
+        crate::domains::parameter_name(&declaration)
+            .or_else(|| crate::domains::last_top_level_word(&declaration))?
     };
     let name = name.trim_start_matches('.');
     if name.is_empty() {

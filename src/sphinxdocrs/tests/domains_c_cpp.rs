@@ -522,6 +522,76 @@ fn c_member_attribute_table_preserves_declared_names() {
 }
 
 #[test]
+fn c_attribute_positions_keep_member_and_function_ids() {
+    let declarations = [
+        (
+            "member_pointer_attrs",
+            "member",
+            "int *[[attr1]] [[attr2]] member_pointer_attrs",
+        ),
+        (
+            "member_qualified_attrs",
+            "member",
+            "int *const [[attr1]] [[attr2]] volatile member_qualified_attrs",
+        ),
+        (
+            "member_nested_pointer_attrs",
+            "member",
+            "int *[[attr1]] [[attr2]] *member_nested_pointer_attrs",
+        ),
+        (
+            "function_prefix_attribute",
+            "function",
+            "static inline __attribute__(()) void function_prefix_attribute(int handle)",
+        ),
+        (
+            "function_trailing_attributes",
+            "function",
+            "void function_trailing_attributes() [[attr1]] [[attr2]]",
+        ),
+    ];
+    let source = declarations
+        .iter()
+        .map(|(_, kind, declaration)| format!(".. c:{kind}:: {declaration}\n\n"))
+        .chain(std::iter::once(
+            ".. c:enum:: AttributeEnum\n\n   .. c:enumerator:: Foo [[attr1]] [[attr2]] = 42\n"
+                .to_string(),
+        ))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (name, kind, _) in declarations {
+        let expected = format!("c.{name}");
+        assert!(
+            ids.contains(&expected),
+            "missing {kind} ID {expected}: {ids:?}\n{}",
+            docutilsrs::pseudo_xml(&tree)
+        );
+        assert!(
+            env.c_domain
+                .objects
+                .contains_key(&(kind.into(), name.into())),
+            "missing {kind} object {name}"
+        );
+    }
+    assert!(
+        env.c_domain.objects.contains_key(&(
+            "functionParam".into(),
+            "function_prefix_attribute.handle".into()
+        )),
+        "function parameter target should use the declared function name"
+    );
+    assert!(
+        ids.contains(&"c.AttributeEnum.Foo".to_string()),
+        "enumerator attributes should not affect its target ID: {ids:?}"
+    );
+}
+
+#[test]
 fn cpp_member_and_function_attribute_table_preserves_declared_names_and_ids() {
     let attributes = [
         ("empty", "[[]]"),

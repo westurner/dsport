@@ -3311,10 +3311,10 @@ References: :cpp:func:`A<T>::f`.
 #[test]
 fn cpp_template_array_bound_expressions_match_upstream() {
     let mut expressions = [
-        ("nullptr", "IE1CIAnullptr_1aE"),
-        ("true", "IE1CIAtrue_1aE"),
-        ("false", "IE1CIAfalse_1aE"),
-        ("5", "IE1CIA5_1aE"),
+        ("nullptr", "IE1CIALDnE_1aE"),
+        ("true", "IE1CIAL1E_1aE"),
+        ("false", "IE1CIAL0E_1aE"),
+        ("5", "IE1CIAL5E_1aE"),
     ]
     .map(|(expression, id)| (expression.to_string(), format!("_CPPv4{id}")))
     .to_vec();
@@ -3328,10 +3328,12 @@ fn cpp_template_array_bound_expressions_match_upstream() {
         "5 + 42", "5 || 42", "5 && 42", "5 == 42", "5 != 42", "5 < 42", "5 > 42", "5 << 42",
         "5 >> 42",
     ] {
-        expressions.push((
-            expression.to_string(),
-            format!("_CPPv4IE1CIA{expression}_1aE"),
-        ));
+        let encoded = if expression == "5 + 42" {
+            "plL5EL42E"
+        } else {
+            expression
+        };
+        expressions.push((expression.to_string(), format!("_CPPv4IE1CIA{encoded}_1aE")));
     }
     let integer_literals = [
         "5",
@@ -3353,7 +3355,12 @@ fn cpp_template_array_bound_expressions_match_upstream() {
                     format!("{literal}{unsigned}{long}"),
                     format!("{literal}{long}{unsigned}"),
                 ] {
-                    expressions.push((expression.clone(), format!("_CPPv4IE1CIA{expression}_1aE")));
+                    let encoded = if expression.bytes().all(|byte| byte.is_ascii_digit()) {
+                        format!("L{expression}E")
+                    } else {
+                        expression.clone()
+                    };
+                    expressions.push((expression, format!("_CPPv4IE1CIA{encoded}_1aE")));
                 }
             }
         }
@@ -3530,10 +3537,14 @@ fn cpp_template_array_bound_expressions_match_upstream() {
         "a, 5",
         "a(b(c, 1 + d...)..., e(f..., g))",
     ] {
-        expressions.push((
-            expression.to_string(),
-            format!("_CPPv4IE1CIA{expression}_1aE"),
-        ));
+        let encoded = match expression {
+            "5 + 42" => "plL5EL42E",
+            "5 ? 7 : 3" => "quL5EL7EL3E",
+            "(5)" => "L5E",
+            "C" => "1C",
+            other => other,
+        };
+        expressions.push((expression.to_string(), format!("_CPPv4IE1CIA{encoded}_1aE")));
     }
     expressions.sort_by(|left, right| left.0.cmp(&right.0));
     expressions.dedup_by(|left, right| left.0 == right.0);

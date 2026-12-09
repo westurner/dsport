@@ -1028,7 +1028,9 @@ boolean values, integer/floating suffixes and separators, character/string and
 user-defined literals, postfix/member and unary expressions, `sizeof`/
 `noexcept`, casts, new/delete, arithmetic/logical/bitwise/comparison/shift
 operators, assignments, comma expressions, folds, and `typeid`, encoded as
-array bounds.
+array bounds. The native encoder emits exact v2 IDs for `nullptr`, booleans,
+decimal integer primaries, names, parentheses, addition, and conditional
+expressions; the remaining matrix entries still use source spellings.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.
@@ -1284,9 +1286,11 @@ function-pointer parameters; the call-operator regression extends the upstream
 `test_domain_cpp.py` operator and role fixtures. The full
 `test_domain_c_ast_expressions` and `test_domain_cpp_ast_expressions` AST/ID
 matrices remain outstanding beyond the C++ array-bound v2 ID subset. That
-subset preserves expression spellings but does not port AST/display behavior;
-full expression-role parsing, AST/display parity, v3/v4 expression IDs, and
-complex operator-call forms remain open.
+subset now encodes `nullptr`, booleans, decimal integer primaries, simple names,
+parentheses, addition, and conditional expressions, but still does not port
+AST/display behavior or the remaining literal/operator encodings. Full
+expression-role parsing, AST/display parity, v3/v4 expression IDs, and complex
+operator-call forms remain open.
 The native flat-map equivalent of the merge portion of
 `test_domain_cpp_normalize_unspecialized_template_args` is covered; the
 upstream hierarchical symbol-tree dump and full environment merge lifecycle

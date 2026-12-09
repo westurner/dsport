@@ -7919,9 +7919,9 @@ fn cpp_encode_name_part(part: &str) -> Option<String> {
 fn cpp_encode_template_argument(argument: &str) -> Option<String> {
     let argument = argument.trim();
     if let Some((element_type, bound)) = cpp_array_template_argument(argument) {
+        let bound = cpp_encode_expression_v2(bound).unwrap_or_else(|| bound.to_string());
         return Some(format!(
-            "A{}_{}",
-            bound.trim(),
+            "A{bound}_{}",
             cpp_encode_template_argument(element_type)?
         ));
     }
@@ -7945,6 +7945,174 @@ fn cpp_encode_template_argument(argument: &str) -> Option<String> {
         return Some(format!("Li{argument}E"));
     }
     cpp_encode_type(argument)
+}
+
+fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
+    let expression = expression.trim();
+    if expression.is_empty() {
+        return None;
+    }
+    if expression == "nullptr" {
+        return Some("LDnE".into());
+    }
+    if expression == "true" {
+        return Some("L1E".into());
+    }
+    if expression == "false" {
+        return Some("L0E".into());
+    }
+    if expression.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Some(format!("L{expression}E"));
+    }
+    if expression.starts_with('(')
+        && cpp_matching_paren(expression, 0) == Some(expression.len() - 1)
+    {
+        return cpp_encode_expression_v2(&expression[1..expression.len() - 1]);
+    }
+    if let Some((condition, consequent, alternative)) = cpp_conditional_expression_parts(expression)
+    {
+        return Some(format!(
+            "qu{}{}{}",
+            cpp_encode_expression_v2(condition)?,
+            cpp_encode_expression_v2(consequent)?,
+            cpp_encode_expression_v2(alternative)?
+        ));
+    }
+    if let Some((left, right)) = cpp_split_expression_operator(expression, '+') {
+        return Some(format!(
+            "pl{}{}",
+            cpp_encode_expression_v2(left)?,
+            cpp_encode_expression_v2(right)?
+        ));
+    }
+    if cpp_fundamental_type_code(expression).is_some() {
+        return None;
+    }
+    let is_name = expression.split("::").all(|part| {
+        let mut characters = part.chars();
+        characters
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+    });
+    is_name.then(|| cpp_encode_name(expression)).flatten()
+}
+
+fn cpp_split_expression_operator(expression: &str, operator: char) -> Option<(&str, &str)> {
+    let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
+    let mut quote = None;
+    let mut escaped = false;
+    let mut split = None;
+
+    for (index, character) in expression.char_indices() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+
+        if character == '"' || character == '\'' {
+            quote = Some(character);
+        } else if character == operator
+            && angle == 0
+            && paren == 0
+            && bracket == 0
+            && brace == 0
+        {
+            let previous = expression[..index].chars().next_back();
+            let next = expression[index + character.len_utf8()..].chars().next();
+            if previous.is_none()
+                || next.is_none()
+                || matches!(previous, Some('+' | '-' | '*' | '/' | '%'))
+                || matches!(next, Some('+' | '-' | '*' | '/' | '%'))
+                || matches!(previous, Some('e' | 'E' | 'p' | 'P'))
+            {
+                continue;
+            }
+            split = Some(index);
+        } else {
+            match character {
+                '<' => angle += 1,
+                '>' => angle = angle.saturating_sub(1),
+                '(' => paren += 1,
+                ')' => paren = paren.saturating_sub(1),
+                '[' => bracket += 1,
+                ']' => bracket = bracket.saturating_sub(1),
+                '{' => brace += 1,
+                '}' => brace = brace.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+
+    let split = split?;
+    Some((&expression[..split], &expression[split + operator.len_utf8()..]))
+}
+
+fn cpp_conditional_expression_parts(expression: &str) -> Option<(&str, &str, &str)> {
+    let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
+    let mut quote = None;
+    let mut escaped = false;
+    let mut question = None;
+    let mut nested_questions = 0usize;
+
+    for (index, character) in expression.char_indices() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+
+        if character == '"' || character == '\'' {
+            quote = Some(character);
+            continue;
+        }
+        if angle == 0 && paren == 0 && bracket == 0 && brace == 0 {
+            if character == '?' {
+                question.get_or_insert(index);
+                nested_questions += 1;
+                continue;
+            }
+            if character == ':'
+                && !expression[..index].ends_with(':')
+                && expression[index + 1..].chars().next() != Some(':')
+                && question.is_some()
+            {
+                nested_questions = nested_questions.saturating_sub(1);
+                if nested_questions == 0 {
+                    let question = question?;
+                    return Some((
+                        &expression[..question],
+                        &expression[question + 1..index],
+                        &expression[index + 1..],
+                    ));
+                }
+                continue;
+            }
+        }
+        match character {
+            '<' => angle += 1,
+            '>' => angle = angle.saturating_sub(1),
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn cpp_array_template_argument(argument: &str) -> Option<(&str, &str)> {

@@ -3211,6 +3211,110 @@ References: :cpp:func:`A<T>::f`.
 }
 
 #[test]
+fn cpp_template_array_bound_literals_match_upstream() {
+    let mut expressions = [
+        ("nullptr", "IE1CIAnullptr_1aE"),
+        ("true", "IE1CIAtrue_1aE"),
+        ("false", "IE1CIAfalse_1aE"),
+        ("5", "IE1CIA5_1aE"),
+    ]
+    .map(|(expression, id)| (expression.to_string(), format!("_CPPv4{id}")))
+    .to_vec();
+    let integer_literals = [
+        "5",
+        "0",
+        "075",
+        "0x0123456789ABCDEF",
+        "0XF",
+        "0b1",
+        "0B1",
+        "0b0'1'0",
+        "00'1'2",
+        "0x0'1'2",
+        "1'2'3",
+    ];
+    for literal in integer_literals {
+        for unsigned in ["", "u", "U"] {
+            for long in ["", "l", "L", "ll", "LL"] {
+                for expression in [
+                    format!("{literal}{unsigned}{long}"),
+                    format!("{literal}{long}{unsigned}"),
+                ] {
+                    expressions.push((expression.clone(), format!("_CPPv4IE1CIA{expression}_1aE")));
+                }
+            }
+        }
+    }
+    let decimal_floats = [
+        "5e42",
+        "5e+42",
+        "5e-42",
+        "5.",
+        "5.e42",
+        "5.e+42",
+        "5.e-42",
+        ".5",
+        ".5e42",
+        ".5e+42",
+        ".5e-42",
+        "5.0",
+        "5.0e42",
+        "5.0e+42",
+        "5.0e-42",
+        "1'2'3e7'8'9",
+        "1'2'3.e7'8'9",
+        ".4'5'6e7'8'9",
+        "1'2'3.4'5'6e7'8'9",
+    ];
+    let hexadecimal_floats = [
+        "ApF",
+        "Ap+F",
+        "Ap-F",
+        "A.",
+        "A.pF",
+        "A.p+F",
+        "A.p-F",
+        ".A",
+        ".ApF",
+        ".Ap+F",
+        ".Ap-F",
+        "A.B",
+        "A.BpF",
+        "A.Bp+F",
+        "A.Bp-F",
+        "A'B'Cp1'2'3",
+        "A'B'C.p1'2'3",
+        ".D'E'Fp1'2'3",
+        "A'B'C.D'E'Fp1'2'3",
+    ];
+    for suffix in ["", "f", "F", "l", "L"] {
+        for literal in decimal_floats {
+            let expression = format!("{literal}{suffix}");
+            expressions.push((expression.clone(), format!("_CPPv4IE1CIA{expression}_1aE")));
+        }
+        for literal in hexadecimal_floats {
+            let expression = format!("0x{literal}{suffix}");
+            expressions.push((expression.clone(), format!("_CPPv4IE1CIA{expression}_1aE")));
+        }
+    }
+    expressions.sort_by(|left, right| left.0.cmp(&right.0));
+    expressions.dedup_by(|left, right| left.0 == right.0);
+    let source = expressions
+        .iter()
+        .map(|(expression, _)| format!(".. cpp:class:: template<> C<a[{expression}]>\n\n"))
+        .collect::<String>();
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tree = env.get_doctree("index").unwrap();
+    let ids = object_ids(&tree);
+    for (_, expected) in expressions {
+        assert!(ids.contains(&expected), "expected {expected}, got {ids:?}");
+    }
+}
+
+#[test]
 fn cpp_template_argument_expression_table_matches_upstream() {
     let source = "\
 .. cpp:function:: template<typename F> void allow(F *f, typename func<F, B, G != 1>::type tt)

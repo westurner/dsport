@@ -7505,6 +7505,13 @@ fn cpp_encode_name_part(part: &str) -> Option<String> {
 
 fn cpp_encode_template_argument(argument: &str) -> Option<String> {
     let argument = argument.trim();
+    if let Some((element_type, bound)) = cpp_array_template_argument(argument) {
+        return Some(format!(
+            "A{}_{}",
+            bound.trim(),
+            cpp_encode_template_argument(element_type)?
+        ));
+    }
     if let Some((left, right)) = argument.split_once("!=") {
         let left = left.trim();
         let right = right.trim();
@@ -7525,6 +7532,38 @@ fn cpp_encode_template_argument(argument: &str) -> Option<String> {
         return Some(format!("Li{argument}E"));
     }
     cpp_encode_type(argument)
+}
+
+fn cpp_array_template_argument(argument: &str) -> Option<(&str, &str)> {
+    let without_close = argument.strip_suffix(']')?;
+    let mut depth = 0;
+    let mut opening = None;
+    for (index, character) in argument.char_indices().rev() {
+        match character {
+            ']' => depth += 1,
+            '[' => {
+                depth -= 1;
+                if depth == 0 {
+                    opening = Some(index);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let opening = opening?;
+    let element_type = argument[..opening].trim();
+    let bound = argument[opening + 1..without_close.len()].trim();
+    if element_type.is_empty()
+        || bound.is_empty()
+        || element_type.contains('(')
+        || element_type.contains(')')
+        || element_type.starts_with('"')
+        || element_type.starts_with('\'')
+    {
+        return None;
+    }
+    Some((element_type, bound))
 }
 
 fn split_cpp_parameters(parameters: &str) -> Vec<&str> {

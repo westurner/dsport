@@ -1022,6 +1022,9 @@ the normalized `virtual private` signature.
 `cpp_placeholder_type_parameters_match_upstream` ports all five cases from
 `test_domain_cpp_ast_placeholder_types`, including constrained `auto`,
 `decltype(auto)`, const references, and whitespace normalization.
+`cpp_template_array_bound_literals_match_upstream` ports C++ v2 IDs for
+`nullptr`, booleans, integer suffix orderings/separators, and decimal/hex float
+array bounds from `test_domain_cpp_ast_expressions`.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.
@@ -1193,8 +1196,9 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 **Verification (2026-12-09):** `cargo test -p sphinxdocrs` passed 1,254
 library tests plus all default integration/binary targets (including the then
 92 C/C++ integration tests). After expanding both fundamental-type matrices
-and the C++ type-definition, placeholder, nested-name, and class-definition
-matrices, `cargo test -p sphinxdocrs --test domains_c_cpp` passes all 97 C/C++
+and the C++ type-definition, placeholder, nested-name, class-definition, and
+literal-expression matrices, `cargo test -p sphinxdocrs --test domains_c_cpp`
+passes all 98 C/C++
 integration tests. `cargo test -p docutilsrs` passes all
 library and integration targets, including 69 library tests and 88 parser
 integration tests.
@@ -1245,8 +1249,9 @@ parameter regression extends the upstream C
 function-pointer parameters; the call-operator regression extends the upstream
 `test_domain_cpp.py` operator and role fixtures. The full
 `test_domain_c_ast_expressions` and `test_domain_cpp_ast_expressions` AST/ID
-matrices remain outstanding: current expression-role tests verify identifier
-links, not expression parsing, canonical IDs, literals, casts, folds, or
+matrices remain outstanding beyond the C++ literal array-bound subset. Current
+expression-role tests verify identifier links, not full expression parsing and
+canonical IDs for casts, operators, folds, character/string literals, or
 user-defined literals.
 The native flat-map equivalent of the merge portion of
 `test_domain_cpp_normalize_unspecialized_template_args` is covered; the

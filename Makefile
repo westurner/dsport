@@ -821,3 +821,27 @@ otherdocs-jinja2:
 	uv pip install -v --directory src/jinja2 -e . --group docs
 	ls -al src/jinja2/docs/Makefile
 	SPHINXBUILD=sphinx-build-rs make -C src/jinja2/docs html
+
+otherdocs-cpython:
+
+otherdocs-linux:
+
+otherdocs-todo-cpp:
+
+
+MANPAGE_DOCS_DIRS := \
+	src/sphinxdocrs/docs \
+	src/docutilsrs/docs \
+	src/leanblueprintrs/docs \
+	src/pygmentsrs/docs \
+	src/jinja2rs/docs \
+	src/docindexrs-cli/docs \
+	src/rdfhdt/docs \
+	src/sustainablefactory/src/transform_md/docs
+
+.PHONY: manpages
+manpages:
+	@for dir in $(MANPAGE_DOCS_DIRS); do \
+		$(MAKE) -C "$$dir" html man; \
+		ls -al "$$dir/_build/man/"; \
+	done

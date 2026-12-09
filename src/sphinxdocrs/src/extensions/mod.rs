@@ -38,11 +38,20 @@ fn bibliography_extension_enabled(setting: Option<&str>) -> bool {
     )
 }
 
-pub fn metadata(name: &str) -> Option<BuiltinMetadata> {
-    metadata_with_bibtex_enabled(name, bibtex_enabled())
+pub(crate) fn lean_blueprint_enabled() -> bool {
+    let setting = std::env::var("SPHINXDOCRS_LEAN_BLUEPRINT").ok();
+    bibliography_extension_enabled(setting.as_deref())
 }
 
-fn metadata_with_bibtex_enabled(name: &str, bibtex_enabled: bool) -> Option<BuiltinMetadata> {
+pub fn metadata(name: &str) -> Option<BuiltinMetadata> {
+    metadata_with_flags(name, bibtex_enabled(), lean_blueprint_enabled())
+}
+
+fn metadata_with_flags(
+    name: &str,
+    bibtex_enabled: bool,
+    lean_blueprint_enabled: bool,
+) -> Option<BuiltinMetadata> {
     match name {
         "sphinxdocrs::extensions::bibtex"
         | "sphinxdocrs.extensions.bibtex"
@@ -60,14 +69,18 @@ fn metadata_with_bibtex_enabled(name: &str, bibtex_enabled: bool) -> Option<Buil
         "sphinxdocrs::extensions::lean_blueprint"
         | "sphinxdocrs.extensions.lean_blueprint"
         | "sphinxcontrib_lean_blueprint_rs"
-        | "sphinxcontrib.lean_blueprint" => Some(lean_blueprint::METADATA),
+        | "sphinxcontrib.lean_blueprint"
+            if lean_blueprint_enabled =>
+        {
+            Some(lean_blueprint::METADATA)
+        }
         _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{bibliography_extension_enabled, metadata_with_bibtex_enabled};
+    use super::{bibliography_extension_enabled, metadata_with_flags};
 
     #[test]
     fn bibliography_extension_setting_defaults_on_and_can_be_disabled() {
@@ -77,10 +90,12 @@ mod tests {
     }
 
     #[test]
-    fn disabled_bibliography_uses_the_python_extension_path() {
-        assert!(metadata_with_bibtex_enabled("sphinxdocrs.bibtex", false).is_none());
-        assert!(metadata_with_bibtex_enabled("sphinxcontrib.bibtex", false).is_none());
-        assert!(metadata_with_bibtex_enabled("sphinxdocrs.extensions.docindex", false).is_some());
+    fn disabled_extensions_fall_back_to_the_python_extension_path() {
+        assert!(metadata_with_flags("sphinxdocrs.bibtex", false, true).is_none());
+        assert!(metadata_with_flags("sphinxcontrib.bibtex", false, true).is_none());
+        assert!(metadata_with_flags("sphinxdocrs.extensions.docindex", false, true).is_some());
+        assert!(metadata_with_flags("sphinxcontrib.lean_blueprint", true, false).is_none());
+        assert!(metadata_with_flags("sphinxcontrib_lean_blueprint_rs", true, true).is_some());
     }
 }
 

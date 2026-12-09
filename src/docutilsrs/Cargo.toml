@@ -37,6 +37,9 @@ test-parity = []
 # Default feature set.
 default = ["syntax-highlighting"]
 
+# Enable Tectonic (src/tectonic) PDF compilation backend alongside latexmk and ratex.
+tectonic = []
+
 [dependencies]
 pyo3 = { workspace = true, features = ["auto-initialize"] }
 clap = { workspace = true }

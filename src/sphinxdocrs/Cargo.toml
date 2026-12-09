@@ -59,6 +59,9 @@ sqlite-error-db = ["dep:rusqlite"]
 # Default feature set.
 default = ["syntax-highlighting", "search-stemming"]
 
+# Forward optional Tectonic PDF backend support to docutilsrs and leanblueprintrs.
+tectonic = ["docutilsrs/tectonic", "leanblueprintrs/tectonic"]
+
 # Source-aware documentation backends. The language-neutral declaration model
 # remains available without either backend; these features only add the
 # adapter dependencies.

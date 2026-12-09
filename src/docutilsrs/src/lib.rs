@@ -15,6 +15,7 @@ pub mod latex_writer;
 pub mod manpage_writer;
 pub mod odt_writer;
 pub mod parser;
+pub mod pdf;
 pub mod plugins;
 pub mod python;
 pub mod roles;
@@ -38,6 +39,10 @@ pub use odt_writer::odt;
 pub use parser::{
     TitlePromotion, command_option_id, parse_rst, parse_rst_for_sphinx, parse_rst_with_options,
     parse_rst_with_options_and_docutils_links, parse_rst_with_source,
+};
+pub use pdf::{
+    PdfBackend, PdfError, RatexPreflightReport, SystemTexRunner, TexProcessRunner,
+    compile_tex_to_pdf, compile_tex_to_pdf_with_runner, preflight_tex_for_ratex,
 };
 
 /// Input document formats supported by `docutilsrs`.

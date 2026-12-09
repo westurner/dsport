@@ -46,7 +46,7 @@ fn build_table() -> Table {
         Rule::token(r"(?m)\S", NAME_BUILTIN_PSEUDO),
     ]);
     m.insert(r"root", vec![
-        Rule::token(r"(?m)\b(\#(?:check|e(?:val|xit)|help|print|reduce(?:(?:)?)|synth)|a(?:bbrev|lias|ttribute|xiom)|class|def|e(?:lab|nd|x(?:ample|port|tends))|hiding|i(?:mport|n(?:ductive|fix(?:(?:[lr])?)|(?:lin|stanc)e))|l(?:emma|ocal)|m(?:acro(?:(?:_rules)?)|utual)|n(?:amespace|o(?:ncomputable|tation))|op(?:aque|en)|p(?:ostfix|r(?:e(?:cedence|fix)|ivate|otected))|renaming|s(?:coped|e(?:(?:c|t_op)tion)|tructure|yntax)|theorem|u(?:ni(?:f_hint|verse)|sing)|(?:variabl|wher)e)\b", KEYWORD_NAMESPACE),
+        Rule::token(r"(?m)\b(\#(?:check|e(?:val|xit)|help|print|reduce|synth)|a(?:bbrev|lias|ttribute|xiom)|class|def|e(?:lab|nd|x(?:ample|port|tends))|hiding|i(?:mport|n(?:ductive|fix(?:(?:[lr])?)|(?:lin|stanc)e))|l(?:emma|ocal)|m(?:acro(?:(?:_rules)?)|utual)|n(?:amespace|o(?:ncomputable|tation))|op(?:aque|en)|p(?:ostfix|r(?:e(?:cedence|fix)|ivate|otected))|renaming|s(?:coped|e(?:(?:c|t_op)tion)|tructure|yntax)|theorem|u(?:ni(?:f_hint|verse)|sing)|(?:variabl|wher)e)\b", KEYWORD_NAMESPACE),
         Rule::token(r"(?m)\b(a(?:ssume|t)|by|calc|do|else|f(?:orall|rom|un)|have|i(?:[fn])|let|match|nomatch|obtain|show|then|with)\b", KEYWORD),
         Rule::token_to(r"(?m)@\[", KEYWORD_DECLARATION, NewState::Push(vec![r"attribute"])),
         Rule::token(r"(?m)\s+", WHITESPACE),
@@ -85,31 +85,22 @@ fn build_table() -> Table {
         Rule::token(r"(?m)[~?][a-z][\w\']*:", NAME_VARIABLE),
         Rule::token(r"(?m)\S", NAME_BUILTIN_PSEUDO),
     ]);
-    m.insert(
-        r"comment",
-        vec![
-            Rule::token(r"(?m)[^/-]+", COMMENT_MULTILINE),
-            Rule::token_to(r"(?m)/-", COMMENT_MULTILINE, NewState::PushSame),
-            Rule::token_to(r"(?m)-/", COMMENT_MULTILINE, NewState::Pop(1)),
-            Rule::token(r"(?m)[/-]", COMMENT_MULTILINE),
-        ],
-    );
-    m.insert(
-        r"docstring",
-        vec![
-            Rule::token(r"(?m)[^/-]+", STRING_DOC),
-            Rule::token_to(r"(?m)-/", STRING_DOC, NewState::Pop(1)),
-            Rule::token(r"(?m)[/-]", STRING_DOC),
-        ],
-    );
-    m.insert(
-        r"string",
-        vec![
-            Rule::token(r#"(?m)[^\\"]+"#, STRING_DOUBLE),
-            Rule::token(r#"(?m)\\[n"\\\n]"#, STRING_ESCAPE),
-            Rule::token_to(r#"(?m)""#, STRING_DOUBLE, NewState::Pop(1)),
-        ],
-    );
+    m.insert(r"comment", vec![
+        Rule::token(r"(?m)[^/-]+", COMMENT_MULTILINE),
+        Rule::token_to(r"(?m)/-", COMMENT_MULTILINE, NewState::PushSame),
+        Rule::token_to(r"(?m)-/", COMMENT_MULTILINE, NewState::Pop(1)),
+        Rule::token(r"(?m)[/-]", COMMENT_MULTILINE),
+    ]);
+    m.insert(r"docstring", vec![
+        Rule::token(r"(?m)[^/-]+", STRING_DOC),
+        Rule::token_to(r"(?m)-/", STRING_DOC, NewState::Pop(1)),
+        Rule::token(r"(?m)[/-]", STRING_DOC),
+    ]);
+    m.insert(r"string", vec![
+        Rule::token(r#"(?m)[^\\"]+"#, STRING_DOUBLE),
+        Rule::token(r#"(?m)\\[n"\\\n]"#, STRING_ESCAPE),
+        Rule::token_to(r#"(?m)""#, STRING_DOUBLE, NewState::Pop(1)),
+    ]);
     Table(m)
 }
 

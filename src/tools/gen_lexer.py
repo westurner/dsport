@@ -265,7 +265,7 @@ def rust_state_name(s: str) -> str:
     return rust_raw_string(s)
 
 
-_EMPTY_OPTIONAL_EMPTY_RE = re.compile(r"\(\?:\(\?:\)\?\)")
+_EMPTY_OPTIONAL_GROUP_RE = re.compile(r"\(\?:\(\?:\)\?\)|\(\?:\)\?")
 # NFA size threshold: fancy-regex / the underlying `regex` crate builds an NFA
 # with O(N) states for bounded repetitions `X{m,N}`.  N≥10 can exceed the
 # crate's compile-time limit for wide character classes such as `\w`.  We
@@ -282,12 +282,16 @@ def _rewrite_large_bounded_quantifiers(pattern: str) -> str:
     ``regex`` crate.  Only the upper bound is replaced when it is large; small
     bounds (e.g. ``{1,3}``) are left alone because they pose no NFA risk.
 
-    Also removes ``(?:(?:)?)`` — an "optional empty group" pattern emitted by
-    Pygments' ``regex_opt`` that is semantically a no-op but rejected by
-    ``fancy-regex``'s empty-quantifier check.
+    Also removes ``(?:(?:)?)`` and ``(?:)?`` — "optional empty group" patterns
+    emitted by Pygments' ``regex_opt`` that are semantically no-ops but rejected
+    by ``fancy-regex``'s empty-quantifier check.
     """
-    # Step 1: strip (?:(?:)?) — optional empty group, always matches empty.
-    pattern = _EMPTY_OPTIONAL_EMPTY_RE.sub("", pattern)
+    # Step 1: strip empty optional groups iteratively (always match empty).
+    while True:
+        cleaned = _EMPTY_OPTIONAL_GROUP_RE.sub("", pattern)
+        if cleaned == pattern:
+            break
+        pattern = cleaned
 
     # Step 2: rewrite large bounded quantifiers outside character classes.
     # We must not touch ``{m,N}`` that appear inside ``[...]``.

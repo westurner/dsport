@@ -15,8 +15,9 @@ pub mod tex_ast;
 pub use cache::{BuildReport, BuildRequest, CacheStats, build_blueprint_site};
 pub use schema::{
     BLUEPRINT_SCHEMA_VERSION, BlueprintDiagnostic, BlueprintEdge, BlueprintError, BlueprintNode,
-    BlueprintNodeKind, BlueprintSnapshot, BlueprintSourceSpan, EdgeKind, Severity,
-    import_leanarchitect_dir, import_leanarchitect_file, validate_snapshot,
+    BlueprintNodeKind, BlueprintSnapshot, BlueprintSourceSpan, EdgeKind, RpcDeclarationSemantics,
+    RpcParityReport, Severity, compare_rpc_with_blueprint_snapshot, import_leanarchitect_dir,
+    import_leanarchitect_file, validate_snapshot,
 };
 pub use status::{
     BlueprintColors, NodeStatus, compute_statuses, export_lean_decls, render_dep_graph_html,

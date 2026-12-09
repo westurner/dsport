@@ -217,6 +217,23 @@ while True:
                 },
             }
         ]
+    elif method == "$/lean/rpc/connect" and mode == "lean-rpc":
+        result = {"sessionId": "rpc-session-1"}
+    elif method == "$/lean/rpc/call" and mode == "lean-rpc":
+        result = [
+            {
+                "declName": "Demo.add_zero",
+                "hasSorry": False,
+                "usedConstants": ["Demo.base"],
+            }
+        ]
+    elif method == "$/lean/rpc/connect" and mode == "lean-rpc-unsupported":
+        send({
+            "jsonrpc": "2.0",
+            "id": message["id"],
+            "error": {"code": -32601, "message": "Method not found"},
+        })
+        continue
     else:
         result = None
     send({"jsonrpc": "2.0", "id": message["id"], "result": result})

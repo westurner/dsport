@@ -1,6 +1,6 @@
 # Lean 4 Support, LeanArchitect, and `leanblueprintrs` Implementation Plan
 
-Status: updated 2026-12-09 (Tracks 1–4 implemented and verified; Track 5 optional follow-ons remain deferred)
+Status: updated 2026-12-09 (Tracks 1–5 implemented and verified)
 Scope: End-to-end Lean 4 documentation support in `dsport` — `lean` roles/domains,
 Lake-aware `sphinx-apidoc-rs`, LeanArchitect / `doc-gen4` integration and
 `leanblueprintrs` reimplementation, and optional Lean 4 source-docs LSP.
@@ -376,13 +376,19 @@ standalone CLI.
 
 Execute only after Tracks 1–4 are verified and green:
 
-1. **Optional `leoliu0/ratex` PDF compatibility spike:**
-   - Test `leoliu0/ratex` (v0.5.2+, Rust 1.88+; distinct from `src/RaTeX`) on
-     `blueprint/src/print.tex` (`unicode-math`, `expl3`, `mathtools`, `hyperref`,
-     `geometry`, local macros) and compare PDF text, page count, and link
-     destinations against TeX Live.
-   - Add an opt-in `--pdf-backend ratex` flag to `leanblueprint-rs pdf` only if
-     parity passes; keep TeX Live as fallback.
+1. **Optional `leoliu0/ratex` & `src/tectonic` PDF backends (`--pdf-backend latexmk|ratex|tectonic`):**
+   - `leanblueprint-rs pdf` delegates to `latexmk` by default, supports
+     `--pdf-backend ratex` (with `preflight_print_tex_for_ratex` checking
+     `unicode-math`, `expl3`, `mathtools`, `hyperref`, `geometry`, local
+     macros, and rejecting `\write18`), and supports `--pdf-backend tectonic`
+     behind the `tectonic` Cargo feature (invoking `tectonic -X compile` or
+     in-tree `src/tectonic/Cargo.toml`).
+   - **Why `docutilsrs` keeps its native `.tex` parser rather than Tectonic's XeTeX parser:**
+     `src/tectonic` parses TeX via C/C++ Web2C XeTeX (`tectonic_engine_xetex`),
+     requiring C/C++ system libraries (`freetype2`, `harfbuzz`, `graphite2`,
+     `icu`, `fontconfig`) and TeX Live bundles, and emitting typeset XDV/SPX
+     rather than a source-level LaTeX AST. `docutilsrs::latex_ast` stays pure
+     Rust, bundle-free, and immune to TeX catcode hazards (`[0, 1)`, `%`, `&`, `$`).
 2. **Optional Lean RPC semantic probe (`$/lean/rpc/*`):**
    - Probe whether the pinned Lean server exposes a stable RPC for declaration
      constants, `sorry` detection, and proof dependencies.

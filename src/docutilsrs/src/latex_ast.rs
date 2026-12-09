@@ -615,4 +615,88 @@ For $e \in [0, 1)$, the orbit is elliptical.
         assert!(html.contains("Orbits"), "{html}");
         assert!(html.contains("Half-open interval e ∈ [0, 1)"), "{html}");
     }
+
+    #[test]
+    fn latex_ast_covers_all_directives_environments_inputs_and_edge_branches() {
+        let tmp = std::env::temp_dir().join(format!("docutilsrs_tex_cov_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let main_tex = tmp.join("main.tex");
+        let sub_tex = tmp.join("sub.tex");
+        // Cyclic `\input{main}` tests cycle guard.
+        std::fs::write(
+            &sub_tex,
+            "\\input{main}\n\\section*{Nested Star}\nSub prose with 50\\% valid percent % hidden\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &main_tex,
+            r#"% leading comment
+\title{Full {Nested} Title}
+\author{Author}
+\date{2026-12-09}
+Preamble paragraph.
+\label{lbl:preamble}
+\begin{verbatim}
+code line
+\end{verbatim}
+\begin{note}\label{lbl:inline}
+inline start
+body % comment
+tail\end{note}
+\begin{remark}single line\end{remark}
+\begin{remark}\label{lbl:single}\end{remark}
+\begin{note}inline non-label start
+\end{note}
+\unknownMacro{arg1} % trailing comment
+\unknownMacro{arg1} trailing text
+\input{sub}
+\chapter{Ch1}
+\subsection{Sub1}
+\section{Sib}
+\unclosed{arg
+"#,
+        )
+        .unwrap();
+
+        let ast = parse_tex_file(&main_tex).unwrap();
+        assert_eq!(ast.metadata.title.as_deref(), Some("Full {Nested} Title"));
+        assert_eq!(ast.metadata.date.as_deref(), Some("2026-12-09"));
+        assert_eq!(ast.input_files.len(), 2);
+
+        let _ = parse_tex_to_doctree("Simple", "");
+        let tree = crate::parse_document(
+            &std::fs::read_to_string(&main_tex).unwrap(),
+            main_tex.to_str().unwrap(),
+            crate::DocumentFormat::from_path(&main_tex),
+        );
+        let xml = crate::pseudo_xml(&tree);
+        assert!(xml.contains("code line"), "{xml}");
+        assert!(xml.contains("lbl-preamble"), "{xml}");
+        assert!(xml.contains("Ch1"), "{xml}");
+        assert!(xml.contains("Sib"), "{xml}");
+
+        assert_eq!(
+            crate::DocumentFormat::from_path(Path::new("a.latex")),
+            crate::DocumentFormat::Tex
+        );
+        assert_eq!(
+            crate::DocumentFormat::from_path(Path::new("a.rst")),
+            crate::DocumentFormat::Rst
+        );
+        assert!(parse_tex_file(&tmp.join("missing.tex")).is_err());
+
+        // Exercise extract_brace_arg / find_optional_arg_end edge cases.
+        assert_eq!(find_optional_arg_end("not-bracket"), None);
+        assert_eq!(find_optional_arg_end("[{a}]"), Some(4));
+        assert_eq!(parse_macro_command("not_macro"), None);
+        assert_eq!(parse_macro_command("\\"), None);
+        assert_eq!(parse_macro_command("\\foo"), None);
+        assert_eq!(parse_macro_command("\\foo{unclosed"), None);
+        assert_eq!(extract_brace_arg("\\cmd{a}", "\\other"), None);
+        assert_eq!(extract_brace_arg("\\cmd{unclosed", "\\cmd"), None);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

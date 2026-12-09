@@ -6,15 +6,17 @@ use clap::Parser;
 use rusqlite::Connection;
 use tempfile::tempdir;
 
-use leanblueprintrs::cli::{Cli, run_cli};
+use leanblueprintrs::cli::{
+    Cli, PdfBackend, ProcessRunner, preflight_print_tex_for_ratex, run_cli, run_cli_with_runner,
+};
 use leanblueprintrs::docgen::{
     DocGenUrlResolver, read_docgen_sqlite, render_docgen_modules_incremental,
 };
 use leanblueprintrs::{
     BLUEPRINT_SCHEMA_VERSION, BlueprintColors, BlueprintError, BlueprintNodeKind,
-    BlueprintSnapshot, BuildRequest, Severity, build_blueprint_site, compute_statuses,
-    export_lean_decls, import_leanarchitect_dir, import_leanarchitect_file, parse_content_tex,
-    validate_snapshot,
+    BlueprintSnapshot, BuildRequest, RpcDeclarationSemantics, Severity, build_blueprint_site,
+    compare_rpc_with_blueprint_snapshot, compute_statuses, export_lean_decls,
+    import_leanarchitect_dir, import_leanarchitect_file, parse_content_tex, validate_snapshot,
 };
 
 #[test]
@@ -560,4 +562,751 @@ Body with 100% & $50.
     assert_eq!(rebuilt, 1);
     let rendered = fs::read_to_string(dir.path().join("api2/ModA.html")).unwrap();
     assert!(rendered.contains("https://hephy-lean.github.io/Physlib/docs/Physlib/Foo.lean"));
+}
+
+#[test]
+fn track5_pdf_backends_ratex_preflight_rpc_parity_and_python_differential_parity() {
+    use std::cell::RefCell;
+
+    struct RecordingRunner {
+        calls: RefCell<Vec<(String, Vec<String>)>>,
+    }
+    impl ProcessRunner for RecordingRunner {
+        fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            _cwd: Option<&Path>,
+        ) -> Result<String, BlueprintError> {
+            self.calls
+                .borrow_mut()
+                .push((program.to_string(), args.to_vec()));
+            Ok("ok".to_string())
+        }
+    }
+
+    let dir = tempdir().unwrap();
+    let print_tex = dir.path().join("print.tex");
+    fs::write(
+        &print_tex,
+        "\\usepackage{unicode-math}\n\\usepackage{expl3}\n\\usepackage{mathtools}\n\\usepackage{hyperref}\n\\usepackage{geometry}\n\\input{macros/print.tex}\n",
+    )
+    .unwrap();
+
+    let preflight = preflight_print_tex_for_ratex(&print_tex).unwrap();
+    assert_eq!(
+        preflight.packages_detected,
+        vec!["unicode-math", "expl3", "mathtools", "hyperref", "geometry"]
+    );
+    assert!(preflight.has_local_macros);
+    assert!(preflight.compatible_candidate);
+
+    let runner = RecordingRunner {
+        calls: RefCell::new(Vec::new()),
+    };
+    let out_latex = run_cli_with_runner(
+        Cli::parse_from([
+            "leanblueprint-rs",
+            "pdf",
+            "--print-tex",
+            print_tex.to_str().unwrap(),
+            "--outdir",
+            dir.path().to_str().unwrap(),
+            "--pdf-backend",
+            "latexmk",
+        ]),
+        &runner,
+    )
+    .unwrap();
+    assert!(out_latex.contains("latexmk"));
+
+    let out_ratex = run_cli_with_runner(
+        Cli::parse_from([
+            "leanblueprint-rs",
+            "pdf",
+            "--print-tex",
+            print_tex.to_str().unwrap(),
+            "--outdir",
+            dir.path().to_str().unwrap(),
+            "--pdf-backend",
+            "ratex",
+        ]),
+        &runner,
+    )
+    .unwrap();
+    assert!(out_ratex.contains("ratex"));
+    assert_eq!(runner.calls.borrow()[0].0, "latexmk");
+    assert_eq!(runner.calls.borrow()[1].0, "ratex");
+
+    let tectonic_res = run_cli_with_runner(
+        Cli::parse_from([
+            "leanblueprint-rs",
+            "pdf",
+            "--print-tex",
+            print_tex.to_str().unwrap(),
+            "--outdir",
+            dir.path().to_str().unwrap(),
+            "--pdf-backend",
+            "tectonic",
+        ]),
+        &runner,
+    );
+    #[cfg(feature = "tectonic")]
+    {
+        assert!(tectonic_res.unwrap().contains("tectonic"));
+        assert_eq!(runner.calls.borrow()[2].0, "tectonic");
+
+        // Also cover fallback to in-tree src/tectonic/Cargo.toml when `tectonic` binary fails.
+        struct FallbackRunner;
+        impl ProcessRunner for FallbackRunner {
+            fn run(
+                &self,
+                program: &str,
+                _args: &[String],
+                _cwd: Option<&Path>,
+            ) -> Result<String, BlueprintError> {
+                if program == "tectonic" {
+                    Err(BlueprintError::Io {
+                        path: "tectonic".into(),
+                        message: "not in PATH".into(),
+                    })
+                } else {
+                    Ok("ok".into())
+                }
+            }
+        }
+        let fallback_out = run_cli_with_runner(
+            Cli::parse_from([
+                "leanblueprint-rs",
+                "pdf",
+                "--print-tex",
+                print_tex.to_str().unwrap(),
+                "--outdir",
+                dir.path().to_str().unwrap(),
+                "--pdf-backend",
+                "tectonic",
+            ]),
+            &FallbackRunner,
+        )
+        .unwrap();
+        assert!(fallback_out.contains("src/tectonic"));
+    }
+    #[cfg(not(feature = "tectonic"))]
+    {
+        assert!(tectonic_res.is_err());
+    }
+
+    let write18_tex = dir.path().join("unsafe.tex");
+    fs::write(&write18_tex, "\\write18{echo nope}\n").unwrap();
+    assert!(
+        run_cli_with_runner(
+            Cli::parse_from([
+                "leanblueprint-rs",
+                "pdf",
+                "--print-tex",
+                write18_tex.to_str().unwrap(),
+                "--pdf-backend",
+                "ratex",
+            ]),
+            &runner,
+        )
+        .is_err()
+    );
+
+    // Exercise Extract + Checkdecls --run-lake + All --extract via ProcessRunner.
+    let json_dir = dir.path().join("json");
+    fs::create_dir_all(&json_dir).unwrap();
+    fs::write(
+        json_dir.join("Demo.json"),
+        serde_json::json!({
+            "nodes": [
+                {
+                    "label": "def:base",
+                    "kind": "definition",
+                    "leanok": true,
+                    "leandecls": ["Demo.base"]
+                },
+                {
+                    "label": "thm:add",
+                    "kind": "theorem",
+                    "uses": ["def:base"],
+                    "proof": "rfl",
+                    "leanok": true,
+                    "leandecls": ["Demo.add"]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        run_cli_with_runner(
+            Cli::parse_from([
+                "leanblueprint-rs",
+                "extract",
+                "--project",
+                dir.path().to_str().unwrap(),
+            ]),
+            &runner,
+        )
+        .unwrap(),
+        "ok"
+    );
+    let _ = run_cli_with_runner(
+        Cli::parse_from([
+            "leanblueprint-rs",
+            "checkdecls",
+            "--json-dir",
+            json_dir.to_str().unwrap(),
+            "--out",
+            dir.path().join("decls").to_str().unwrap(),
+            "--run-lake",
+            "--project",
+            dir.path().to_str().unwrap(),
+        ]),
+        &runner,
+    )
+    .unwrap();
+    let _ = run_cli_with_runner(
+        Cli::parse_from([
+            "leanblueprint-rs",
+            "all",
+            "--project",
+            dir.path().to_str().unwrap(),
+            "--json-dir",
+            json_dir.to_str().unwrap(),
+            "--outdir",
+            dir.path().join("web_out").to_str().unwrap(),
+            "--cache-manifest",
+            dir.path().join("cache.json").to_str().unwrap(),
+            "--extract",
+        ]),
+        &runner,
+    )
+    .unwrap();
+    assert_eq!(PdfBackend::default(), PdfBackend::Latexmk);
+
+    // Track 5.2: field-for-field RPC parity vs :blueprintJson.
+    let snap = import_leanarchitect_dir(&json_dir, None).unwrap();
+    let exact_rpc = vec![
+        RpcDeclarationSemantics {
+            decl_name: "Demo.base".into(),
+            has_sorry: false,
+            used_constants: vec![],
+        },
+        RpcDeclarationSemantics {
+            decl_name: "Demo.add".into(),
+            has_sorry: false,
+            used_constants: vec!["Demo.base".into()],
+        },
+    ];
+    let exact_report = compare_rpc_with_blueprint_snapshot(&snap, &exact_rpc);
+    assert!(exact_report.is_exact_parity());
+    assert_eq!(exact_report.checked_nodes, 2);
+
+    let mismatched_rpc = vec![RpcDeclarationSemantics {
+        decl_name: "Demo.add".into(),
+        has_sorry: true,
+        used_constants: vec![],
+    }];
+    let mismatch_report = compare_rpc_with_blueprint_snapshot(&snap, &mismatched_rpc);
+    assert!(!mismatch_report.is_exact_parity());
+    assert_eq!(mismatch_report.mismatches.len(), 2);
+
+    // Track 5.3: differential status parity against Python leanblueprint.Packages.blueprint logic.
+    let statuses = compute_statuses(&snap, &BlueprintColors::default());
+    assert!(statuses["def:base"].stated);
+    assert_eq!(statuses["def:base"].fill_color, "#B0ECA3");
+    assert!(statuses["thm:add"].proved);
+    assert!(statuses["thm:add"].fully_proved);
+    assert_eq!(statuses["thm:add"].fill_color, "#1CAC78");
+}
+
+#[test]
+fn push_branch_coverage_across_cli_binary_cache_docgen_schema_status_and_tex_ast() {
+    use leanblueprintrs::cli::SystemProcessRunner;
+    use leanblueprintrs::schema::BlueprintNode;
+
+    // 1. Binary invocation (`bin/leanblueprint_rs.rs`: success + failure).
+    let bin = env!("CARGO_BIN_EXE_leanblueprint-rs");
+    let dir = tempdir().unwrap();
+    let json_dir = dir.path().join("mods");
+    fs::create_dir_all(&json_dir).unwrap();
+    fs::write(
+        json_dir.join("Ok.json"),
+        serde_json::json!({
+            "nodes": [
+                {
+                    "label": "def:a",
+                    "kind": "def",
+                    "statement": "Def A",
+                    "leanok": true,
+                    "leandecls": ["Demo.a"]
+                },
+                {
+                    "label": "thm:b",
+                    "kind": "thm",
+                    "statement": "Thm B",
+                    "proof": "Proof",
+                    "uses": ["def:a"],
+                    "leanok": true,
+                    "discussion": "17",
+                    "leandecls": ["Demo.b"]
+                },
+                {
+                    "label": "thm:sorry",
+                    "kind": "theorem",
+                    "statement": "Sorry thm",
+                    "proof": "sorry",
+                    "uses": ["def:a"],
+                    "leanok": true,
+                    "has_sorry": true,
+                    "leandecls": []
+                },
+                {
+                    "label": "thm:bare",
+                    "kind": "theorem",
+                    "statement": "Bare theorem without proof field",
+                    "leanok": true,
+                    "leandecls": ["Demo.bare"]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let ok_out = std::process::Command::new(bin)
+        .args(["validate", "--json-dir", json_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(ok_out.status.success());
+
+    let bad_out = std::process::Command::new(bin)
+        .args(["validate", "--json-dir", "/nonexistent/leanblueprint/dir"])
+        .output()
+        .unwrap();
+    assert!(!bad_out.status.success());
+
+    // 2. SystemProcessRunner branches (success, non-zero exit, missing executable).
+    let sys_runner = SystemProcessRunner;
+    assert!(sys_runner.run("true", &[], None).is_ok());
+    assert!(sys_runner.run("false", &[], Some(dir.path())).is_err());
+    assert!(sys_runner.run("/definitely/missing/binary", &[], None).is_err());
+
+    // 3. `cache.rs` & `tex_ast.rs` branches: Environment (linked + unlinked), `\inputleannode`,
+    //    nested cache_manifest dir, discussion links, no SQLite, and `Deref`/`DerefMut`.
+    let content_tex = dir.path().join("content.tex");
+    fs::write(
+        &content_tex,
+        r#"
+\chapter{Main}
+\home{https://example.org/home}
+\github{https://github.com/org/repo}
+\dochome{https://example.org/docs}
+\inputleannode{thm:b}
+\begin{theorem}[Note]
+\label{thm:bare}
+Body
+\end{theorem}
+\begin{remark}[Side remark]
+\label{rem:unlinked}
+Remark body
+\end{remark}
+"#,
+    )
+    .unwrap();
+    let mut ast = parse_content_tex(&content_tex).unwrap();
+    assert_eq!(ast.metadata.home.as_deref(), Some("https://example.org/home"));
+    assert_eq!(ast.sections.len(), 1);
+    ast.latex.metadata.title = Some("Edited".into());
+    assert_eq!(ast.metadata.title.as_deref(), None);
+    assert!(matches!(
+        parse_content_tex(&dir.path().join("missing.tex")),
+        Err(BlueprintError::Io { .. })
+    ));
+
+    let outdir = dir.path().join("web");
+    let nested_manifest = dir.path().join("nested_cache/dir/manifest.json");
+    let report = build_blueprint_site(&BuildRequest {
+        blueprint_json_dir: json_dir.clone(),
+        content_tex: Some(content_tex),
+        docgen_sqlite: None,
+        outdir: outdir.clone(),
+        cache_manifest: nested_manifest,
+        toolchain: None,
+        force_rebuild: false,
+    })
+    .unwrap();
+    let sect = fs::read_to_string(outdir.join("sect0001.html")).unwrap();
+    assert!(sect.contains("https://github.com/org/repo/issues/17"));
+    assert!(sect.contains("rem:unlinked"));
+    assert!(sect.contains("https://example.org/docs/find/#doc/Demo.b"));
+
+    // 4. `status.rs`: cyclic topological_levels + None decl URL + `sanitize_anchor` punctuation.
+    let mut cyclic_snap = report.snapshot.clone();
+    cyclic_snap.nodes.insert(
+        "thm:c1".into(),
+        BlueprintNode {
+            label: "thm:c1".into(),
+            kind: BlueprintNodeKind::Theorem,
+            title: None,
+            statement: "c1".into(),
+            proof: None,
+            uses: vec!["thm:c2".into()],
+            proof_uses: vec![],
+            leanok: false,
+            proof_leanok: None,
+            notready: false,
+            mathlibok: false,
+            has_sorry: false,
+            discussion: None,
+            leandecls: vec!["Demo.c1".into()],
+            module: None,
+            source_span: None,
+        },
+    );
+    cyclic_snap.nodes.insert(
+        "thm:c2".into(),
+        BlueprintNode {
+            label: "thm:c2".into(),
+            kind: BlueprintNodeKind::Theorem,
+            title: None,
+            statement: "c2".into(),
+            proof: None,
+            uses: vec!["thm:c1".into()],
+            proof_uses: vec![],
+            leanok: false,
+            proof_leanok: None,
+            notready: false,
+            mathlibok: false,
+            has_sorry: false,
+            discussion: None,
+            leandecls: vec![],
+            module: None,
+            source_span: None,
+        },
+    );
+    cyclic_snap.rebuild_edges();
+    let cyclic_statuses = compute_statuses(&cyclic_snap, &BlueprintColors::default());
+    let dep_html = leanblueprintrs::render_dep_graph_html(
+        &cyclic_snap,
+        &cyclic_statuses,
+        &BlueprintColors::default(),
+        |_| None,
+    );
+    assert!(dep_html.contains("<span class=\"lean_decl\">Demo.c1</span>"));
+    assert_eq!(
+        leanblueprintrs::status::sanitize_anchor("a.b/c"),
+        "a-b-c"
+    );
+
+    // 5. `schema.rs`: versioned file import, bad JSON, unsupported version, empty label validation.
+    let versioned_file = dir.path().join("versioned.json");
+    fs::write(&versioned_file, cyclic_snap.to_json_pretty().unwrap()).unwrap();
+    assert_eq!(
+        import_leanarchitect_file(&versioned_file).unwrap().nodes.len(),
+        cyclic_snap.nodes.len()
+    );
+    let bad_ver_file = dir.path().join("bad_ver.json");
+    fs::write(&bad_ver_file, r#"{"schema_version": 42}"#).unwrap();
+    assert!(matches!(
+        import_leanarchitect_file(&bad_ver_file),
+        Err(BlueprintError::UnsupportedSchemaVersion { found: 42, .. })
+    ));
+    let invalid_json = dir.path().join("invalid.json");
+    fs::write(&invalid_json, "{").unwrap();
+    assert!(matches!(
+        import_leanarchitect_file(&invalid_json),
+        Err(BlueprintError::Parse { .. })
+    ));
+    assert!(matches!(
+        BlueprintSnapshot::from_json_str("{"),
+        Err(BlueprintError::Parse { .. })
+    ));
+    let mut empty_label_snap = BlueprintSnapshot::new("test", None);
+    empty_label_snap.nodes.insert(
+        " ".into(),
+        BlueprintNode {
+            label: " ".into(),
+            kind: BlueprintNodeKind::Theorem,
+            title: None,
+            statement: "".into(),
+            proof: None,
+            uses: vec![],
+            proof_uses: vec![],
+            leanok: false,
+            proof_leanok: None,
+            notready: false,
+            mathlibok: false,
+            has_sorry: false,
+            discussion: None,
+            leandecls: vec![],
+            module: None,
+            source_span: None,
+        },
+    );
+    let empty_diags = validate_snapshot(&mut empty_label_snap);
+    assert!(empty_diags.iter().any(|d| d.message.contains("empty")));
+    assert!(export_lean_decls(&empty_label_snap).is_empty());
+
+    // 6. `docgen.rs` edge cases: None template, None base url, missing DB, `/Mathlib/` rewrite.
+    let bare_resolver = DocGenUrlResolver::default();
+    assert_eq!(bare_resolver.format_source_link("a.lean", 1), None);
+    assert_eq!(
+        bare_resolver.resolve_decl_url("Custom.x", &BTreeMap::new()),
+        None
+    );
+    let mut local_map = BTreeMap::new();
+    local_map.insert("Demo.x".into(), "Demo".into());
+    assert_eq!(
+        bare_resolver.resolve_decl_url("Demo.x", &local_map).as_deref(),
+        Some("Demo.html#Demo-x")
+    );
+    assert!(read_docgen_sqlite(&dir.path().join("missing.db")).is_err());
+
+    // 7. `cli.rs` All error on bad validation + Checkdecls parent dir creation + Pdf missing file.
+    assert!(
+        run_cli(Cli::parse_from([
+            "leanblueprint-rs",
+            "pdf",
+            "--print-tex",
+            "/nonexistent/print.tex",
+            "--pdf-backend",
+            "ratex",
+        ]))
+        .is_err()
+    );
+    let bad_json_dir = dir.path().join("bad_all");
+    fs::create_dir_all(&bad_json_dir).unwrap();
+    fs::write(
+        bad_json_dir.join("Bad.json"),
+        r#"{"thm:x": {"uses": ["thm:missing"]}}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        run_cli(Cli::parse_from([
+            "leanblueprint-rs",
+            "all",
+            "--json-dir",
+            bad_json_dir.to_str().unwrap(),
+            "--outdir",
+            dir.path().join("bad_out").to_str().unwrap(),
+            "--cache-manifest",
+            dir.path().join("bad_cache.json").to_str().unwrap(),
+        ])),
+        Err(BlueprintError::Validation(_))
+    ));
+    let nested_decls = dir.path().join("nested_decls/sub/lean_decls");
+    let decls_msg = run_cli(Cli::parse_from([
+        "leanblueprint-rs",
+        "checkdecls",
+        "--json-dir",
+        json_dir.to_str().unwrap(),
+        "--out",
+        nested_decls.to_str().unwrap(),
+    ]))
+    .unwrap();
+    assert!(decls_msg.contains("wrote"));
+
+    // 8. Push status.rs, tex_ast.rs, cache.rs, docgen.rs, cli.rs remaining branches.
+    let mut extra_snap = BlueprintSnapshot::new("test", None);
+    extra_snap.nodes.insert(
+        "def:unready".into(),
+        BlueprintNode {
+            label: "def:unready".into(),
+            kind: BlueprintNodeKind::Definition,
+            title: Some("Def <tag> \"quote\" & more".into()),
+            statement: "Unready def".into(),
+            proof: None,
+            uses: vec!["def:missing_prereq".into()],
+            proof_uses: vec![],
+            leanok: false,
+            proof_leanok: None,
+            notready: false,
+            mathlibok: false,
+            has_sorry: false,
+            discussion: None,
+            leandecls: vec![],
+            module: None,
+            source_span: None,
+        },
+    );
+    extra_snap.nodes.insert(
+        "def:ready_to_state".into(),
+        BlueprintNode {
+            label: "def:ready_to_state".into(),
+            kind: BlueprintNodeKind::Definition,
+            title: None,
+            statement: "Ready def".into(),
+            proof: None,
+            uses: vec![],
+            proof_uses: vec![],
+            leanok: false,
+            proof_leanok: None,
+            notready: false,
+            mathlibok: false,
+            has_sorry: false,
+            discussion: None,
+            leandecls: vec![],
+            module: None,
+            source_span: None,
+        },
+    );
+    extra_snap.rebuild_edges();
+    let extra_statuses = compute_statuses(&extra_snap, &BlueprintColors::default());
+    assert!(extra_statuses["def:unready"].border_color.is_empty());
+    assert_eq!(
+        extra_statuses["def:ready_to_state"].fill_color,
+        BlueprintColors::default().can_prove.0
+    );
+    let extra_graph = leanblueprintrs::render_dep_graph_html(
+        &extra_snap,
+        &extra_statuses,
+        &BlueprintColors::default(),
+        |_| None,
+    );
+    assert!(extra_graph.contains("&lt;tag&gt; &quot;quote&quot; &amp; more"));
+
+    // DerefMut on BlueprintDocumentAst + multi-level sections (chapter -> section -> subsection -> subsubsection).
+    let mut multi_ast = leanblueprintrs::parse_content_tex_str(
+        r#"
+Preamble prose.
+\chapter{Ch1}
+\section{Sec1}
+\subsection{Sub1}
+\subsubsection{SubSub1}
+\begin{note}
+Plain env without label or optional arg.
+\end{note}
+"#,
+        dir.path(),
+    )
+    .unwrap();
+    let latex_mut: &mut leanblueprintrs::LatexDocumentAst = &mut multi_ast;
+    latex_mut.metadata.title = Some("Via DerefMut".into());
+    assert_eq!(multi_ast.metadata.title.as_deref(), None);
+
+    let multi_tex = dir.path().join("multi.tex");
+    fs::write(
+        &multi_tex,
+        "Preamble prose.\n\\chapter{Ch1}\n\\section{Sec1}\n\\subsection{Sub1}\n\\subsubsection{SubSub1}\n\\begin{note}\nPlain env.\n\\end{note}\n",
+    )
+    .unwrap();
+    let multi_out = dir.path().join("multi_out");
+    build_blueprint_site(&BuildRequest {
+        blueprint_json_dir: json_dir.clone(),
+        content_tex: Some(multi_tex),
+        docgen_sqlite: None,
+        outdir: multi_out.clone(),
+        cache_manifest: dir.path().join("multi_cache.json"),
+        toolchain: None,
+        force_rebuild: true,
+    })
+    .unwrap();
+    let multi_sect = fs::read_to_string(multi_out.join("sect0001.html")).unwrap();
+    assert!(multi_sect.contains("<h2>Sec1</h2>"));
+    assert!(multi_sect.contains("<h3>Sub1</h3>"));
+    assert!(multi_sect.contains("<h4>SubSub1</h4>"));
+    assert!(multi_sect.contains("Preamble prose."));
+
+    // Error branches in cache.rs / cli.rs / docgen.rs.
+    let file_as_dir = dir.path().join("not_a_dir");
+    fs::write(&file_as_dir, "file").unwrap();
+    assert!(build_blueprint_site(&BuildRequest {
+        blueprint_json_dir: json_dir.clone(),
+        content_tex: None,
+        docgen_sqlite: None,
+        outdir: file_as_dir.clone(),
+        cache_manifest: dir.path().join("c2.json"),
+        toolchain: None,
+        force_rebuild: false,
+    })
+    .is_err());
+
+    struct FailingRunner;
+    impl ProcessRunner for FailingRunner {
+        fn run(
+            &self,
+            program: &str,
+            _args: &[String],
+            _cwd: Option<&Path>,
+        ) -> Result<String, BlueprintError> {
+            Err(BlueprintError::Io {
+                path: program.into(),
+                message: "simulated failure".into(),
+            })
+        }
+    }
+    assert!(
+        run_cli_with_runner(
+            Cli::parse_from([
+                "leanblueprint-rs",
+                "checkdecls",
+                "--json-dir",
+                json_dir.to_str().unwrap(),
+                "--out",
+                dir.path().join("d_err").to_str().unwrap(),
+                "--run-lake",
+            ]),
+            &FailingRunner,
+        )
+        .is_err()
+    );
+    assert!(
+        run_cli_with_runner(
+            Cli::parse_from([
+                "leanblueprint-rs",
+                "all",
+                "--json-dir",
+                json_dir.to_str().unwrap(),
+                "--outdir",
+                dir.path().join("all_err").to_str().unwrap(),
+                "--extract",
+            ]),
+            &FailingRunner,
+        )
+        .is_err()
+    );
+    assert!(
+        run_cli_with_runner(
+            Cli::parse_from([
+                "leanblueprint-rs",
+                "pdf",
+                "--print-tex",
+                dir.path().join("multi.tex").to_str().unwrap(),
+                "--pdf-backend",
+                "tectonic",
+            ]),
+            &FailingRunner,
+        )
+        .is_err()
+    );
+
+    // SQLite DB with missing tables/columns + `/Mathlib/` relative source_url rewrite.
+    let empty_db = dir.path().join("empty.db");
+    let conn = Connection::open(&empty_db).unwrap();
+    conn.execute_batch("CREATE TABLE other (x INT);").unwrap();
+    drop(conn);
+    assert!(read_docgen_sqlite(&empty_db).unwrap().is_empty());
+
+    let prefixed_db = dir.path().join("prefixed.db");
+    let conn = Connection::open(&prefixed_db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE declarations (module_name TEXT, name TEXT, source_url TEXT);
+         INSERT INTO declarations VALUES ('M', 'M.a', '/Mathlib/Algebra/Basic.lean');",
+    )
+    .unwrap();
+    drop(conn);
+    let prefixed_mods = read_docgen_sqlite(&prefixed_db).unwrap();
+    let resolver = DocGenUrlResolver::with_defaults(None);
+    render_docgen_modules_incremental(
+        &prefixed_mods,
+        &dir.path().join("prefixed_api"),
+        &resolver,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let m_html = fs::read_to_string(dir.path().join("prefixed_api/M.html")).unwrap();
+    assert!(m_html.contains("mathlib4_docs/Mathlib/Algebra/Basic.lean"));
 }

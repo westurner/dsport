@@ -32,6 +32,7 @@ exclude = [
     "src/ai-sandbox",
     "src/ai-sandbox-review",
     "src/mxc",
+    "src/tectonic",
     "tests",
 ]
 

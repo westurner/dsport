@@ -594,3 +594,95 @@ pub fn validate_snapshot(snapshot: &mut BlueprintSnapshot) -> Vec<BlueprintDiagn
     snapshot.diagnostics = diags.clone();
     diags
 }
+
+/// Elaborated Lean declaration semantics returned by an optional `$/lean/rpc/*`
+/// probe, kept separate from `:blueprintJson` until verified field-for-field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RpcDeclarationSemantics {
+    pub decl_name: String,
+    pub has_sorry: bool,
+    pub used_constants: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RpcParityReport {
+    pub checked_nodes: usize,
+    pub mismatches: Vec<String>,
+}
+
+impl RpcParityReport {
+    pub fn is_exact_parity(&self) -> bool {
+        self.mismatches.is_empty()
+    }
+}
+
+/// Compare `$/lean/rpc/*` declaration semantics field-for-field against an
+/// authoritative LeanArchitect `:blueprintJson` snapshot.
+pub fn compare_rpc_with_blueprint_snapshot(
+    snapshot: &BlueprintSnapshot,
+    rpc_decls: &[RpcDeclarationSemantics],
+) -> RpcParityReport {
+    let rpc_by_name: BTreeMap<&str, &RpcDeclarationSemantics> = rpc_decls
+        .iter()
+        .map(|item| (item.decl_name.as_str(), item))
+        .collect();
+    let decl_to_label: BTreeMap<&str, &str> = snapshot
+        .nodes
+        .iter()
+        .flat_map(|(label, node)| {
+            node.leandecls
+                .iter()
+                .map(move |decl| (decl.as_str(), label.as_str()))
+        })
+        .collect();
+
+    let mut checked_nodes = 0usize;
+    let mut mismatches = Vec::new();
+    for (label, node) in &snapshot.nodes {
+        if node.leandecls.is_empty() {
+            continue;
+        }
+        let mut matched_any = false;
+        let mut rpc_has_sorry = false;
+        let mut rpc_dep_labels = BTreeSet::new();
+        for decl in &node.leandecls {
+            if let Some(rpc) = rpc_by_name.get(decl.as_str()) {
+                matched_any = true;
+                rpc_has_sorry |= rpc.has_sorry;
+                for constant in &rpc.used_constants {
+                    if let Some(&dep_label) = decl_to_label.get(constant.as_str())
+                        && dep_label != label
+                    {
+                        rpc_dep_labels.insert(dep_label.to_string());
+                    }
+                }
+            }
+        }
+        if !matched_any {
+            continue;
+        }
+        checked_nodes += 1;
+        if node.has_sorry != rpc_has_sorry {
+            mismatches.push(format!(
+                "{label}: has_sorry mismatch (blueprintJson={}, rpc={rpc_has_sorry})",
+                node.has_sorry
+            ));
+        }
+        let json_deps: BTreeSet<String> = node
+            .uses
+            .iter()
+            .chain(&node.proof_uses)
+            .cloned()
+            .collect();
+        if json_deps != rpc_dep_labels {
+            mismatches.push(format!(
+                "{label}: dependency mismatch (blueprintJson={json_deps:?}, rpc={rpc_dep_labels:?})"
+            ));
+        }
+    }
+
+    RpcParityReport {
+        checked_nodes,
+        mismatches,
+    }
+}

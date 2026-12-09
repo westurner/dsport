@@ -2016,6 +2016,109 @@ impl LspSnapshotProvider {
         Ok(snapshot)
     }
 
+    /// Opt-in `$/lean/rpc/*` probe to inspect elaborated Lean declaration
+    /// semantics (`has_sorry`, `used_constants`). Returns `Ok(None)` when the
+    /// language server does not expose `$/lean/rpc/connect`.
+    pub fn probe_lean_rpc(
+        &self,
+        source_path: &Path,
+        declarations: &[String],
+    ) -> Result<Option<Vec<leanblueprintrs::RpcDeclarationSemantics>>, AnalysisError> {
+        if self.config.language != SourceLanguage::Lean {
+            return Err(AnalysisError::InvalidRequest(
+                "probe_lean_rpc requires a Lean LSP provider".into(),
+            ));
+        }
+        let canonical = source_path.canonicalize().map_err(|e| AnalysisError::Io {
+            path: source_path.display().to_string(),
+            message: e.to_string(),
+        })?;
+        let workspace_root =
+            self.config
+                .workspace_root
+                .canonicalize()
+                .map_err(|e| AnalysisError::Io {
+                    path: self.config.workspace_root.display().to_string(),
+                    message: e.to_string(),
+                })?;
+        if !canonical.starts_with(&workspace_root) {
+            return Err(AnalysisError::InvalidRequest(format!(
+                "LSP source file {} is outside workspace root {}",
+                canonical.display(),
+                workspace_root.display()
+            )));
+        }
+        let uri = file_uri(&canonical)?;
+        let mut guard = self.process.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.is_none() {
+            *guard = Some(LspProcess::start(self.config.clone(), self.execution.clone())?);
+        }
+        let process = guard.as_mut().expect("LSP process initialized");
+        let text = std::fs::read_to_string(&canonical).map_err(|e| AnalysisError::Io {
+            path: canonical.display().to_string(),
+            message: e.to_string(),
+        })?;
+        process.notify(
+            "textDocument/didOpen",
+            json!({
+                "textDocument": {"uri": uri, "languageId": "lean4", "version": 1, "text": text}
+            }),
+        )?;
+        process.wait_for_document_ready(&uri)?;
+        let connect = match process.request("$/lean/rpc/connect", json!({ "uri": uri })) {
+            Ok(val) => val,
+            Err(_) => {
+                let _ = process.notify("textDocument/didClose", json!({"textDocument": {"uri": uri}}));
+                return Ok(None);
+            }
+        };
+        let Some(session_id) = connect.get("sessionId").and_then(Value::as_str) else {
+            let _ = process.notify("textDocument/didClose", json!({"textDocument": {"uri": uri}}));
+            return Ok(None);
+        };
+        let call_result = process.request(
+            "$/lean/rpc/call",
+            json!({
+                "sessionId": session_id,
+                "method": "Lean.Blueprint.getDeclarations",
+                "params": { "uri": uri, "declarations": declarations }
+            }),
+        );
+        let _ = process.notify("textDocument/didClose", json!({"textDocument": {"uri": uri}}));
+        let Ok(value) = call_result else {
+            return Ok(None);
+        };
+        let Some(items) = value.as_array() else {
+            return Ok(None);
+        };
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(decl_name) = item.get("declName").and_then(Value::as_str) else {
+                continue;
+            };
+            let has_sorry = item
+                .get("hasSorry")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let used_constants = item
+                .get("usedConstants")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.push(leanblueprintrs::RpcDeclarationSemantics {
+                decl_name: decl_name.to_string(),
+                has_sorry,
+                used_constants,
+            });
+        }
+        Ok(Some(out))
+    }
+
     fn analyze_file(
         &self,
         process: &mut dyn SourceLspClient,
@@ -3059,6 +3162,39 @@ mod tests {
             immediate.notification_processing_state(&other_uri_msg, "file:///other.lean"),
             None
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lean_rpc_probe_decodes_semantics_and_handles_unsupported_servers() {
+        let workspace = TempDir::new().unwrap();
+        let source = workspace.path().join("Demo.lean");
+        std::fs::write(&source, "theorem Demo.add_zero : True := trivial\n").unwrap();
+
+        let mut rpc_cfg = fake_server_config(workspace.path(), "lean-rpc");
+        rpc_cfg.language = SourceLanguage::Lean;
+        let rpc_provider = LspSnapshotProvider::new(rpc_cfg);
+        let probed = rpc_provider
+            .probe_lean_rpc(&source, &["Demo.add_zero".into()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(probed.len(), 1);
+        assert_eq!(probed[0].decl_name, "Demo.add_zero");
+        assert!(!probed[0].has_sorry);
+        assert_eq!(probed[0].used_constants, vec!["Demo.base"]);
+
+        let mut unsupported_cfg = fake_server_config(workspace.path(), "lean-rpc-unsupported");
+        unsupported_cfg.language = SourceLanguage::Lean;
+        let unsupported_provider = LspSnapshotProvider::new(unsupported_cfg);
+        assert_eq!(
+            unsupported_provider
+                .probe_lean_rpc(&source, &["Demo.add_zero".into()])
+                .unwrap(),
+            None
+        );
+
+        let rust_provider = LspSnapshotProvider::new(fake_server_config(workspace.path(), "symbols"));
+        assert!(rust_provider.probe_lean_rpc(&source, &[]).is_err());
     }
 
     #[cfg(unix)]

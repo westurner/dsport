@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 
 use rayon::prelude::*;
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use crate::schema::BlueprintError;
@@ -104,10 +104,11 @@ impl DocGenUrlResolver {
 /// `name_info`) and minimal fixture schemas with `(name, doc)` /
 /// `(module_name, name, kind, doc, signature)`.
 pub fn read_docgen_sqlite(db_path: &Path) -> Result<BTreeMap<String, DocGenModule>, BlueprintError> {
-    let conn = Connection::open(db_path).map_err(|e| BlueprintError::Io {
-        path: db_path.display().to_string(),
-        message: e.to_string(),
-    })?;
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| BlueprintError::Io {
+            path: db_path.display().to_string(),
+            message: e.to_string(),
+        })?;
 
     let mut modules: BTreeMap<String, DocGenModule> = BTreeMap::new();
 

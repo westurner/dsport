@@ -5,9 +5,76 @@ use std::process::Command;
 
 use clap::{Parser, Subcommand};
 
+pub use docutilsrs::pdf::{
+    PdfBackend, RatexPreflightReport, TexProcessRunner,
+    preflight_tex_for_ratex as preflight_print_tex_for_ratex,
+};
+
 use crate::cache::{BuildRequest, build_blueprint_site};
 use crate::schema::{BlueprintError, Severity, import_leanarchitect_dir, validate_snapshot};
 use crate::status::export_lean_decls;
+
+pub trait ProcessRunner {
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        cwd: Option<&Path>,
+    ) -> Result<String, BlueprintError>;
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemProcessRunner;
+
+impl ProcessRunner for SystemProcessRunner {
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        cwd: Option<&Path>,
+    ) -> Result<String, BlueprintError> {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        if let Some(dir) = cwd {
+            cmd.current_dir(dir);
+        }
+        let output = cmd.output().map_err(|e| BlueprintError::Io {
+            path: cwd
+                .unwrap_or_else(|| Path::new(program))
+                .display()
+                .to_string(),
+            message: format!("failed to run {program}: {e}"),
+        })?;
+        if !output.status.success() {
+            return Err(BlueprintError::Io {
+                path: cwd
+                    .unwrap_or_else(|| Path::new(program))
+                    .display()
+                    .to_string(),
+                message: String::from_utf8_lossy(&output.stderr).into_owned(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+}
+
+struct TexRunnerAdapter<'a>(&'a dyn ProcessRunner);
+
+impl TexProcessRunner for TexRunnerAdapter<'_> {
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        cwd: Option<&Path>,
+    ) -> Result<String, docutilsrs::pdf::PdfError> {
+        self.0
+            .run(program, args, cwd)
+            .map_err(|e| docutilsrs::pdf::PdfError {
+                path: program.to_string(),
+                message: e.to_string(),
+            })
+    }
+}
 
 #[derive(Debug, Parser)]
 #[command(name = "leanblueprint-rs", about = "Lean 4 blueprint builder in Rust")]
@@ -54,12 +121,14 @@ pub enum Commands {
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
-    /// Build PDF via `latexmk` (TeX Live default; Ratex spike deferred).
+    /// Build PDF via `latexmk` (TeX Live default), `ratex`, or `tectonic`.
     Pdf {
         #[arg(long, default_value = "blueprint/src/print.tex")]
         print_tex: PathBuf,
         #[arg(long, default_value = "blueprint/print")]
         outdir: PathBuf,
+        #[arg(long, value_enum, default_value_t = PdfBackend::Latexmk)]
+        pdf_backend: PdfBackend,
     },
     /// Run validate + web (and optional extract).
     All {
@@ -81,8 +150,14 @@ pub enum Commands {
 }
 
 pub fn run_cli(cli: Cli) -> Result<String, BlueprintError> {
+    run_cli_with_runner(cli, &SystemProcessRunner)
+}
+
+pub fn run_cli_with_runner(cli: Cli, runner: &dyn ProcessRunner) -> Result<String, BlueprintError> {
     match cli.command {
-        Commands::Extract { project } => run_lake(&project, &["build", ":blueprintJson"]),
+        Commands::Extract { project } => {
+            runner.run("lake", &["build".into(), ":blueprintJson".into()], Some(&project))
+        }
         Commands::Validate { json_dir } => {
             let mut snapshot = import_leanarchitect_dir(&json_dir, None)?;
             let diags = validate_snapshot(&mut snapshot);
@@ -145,7 +220,7 @@ pub fn run_cli(cli: Cli) -> Result<String, BlueprintError> {
                 message: e.to_string(),
             })?;
             if invoke_lake {
-                run_lake(&project, &["exe", "checkdecls"])?;
+                runner.run("lake", &["exe".into(), "checkdecls".into()], Some(&project))?;
             }
             Ok(format!(
                 "wrote {} declarations to {}",
@@ -153,7 +228,23 @@ pub fn run_cli(cli: Cli) -> Result<String, BlueprintError> {
                 out.display()
             ))
         }
-        Commands::Pdf { print_tex, outdir } => run_latexmk(&print_tex, &outdir),
+        Commands::Pdf {
+            print_tex,
+            outdir,
+            pdf_backend,
+        } => {
+            let adapter = TexRunnerAdapter(runner);
+            docutilsrs::pdf::compile_tex_to_pdf_with_runner(
+                &print_tex,
+                &outdir,
+                pdf_backend,
+                &adapter,
+            )
+            .map_err(|e| BlueprintError::Io {
+                path: e.path,
+                message: e.message,
+            })
+        }
         Commands::All {
             project,
             json_dir,
@@ -164,7 +255,7 @@ pub fn run_cli(cli: Cli) -> Result<String, BlueprintError> {
             extract,
         } => {
             if extract {
-                run_lake(&project, &["build", ":blueprintJson"])?;
+                runner.run("lake", &["build".into(), ":blueprintJson".into()], Some(&project))?;
             }
             let report = build_blueprint_site(&BuildRequest {
                 blueprint_json_dir: json_dir,
@@ -190,41 +281,4 @@ pub fn run_cli(cli: Cli) -> Result<String, BlueprintError> {
             ))
         }
     }
-}
-
-fn run_lake(project: &Path, args: &[&str]) -> Result<String, BlueprintError> {
-    let output = Command::new("lake")
-        .args(args)
-        .current_dir(project)
-        .output()
-        .map_err(|e| BlueprintError::Io {
-            path: project.display().to_string(),
-            message: format!("failed to run lake: {e}"),
-        })?;
-    if !output.status.success() {
-        return Err(BlueprintError::Io {
-            path: project.display().to_string(),
-            message: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn run_latexmk(print_tex: &Path, outdir: &Path) -> Result<String, BlueprintError> {
-    let output = Command::new("latexmk")
-        .arg("-xelatex")
-        .arg(format!("-outdir={}", outdir.display()))
-        .arg(print_tex)
-        .output()
-        .map_err(|e| BlueprintError::Io {
-            path: print_tex.display().to_string(),
-            message: format!("failed to run latexmk: {e}"),
-        })?;
-    if !output.status.success() {
-        return Err(BlueprintError::Io {
-            path: print_tex.display().to_string(),
-            message: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
-    }
-    Ok(format!("built PDF in {}", outdir.display()))
 }

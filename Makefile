@@ -839,9 +839,11 @@ MANPAGE_DOCS_DIRS := \
 	src/rdfhdt/docs \
 	src/sustainablefactory/src/transform_md/docs
 
-.PHONY: manpages
+.PHONY: manpages manpagesls
 manpages:
 	@for dir in $(MANPAGE_DOCS_DIRS); do \
 		$(MAKE) -C "$$dir" html man; \
-		ls -al "$$dir/_build/man/"; \
 	done
+
+manpagesls:
+	ls -al $(addsuffix /_build/man/*,$(MANPAGE_DOCS_DIRS))

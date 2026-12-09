@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::signature::{
     declaration_source_line, function_parameter_range, last_top_level_word, matching_delimiter,
-    parameter_name, split_parameters, template_parameter_name,
+    parameter_name, split_parameters, strip_trailing_cpp_attributes, template_parameter_name,
 };
 use super::{DeclarationOrigin, Domain, ObjectEntry, XrefTarget, duplicate_declaration_warning};
 use crate::environment::BuildEnvironment;
@@ -129,13 +129,14 @@ impl CPPDomain {
             let line =
                 declaration_source_line(source, sig_text, *occurrence).or(tree.node(id).line);
             *occurrence += 1;
+            let name_declaration = strip_trailing_cpp_attributes(declaration);
             let name = if objtype == "function" {
                 cpp_function_declaration_name(declaration)
-            } else if declaration.trim_start().starts_with("template") {
-                last_top_level_word(declaration).map(str::to_string)
+            } else if name_declaration.trim_start().starts_with("template") {
+                last_top_level_word(name_declaration).map(str::to_string)
             } else {
-                parameter_name(declaration)
-                    .or_else(|| last_top_level_word(declaration))
+                parameter_name(name_declaration)
+                    .or_else(|| last_top_level_word(name_declaration))
                     .map(str::to_string)
             };
             let Some(name) = name else {

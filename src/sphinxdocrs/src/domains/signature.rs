@@ -291,6 +291,23 @@ pub(crate) fn strip_initializer(parameter: &str) -> &str {
     top_level_declaration_prefix(strip_default_value(parameter))
 }
 
+pub(crate) fn strip_trailing_cpp_attributes(declaration: &str) -> &str {
+    let mut declaration = strip_initializer(declaration).trim_end();
+    loop {
+        let last = declaration.len().checked_sub(1);
+        let attribute_start = declaration.char_indices().find_map(|(start, character)| {
+            (character == '['
+                && declaration[start..].starts_with("[[")
+                && matching_delimiter(declaration, start, '[', ']') == last)
+                .then_some(start)
+        });
+        let Some(attribute_start) = attribute_start else {
+            return declaration;
+        };
+        declaration = declaration[..attribute_start].trim_end();
+    }
+}
+
 fn is_assignment_equal(source: &str, index: usize) -> bool {
     let before = source[..index].chars().next_back();
     let after = source[index + 1..].chars().next();

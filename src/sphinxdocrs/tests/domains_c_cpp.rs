@@ -576,6 +576,53 @@ fn cpp_declarator_attribute_positions_keep_member_ids() {
 }
 
 #[test]
+fn cpp_scope_and_enumerator_attributes_keep_xref_targets() {
+    let source = "\
+.. cpp:class:: [[attr1]] [[attr2]] AttributedClass
+
+.. cpp:union:: [[attr1]] [[attr2]] AttributedUnion
+
+.. cpp:enum:: [[attr1]] [[attr2]] AttributedEnum
+
+   .. cpp:enumerator:: Item [[attr1]] [[attr2]]
+
+   .. cpp:enumerator:: ItemWithValue [[attr1]] [[attr2]] = 42
+
+References: :cpp:class:`AttributedClass`, :cpp:union:`AttributedUnion`,
+:cpp:enum:`AttributedEnum`, :cpp:enumerator:`AttributedEnum::Item`, and
+:cpp:enumerator:`AttributedEnum::ItemWithValue`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    for (objtype, name) in [
+        ("class", "AttributedClass"),
+        ("union", "AttributedUnion"),
+        ("enum", "AttributedEnum"),
+        ("enumerator", "AttributedEnum::Item"),
+        ("enumerator", "AttributedEnum::ItemWithValue"),
+    ] {
+        assert!(
+            env.cpp_domain
+                .objects
+                .contains_key(&(objtype.into(), name.into())),
+            "missing {objtype} {name}: {:?}",
+            env.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+
+    let mut tree = env.get_doctree("index").unwrap();
+    env.resolve_xref_nodes(&mut tree, "index");
+    let unresolved = unresolved_xrefs(&tree);
+    assert!(
+        unresolved.is_empty(),
+        "{unresolved:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn c_macro_definition_table_registers_fixed_and_variadic_names() {
     let definitions = [
         "M0",

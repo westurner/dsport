@@ -7478,7 +7478,7 @@ fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> O
             None,
         )
     };
-    if name.contains("operator") {
+    if is_function && name.contains("operator") {
         return None;
     }
     let requirement = match (leading_constraint, trailing_constraint) {

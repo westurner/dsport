@@ -1037,8 +1037,7 @@ increment/decrement, calls/subscripts/member access, `sizeof`/`alignof`/
 initializer-list forms, `typeid`, assignments, comma expressions, conditional
 expressions, and the fixture's pack-expansion call. The upstream AST
 stringification/display checks, fold-expression v3/v4 IDs, nested template
-expression IDs such as `A<1>::value`, and operator-call-expression ID cases
-remain open.
+expression IDs such as `A<1>::value` remain open.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.
@@ -1209,7 +1208,7 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 
 **Verification (2026-12-09):** `cargo test -p sphinxdocrs --lib` passes all
 1,256 library tests, and `cargo test -p sphinxdocrs --test domains_c_cpp`
-passes all 105 native C/C++ integration tests. A prior full
+passes all 106 native C/C++ integration tests. A prior full
 `cargo test -p sphinxdocrs` run passed 1,255 library tests and all then-current
 package targets. `cargo test -p docutilsrs` passes all library and integration
 targets, including 70 library tests and 88 parser integration tests.
@@ -1279,8 +1278,11 @@ alternative, unary, postfix, cast, call, and member-access forms, and verifies
 declared identifiers link in both domains.
 `cpp_unicode_character_literal_template_bound_uses_encoded_expression_id`
 guards a UTF-8-prefixed universal-character escape through the full C++
-declaration-to-ID path. The expression-v2 unit table also checks operator-call
-and nested-subscript encodings.
+declaration-to-ID path. The
+`cpp_template_operator_call_expression_id_matches_upstream` regression ports
+the upstream `operator()()` v2 ID case through C++ declaration parsing; the
+expression-v2 unit table also checks its templated call form and nested
+subscript encoding.
 
 **Upstream test map:** for C, port the `test_domain_c_ast_*` groups and
 `test_domain_c_build_*`/`test_domain_c_parse_*` cases in
@@ -1309,8 +1311,7 @@ unary forms, calls/subscripts/member access, allocation/deallocation and
 initializer lists, casts, `sizeof`/`alignof`/`noexcept`/`typeid`, assignments,
 comma, conditional, and selected pack expressions. Structural AST/display
 parity, fold-expression v3/v4 IDs, nested-template-expression IDs,
-operator-call-expression coverage, and the remaining C expression matrix
-remain open.
+and the remaining C expression matrix remain open.
 The native flat-map equivalent of the merge portion of
 `test_domain_cpp_normalize_unspecialized_template_args` is covered; the
 upstream hierarchical symbol-tree dump and full environment merge lifecycle

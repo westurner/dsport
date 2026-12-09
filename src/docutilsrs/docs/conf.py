@@ -31,3 +31,13 @@ source_suffix = {
 
 html_theme = 'alabaster'
 html_static_path = ['_static']
+
+man_pages = [
+    ('cli', 'docutilsrs-cli', 'Docutilsrs command-line tools', [author], 1),
+    ('cli', 'rst2html5-rs', 'Convert reStructuredText to HTML5', [author], 1),
+    ('cli', 'rst2latex-rs', 'Convert reStructuredText to LaTeX', [author], 1),
+    ('cli', 'rst2man-rs', 'Convert reStructuredText to man pages', [author], 1),
+    ('cli', 'rst2odt-rs', 'Convert reStructuredText to OpenDocument Text', [author], 1),
+    ('cli', 'rst2pseudoxml-rs', 'Convert reStructuredText to pseudo-XML', [author], 1),
+]
+

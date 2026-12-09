@@ -1,9 +1,10 @@
 # Docutilsrs CLI Reference
 
-Build these docs with the `sphinxdocrs` Makefile builder:
+Build HTML or manpages with the `sphinxdocrs` Makefile builder:
 
 ```console
 make -C src/docutilsrs/docs html
+make -C src/docutilsrs/docs man
 ```
 
 ## Binaries
@@ -29,7 +30,12 @@ make -C src/docutilsrs/docs html
 
 | Option | Applies to | Description |
 | --- | --- | --- |
-| `-v, --verbose`, `-q, --quiet` | Native tools | Control diagnostic verbosity |
+| `-v, --verbose`, `-q, --quiet`, `-V` | Native tools | Control diagnostic verbosity and print version |
 | `--py [PYTHON_BIN_PATH]` | Native tools | Delegate execution to Python Docutils |
 | `--generate-completion <SHELL>` | Native tools | Emit shell completion script |
-| `--input-encoding`, `--output-encoding`, `--halt`, `--report`, `--config`, `--no-doc-title` | Native tools | Standard Docutils common and writer options |
+| `--input-encoding`, `--output-encoding`, `--error-encoding`, `--halt`, `--report`, `--exit-status`, `--strict`, `--config`, `--output`, `--output-path`, `--title`, `--language`, `--smart-quotes`, `--syntax-highlight`, `--no-doc-title`, `--no-doc-info`, `--no-raw`, `--no-file-insertion`, `--strip-comments`, `--tab-width` | Common (`rst2*-rs`) | Standard Docutils parser, validation, and output options |
+| `--attribution`, `--cloak-email-addresses`, `--compact-lists` / `--no-compact-lists`, `--compact-field-lists` / `--no-compact-field-lists`, `--embed-stylesheet`, `--link-stylesheet`, `--footnote-references`, `--image-loading`, `--initial-header-level`, `--math-output`, `--section-self-link` / `--no-section-self-link`, `--stylesheet`, `--stylesheet-dirs`, `--stylesheet-path`, `--table-style`, `--template`, `--xml-declaration` / `--no-xml-declaration` | `rst2html5-rs` | HTML5 writer options |
+| `--documentclass`, `--documentoptions`, `--docutils-footnotes`, `--latex-footnotes`, `--latex-preamble`, `--use-bibtex`, `--use-latex-citations`, `--use-latex-docinfo`, `--use-latex-toc`, `--use-latex-abstract`, `--use-part-section`, `--font-encoding`, `--hyperlink-color`, `--hyperref-options`, `--literal-block-env`, `--compound-enumerators` / `--no-compound-enumerators`, `--stylesheet`, `--stylesheet-path`, `--template` | `rst2latex-rs` | LaTeX writer options |
+| `--macro-references`, `--text-references` | `rst2man-rs` | Man-page reference rendering options |
+| `--detailed` | `rst2pseudoxml-rs` | Emit detailed attribute trees in pseudo-XML |
+| `--add-syntax-highlighting` | `rst2odt-rs` | Enable syntax highlighting in ODT output |

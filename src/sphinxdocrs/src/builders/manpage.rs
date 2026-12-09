@@ -48,16 +48,21 @@ impl ManpageBuilder {
                 .get(1)
                 .and_then(ConfigVal::as_str)
                 .ok_or_else(|| BuildError::Other("man_pages entry has no command name".into()))?;
-            let section = fields
-                .get(4)
-                .and_then(ConfigVal::as_str)
-                .ok_or_else(|| BuildError::Other("man_pages entry has no section".into()))?;
-            if !outputs.insert((name.to_owned(), section.to_owned())) {
+            let section = match fields.get(4) {
+                Some(ConfigVal::Str(s)) if !s.is_empty() => s.clone(),
+                Some(ConfigVal::Int(n)) => n.to_string(),
+                _ => {
+                    return Err(BuildError::Other(
+                        "man_pages entry has no section".into(),
+                    ));
+                }
+            };
+            if !outputs.insert((name.to_owned(), section.clone())) {
                 return Err(BuildError::Other(format!(
                     "duplicate man page output: {name}.{section}"
                 )));
             }
-            pages.push((docname.to_owned(), name.to_owned(), section.to_owned()));
+            pages.push((docname.to_owned(), name.to_owned(), section));
         }
         Ok(Some(pages))
     }
@@ -196,6 +201,24 @@ mod tests {
                 .unwrap()
                 .len(),
             1
+        );
+
+        let int_section_entry = ConfigVal::List(vec![
+            ConfigVal::Str("cli".into()),
+            ConfigVal::Str("tool-int".into()),
+            ConfigVal::Str("A command".into()),
+            ConfigVal::List(vec![ConfigVal::Str("Author".into())]),
+            ConfigVal::Int(1),
+        ]);
+        let env_int = crate::environment::BuildEnvironment::new(
+            man_pages_config(vec![int_section_entry]),
+            project.clone(),
+            src.path(),
+            out.path(),
+        );
+        assert_eq!(
+            ManpageBuilder::configured_pages(&env_int).unwrap().unwrap(),
+            vec![("cli".into(), "tool-int".into(), "1".into())]
         );
 
         let duplicate = crate::environment::BuildEnvironment::new(

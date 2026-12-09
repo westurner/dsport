@@ -38,3 +38,12 @@ exclude_patterns = ['_build', 'lsp-rust-report', 'Thumbs.db', '.DS_Store']
 html_theme = 'alabaster'
 html_static_path = ['_static']
 
+man_pages = [
+    ('cli', 'sphinxdocrs-cli', 'Sphinxdocrs command-line tools', [author], 1),
+    ('cli', 'sphinx-build-rs', 'Sphinx documentation builder', [author], 1),
+    ('cli', 'sphinx-outline-rs', 'Sphinx graph outline and index search tool', [author], 1),
+    ('cli', 'sphinxgrep', 'Conf-aware Sphinx search runner', [author], 1),
+    ('cli', 'sg', 'Short alias for sphinxgrep', [author], 1),
+]
+
+

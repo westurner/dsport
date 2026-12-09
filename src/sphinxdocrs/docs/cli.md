@@ -1,9 +1,10 @@
 # Sphinxdocrs CLI Reference
 
-Build these docs with the `sphinxdocrs` Makefile builder:
+Build HTML or manpages with the `sphinxdocrs` Makefile builder:
 
 ```console
 make -C src/sphinxdocrs/docs html
+make -C src/sphinxdocrs/docs man
 ```
 
 ## Overview
@@ -36,7 +37,7 @@ sphinx-build-rs diff [SOURCE_DIR] [OPTIONS]
 | `-a, --write-all`, `-E, --fresh-env` | Rebuild every document or discard cached environment |
 | `-d, --doctree-dir <DIR>`, `-c, --conf-dir <DIR>`, `-C, --isolated` | Override doctrees directory, `conf.py` directory, or disable config |
 | `-D <k=v>`, `-A <k=v>`, `-t, --tag <TAG>`, `-n, --nitpicky` | Config/HTML overrides, build tags, and nitpicky warnings |
-| `-v`, `-q`, `-Q, --silent`, `-w, --warning-file <FILE>`, `-W` | Verbosity, quiet modes, warning log file, and warnings-as-errors |
+| `-v`, `-q`, `-Q, --silent`, `-w, --warning-file <FILE>`, `-W`, `-k, --keep-going`, `-T`, `-P`, `--color`, `--no-color` | Verbosity, quiet modes, warning log file, warnings-as-errors, keep-going, tracebacks, pdb, and color output |
 | `--stat`, `--diff`, `--diff-output <FILE>` | Capture before/after build diffstat and unified diff (`.sphinxdocrs-last.diff`) |
 | `--scan-requirements` | Inspect `conf.py` for required packages and exit |
 | `--error-db <SQLITE_FILE>` | Persist diagnostics into SQLite (`sqlite-error-db` feature) |
@@ -169,3 +170,9 @@ Options: `-i, --interactive`, `--format <auto|text|json|sqlite>`, `-d, --db <PAT
 Inspect source-documentation parity manifests, run contract/mapping checks,
 launch an embedded stdio LSP server (`--lsp-stdio <python|rust|lean>`), or
 generate API/test comparison reports (`--compare-tests`, `--report-out`, `--json-out`).
+
+Key options: `--manifest <PATH>`, `--run-contract-tests`, `--run-parity`,
+`--audit-mappings`, `--live`, `--live-language <LANG>`, `--live-server <EXE>`,
+`--live-arg <ARG>`, `--source <PATH>`, `--trusted-local`, `--live-fake`,
+`--lsp-stdio <python|rust|lean>`, `--compare-tests`, `--report-out <PATH>`,
+`--json-out <PATH>`.

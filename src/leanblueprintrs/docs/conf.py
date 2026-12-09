@@ -6,3 +6,7 @@ extensions = []
 exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
 source_suffix = {'.md': 'myst'}
 html_theme = 'alabaster'
+
+man_pages = [
+    ('cli', 'leanblueprint-rs', 'Lean 4 blueprint builder in Rust', [author], 1),
+]

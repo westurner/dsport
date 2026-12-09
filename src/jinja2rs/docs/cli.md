@@ -25,10 +25,14 @@ j2substrs [OPTIONS] [TEMPLATE_FILE]
 Key options:
 
 - `--mode <jinja2|minijinja|ansible|kubernetes|docker-compose>`
-- `--file <PATH>`, `--output <PATH>`, `--preview`, `--yes`
-- `-s, --set <KEY=VALUE>`, `--data-file <PATH>`, `--data-var <KEY=PATH>`,
-  `--data-stdin <KEY>`
-- Ansible mode: `--inventory <PATH>`, `--inventory-stdin`, `--inventory-inline`,
+- `-f, --file <PATH>`, `-o, --output <PATH>`, `--preview`, `-y, --yes`
+- `--strict` / `--skip-missing`, `--default-value <VALUE>`
+- `-s, --set <KEY=VALUE>`, `--data-file <FILE[:STRATEGY]>`, `--data-var <NAME=FILE>`,
+  `--data-stdin <NAME>`
+- `--allow-layering`, `--merge-strategy <first-wins|last-wins|merge-lists>`, `--merge-diff-log`
+- Ansible mode: `--inventory <FILE[:STRATEGY]>`, `--inventory-stdin`, `--inventory-inline <YAML>`,
   `--inventory-hostname <HOST>`
-- Kubernetes mode: `--manifest <PATH>`, `--manifest-stdin`, `--manifest-inline`,
+- Kubernetes mode: `--manifest <FILE[:STRATEGY]>`, `--manifest-stdin`, `--manifest-inline <YAML>`,
   `--namespace <NS>`, `--resource-kind-filter <KIND>`
+- Docker Compose mode: `--compose <FILE[:STRATEGY]>`, `--compose-stdin`, `--compose-inline <YAML>`,
+  `--service-filter <PATTERN>`

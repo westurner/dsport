@@ -1058,8 +1058,8 @@ bracket, GNU, and user-defined attribute forms from
 `test_domain_c_ast_attributes`.
 `cpp_member_and_function_attribute_table_preserves_declared_names_and_ids`
 ports bracket, GNU, and user-defined member attributes plus trailing function
-attributes from `test_domain_cpp_ast_attributes`, checking canonical IDs and
-local cross-reference resolution.
+and declaration-specifier attributes from `test_domain_cpp_ast_attributes`,
+checking canonical IDs and local cross-reference resolution.
 `cpp_declarator_attribute_positions_keep_member_ids` ports attribute placement
 within pointer and reference declarators, checking canonical IDs and local
 cross-reference resolution.

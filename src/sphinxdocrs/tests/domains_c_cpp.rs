@@ -461,7 +461,7 @@ fn cpp_member_and_function_attribute_table_preserves_declared_names_and_ids() {
         .map(|(name, attribute)| (name, format!("{attribute} int {name}")))
         .collect::<Vec<_>>();
     let source = format!(
-        ".. cpp:class:: Attributes\n\n{}\n.. cpp:function:: void attributed() [[attr1]] [[attr2]]\n\nReferences: {} and :cpp:func:`attributed`.\n",
+        ".. cpp:class:: Attributes\n\n{}\n.. cpp:function:: void attributed() [[attr1]] [[attr2]]\n\n.. cpp:function:: [[attr1]] [[attr2]] void attributed_prefix()\n\nReferences: {} :cpp:func:`attributed`, and :cpp:func:`attributed_prefix`.\n",
         declarations
             .iter()
             .map(|(_, declaration)| format!("   .. cpp:member:: {declaration}\n\n"))
@@ -501,6 +501,19 @@ fn cpp_member_and_function_attribute_table_preserves_declared_names_and_ids() {
     assert!(
         ids.contains(&"_CPPv410attributedv".to_string()),
         "missing attributed function ID: {ids:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("function".into(), "attributed_prefix".into()))
+    );
+    assert!(
+        ids.contains(&format!(
+            "_CPPv4{}attributed_prefixv",
+            "attributed_prefix".len()
+        )),
+        "missing attributed-prefix function ID: {ids:?}\n{}",
         docutilsrs::pseudo_xml(&tree)
     );
 

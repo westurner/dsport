@@ -1225,8 +1225,10 @@ The latest `make otherdocs-sphinx-diff` run has 131 shared source pages and
 remains below the strict gate: 99.86% visible text, 99.71% link destinations,
 and 99.60% heading/anchor overlap. The leading-preamble TOC fix removes the
 extra `#the-c-domain` link; C and C++ domain pages now each have 100% visible
-text, links, and anchors. The C++ `Iterator::r` member label matches, and the
-spurious `#cpp-overload-example` namespace-control entry is gone. Native
+text, links, and anchors. The latest rerun no longer emits false
+`cpp:expr`/`cpp:texpr`/`cpp:any` target-type warnings. The C++ `Iterator::r`
+member label matches, and the spurious `#cpp-overload-example` namespace-control
+entry is gone. Native
 field grouping, same-name RST directive signatures, no-value option types,
 and anonymous C xref titles close the remaining C/C++ page-text gaps. No
 whole-page snapshot refresh was used to mask gaps.
@@ -1257,7 +1259,8 @@ anonymous scope tokens without losing linked signature spans, covered by
 `cpp_anonymous_signature_reference_tracks_display_replacement`.
 `c_and_cpp_expression_roles_ignore_quoted_identifier_text` ports literal
 handling from the C and C++ `test_domain_*_ast_expressions` suites, ensuring
-string/character contents and literal prefixes are not linked as identifiers.
+string/character contents, escaped quotes, and literal prefixes are not linked
+as identifiers.
 The native scanners now preserve ASCII quoting through smartquote processing;
 full expression AST/stringification and numeric literal matrices remain open.
 

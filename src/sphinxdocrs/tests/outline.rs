@@ -317,6 +317,115 @@ fn cli_sphinx_outline_rs_dumps_stdout_grep_and_disk_reports() {
     assert_eq!(yaml_disk["lsp"]["files"][0]["symbols"][0]["name"], "Core");
 }
 
+#[test]
+fn cli_sphinx_outline_rs_supports_sg_rg_grep_passthrough_and_diff_since_last_build() {
+    let tmp = tempdir().unwrap();
+    let (srcdir, doctreedir, _repo_root) = build_sample_project(tmp.path());
+    let bin = env!("CARGO_BIN_EXE_sphinx-outline-rs");
+
+    // 1. Passthrough `{sg, rg, grep}` subcommands on sphinx-outline-rs.
+    let out_rg = Command::new(bin)
+        .args(["rg", "--conf"])
+        .arg(srcdir.join("conf.py"))
+        .arg("Nested Details")
+        .arg(&srcdir)
+        .output()
+        .unwrap();
+    assert!(
+        out_rg.status.success(),
+        "rg stderr: {}",
+        String::from_utf8_lossy(&out_rg.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_rg.stdout).contains("details.rst"));
+
+    let out_sg = Command::new(bin)
+        .args(["sg", "grep", "--conf"])
+        .arg(srcdir.join("conf.py"))
+        .arg("Nested Details")
+        .arg(&srcdir)
+        .output()
+        .unwrap();
+    assert!(
+        out_sg.status.success(),
+        "sg stderr: {}",
+        String::from_utf8_lossy(&out_sg.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_sg.stdout).contains("details.rst"));
+
+    let out_grep = Command::new(bin)
+        .args(["grep", "--conf"])
+        .arg(srcdir.join("conf.py"))
+        .arg("Hidden Page")
+        .arg(&srcdir)
+        .output()
+        .unwrap();
+    assert!(out_grep.status.success());
+    assert!(String::from_utf8_lossy(&out_grep.stdout).contains("secret.rst"));
+
+    // 2. `--diff` and `diff` subcommand compare against environment.json / baseline after edits.
+    // Save explicit baseline first (also works without explicit baseline via environment.json).
+    let out_save_base = Command::new(bin)
+        .arg(&srcdir)
+        .args(["--doctreedir"])
+        .arg(&doctreedir)
+        .args(["--kind", "doctrees", "--save-baseline", "--quiet", "-o"])
+        .arg(tmp.path().join("snapshot.txt"))
+        .output()
+        .unwrap();
+    assert!(out_save_base.status.success());
+
+    // Edit index.rst + add a new doc since the last build.
+    fs::write(
+        srcdir.join("new_page.rst"),
+        "New Chapter\n===========\n\nAdded after build.\n",
+    )
+    .unwrap();
+    fs::write(
+        srcdir.join("index.rst"),
+        "Outline Demo\n============\n\n.. toctree::\n\n   guide\n   nested/details\n   outline_page\n   new_page\n",
+    )
+    .unwrap();
+
+    // `sphinx-outline-rs diff` against environment.json (using `--doctreedir` without explicit baseline,
+    // first remove .sphinxdocrs-outline.json to test environment.json path, then test saved baseline too!).
+    let base_file = doctreedir.join(".sphinxdocrs-outline.json");
+    assert!(base_file.is_file());
+    let saved_copy = tmp.path().join("saved_outline.json");
+    fs::copy(&base_file, &saved_copy).unwrap();
+    fs::remove_file(&base_file).unwrap();
+
+    let out_diff_env = Command::new(bin)
+        .args(["diff"])
+        .arg(&srcdir)
+        .args(["--doctreedir"])
+        .arg(&doctreedir)
+        .args(["--kind", "doctrees", "--stat"])
+        .output()
+        .unwrap();
+    assert!(
+        out_diff_env.status.success(),
+        "diff stderr: {}",
+        String::from_utf8_lossy(&out_diff_env.stderr)
+    );
+    let diff_env_txt = String::from_utf8_lossy(&out_diff_env.stdout);
+    assert!(diff_env_txt.contains("new_page"), "diff:\n{diff_env_txt}");
+    assert!(diff_env_txt.contains("index.rst"), "diff:\n{diff_env_txt}");
+
+    // `--diff --baseline <saved_copy>` across all sections.
+    let out_diff_base = Command::new(bin)
+        .arg(&srcdir)
+        .args(["--doctreedir"])
+        .arg(&doctreedir)
+        .args(["--kind", "doctrees", "--diff", "--baseline"])
+        .arg(&saved_copy)
+        .output()
+        .unwrap();
+    assert!(out_diff_base.status.success());
+    let diff_base_txt = String::from_utf8_lossy(&out_diff_base.stdout);
+    assert!(diff_base_txt.contains("+"), "diff:\n{diff_base_txt}");
+    assert!(diff_base_txt.contains("new_page"), "diff:\n{diff_base_txt}");
+}
+
 #[cfg(all(feature = "lsp-source-analysis", unix))]
 #[test]
 fn outline_supports_live_lsp_server_trees_and_persisted_snapshot_fallback() {

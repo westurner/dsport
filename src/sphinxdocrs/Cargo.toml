@@ -229,3 +229,11 @@ path = "src/bin/sphinx_source_port.rs"
 [[bin]]
 name = "sphinx-outline-rs"
 path = "src/bin/sphinx_outline.rs"
+
+[[bin]]
+name = "sphinxgrep"
+path = "src/bin/sphinxgrep.rs"
+
+[[bin]]
+name = "sg"
+path = "src/bin/sg.rs"

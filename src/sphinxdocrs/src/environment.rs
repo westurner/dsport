@@ -1826,6 +1826,8 @@ impl BuildEnvironment {
         let source = expanded_lean_source.as_deref().unwrap_or(source);
         let expanded_outline_source = self.expand_outline_directives(docname, source)?;
         let source = expanded_outline_source.as_deref().unwrap_or(source);
+        let expanded_grep_source = self.expand_sphinxgrep_directives(docname, source)?;
+        let source = expanded_grep_source.as_deref().unwrap_or(source);
         let highlighted_source = self.apply_highlight_language(source);
         let parse_source = highlighted_source.as_deref().unwrap_or(source);
         let mut tree = self.parse_source(docname, parse_source)?;
@@ -2828,6 +2830,197 @@ impl BuildEnvironment {
                 }
                 let rendered = crate::outline::render_directive_rst(&report, format)
                     .map_err(|e| BuildError::Other(e.to_string()))?;
+                output.extend(rendered.lines().map(str::to_owned));
+                index = next;
+                changed = true;
+                continue;
+            }
+            output.push(line.to_string());
+            index += 1;
+        }
+
+        if !changed {
+            return Ok(None);
+        }
+        let mut text = output.join("\n");
+        if source.ends_with('\n') && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        Ok(Some(text))
+    }
+
+    fn expand_sphinxgrep_directives(
+        &self,
+        docname: &str,
+        source: &str,
+    ) -> Result<Option<String>, BuildError> {
+        if !source.contains("sphinxgrep::") && !source.contains("sg::") {
+            return Ok(None);
+        }
+        let lines: Vec<&str> = source.lines().collect();
+        let mut output = Vec::with_capacity(lines.len());
+        let mut changed = false;
+        let mut index = 0usize;
+        let doc_dir = self
+            .doc2path(docname)
+            .parent()
+            .unwrap_or(self.srcdir.as_path())
+            .to_path_buf();
+
+        while index < lines.len() {
+            let line = lines[index];
+            let trimmed = line.trim_start();
+            let indent = source_indentation(line);
+            let matched = [".. sphinxgrep::", ".. sg::"]
+                .iter()
+                .find_map(|prefix| trimmed.strip_prefix(prefix));
+            if indent == 0
+                && let Some(arg) = matched
+            {
+                let pattern = arg.trim().to_string();
+                let mut tool_opt: Option<String> = None;
+                let mut format_opt: Option<crate::grep::GrepDirectiveFormat> = None;
+                let mut conf_opt: Option<String> = None;
+                let mut path_opt: Option<String> = None;
+                let mut include_static = false;
+                let mut include_build = false;
+                let mut extra_args: Vec<String> = Vec::new();
+                let mut limit_opt: Option<usize> = None;
+                let mut body_has_table = false;
+
+                let mut next = index + 1;
+                let mut in_options = true;
+                while next < lines.len() {
+                    let raw_next = lines[next];
+                    let opt_line = raw_next.trim();
+                    if opt_line.is_empty() {
+                        next += 1;
+                        continue;
+                    }
+                    if source_indentation(raw_next) <= indent {
+                        break;
+                    }
+                    if in_options && opt_line.starts_with(':') {
+                        if let Some(rest) = opt_line.strip_prefix(":tool:") {
+                            tool_opt = Some(rest.trim().to_string());
+                        } else if let Some(rest) = opt_line.strip_prefix(":format:") {
+                            let raw_fmt = rest.trim();
+                            format_opt = Some(
+                                crate::grep::GrepDirectiveFormat::from_str_lossy(raw_fmt)
+                                    .ok_or_else(|| {
+                                        BuildError::Other(format!(
+                                            "unknown sphinxgrep :format: {raw_fmt:?}"
+                                        ))
+                                    })?,
+                            );
+                        } else if opt_line == ":table:" {
+                            format_opt = Some(crate::grep::GrepDirectiveFormat::Table);
+                        } else if let Some(rest) = opt_line.strip_prefix(":conf:") {
+                            conf_opt = Some(rest.trim().to_string());
+                        } else if let Some(rest) = opt_line.strip_prefix(":path:") {
+                            path_opt = Some(rest.trim().to_string());
+                        } else if opt_line == ":include-static:" {
+                            include_static = true;
+                        } else if opt_line == ":exclude-static:" {
+                            include_static = false;
+                        } else if opt_line == ":include-build:" {
+                            include_build = true;
+                        } else if opt_line == ":exclude-build:" {
+                            include_build = false;
+                        } else if let Some(rest) = opt_line.strip_prefix(":args:") {
+                            extra_args.extend(rest.split_whitespace().map(str::to_string));
+                        } else if let Some(rest) = opt_line.strip_prefix(":limit:") {
+                            limit_opt = rest.trim().parse::<usize>().ok();
+                        }
+                        next += 1;
+                        continue;
+                    }
+                    in_options = false;
+                    if opt_line.starts_with('+')
+                        || opt_line.starts_with('|')
+                        || opt_line.starts_with("* -")
+                    {
+                        body_has_table = true;
+                    }
+                    next += 1;
+                }
+
+                let tool = match tool_opt.as_deref() {
+                    Some(raw) if !raw.is_empty() => crate::grep::SearchTool::from_str_lossy(raw)
+                        .ok_or_else(|| {
+                            BuildError::Other(format!("unknown sphinxgrep :tool: {raw:?}"))
+                        })?,
+                    _ => {
+                        if crate::grep::resolve_tool(crate::grep::SearchTool::Ripgrep, None).is_ok()
+                        {
+                            crate::grep::SearchTool::Ripgrep
+                        } else {
+                            crate::grep::SearchTool::Grep
+                        }
+                    }
+                };
+                let resolve_rel = |raw: &str| {
+                    let p = Path::new(raw);
+                    if p.is_absolute() {
+                        p.to_path_buf()
+                    } else if doc_dir.join(p).exists() {
+                        doc_dir.join(p)
+                    } else {
+                        self.srcdir.join(p)
+                    }
+                };
+                let conf_path = conf_opt
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(resolve_rel)
+                    .or_else(|| {
+                        let c = self.srcdir.join("conf.py");
+                        c.is_file().then_some(c)
+                    });
+                let search_path = path_opt
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(resolve_rel);
+
+                let mut passthrough = extra_args;
+                if !pattern.is_empty() {
+                    passthrough.push(pattern);
+                }
+                if let Some(p) = search_path {
+                    passthrough.push(p.to_string_lossy().into_owned());
+                }
+
+                let cfg = crate::grep::GrepCommandConfig {
+                    tool,
+                    conf: conf_path,
+                    srcdir: Some(self.srcdir.clone()),
+                    include_static,
+                    include_build,
+                    passthrough_args: passthrough,
+                    executable_override: None,
+                    machine_format: true,
+                };
+                let exec = crate::grep::run_grep(&cfg)
+                    .map_err(|e| BuildError::Other(format!("sphinxgrep failed: {e}")))?;
+                if exec.exit_code > 1 {
+                    return Err(BuildError::Other(format!(
+                        "sphinxgrep {} failed (exit {}): {}",
+                        tool.bin_name(),
+                        exec.exit_code,
+                        exec.stderr.trim()
+                    )));
+                }
+                let format = format_opt.unwrap_or(if body_has_table {
+                    crate::grep::GrepDirectiveFormat::Table
+                } else {
+                    crate::grep::GrepDirectiveFormat::Text
+                });
+                let rendered = crate::grep::format_directive_expansion(
+                    &exec.matches,
+                    &exec.stdout,
+                    format,
+                    limit_opt,
+                );
                 output.extend(rendered.lines().map(str::to_owned));
                 index = next;
                 changed = true;

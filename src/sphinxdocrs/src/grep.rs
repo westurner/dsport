@@ -1,0 +1,901 @@
+//! `sphinxgrep` (`sg`) — Sphinx `conf.py`-aware `grep` and `ripgrep` runner,
+//! `--save` RST table-header generator, and `.. sphinxgrep::` directive backend.
+
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use clap::{Args, Parser, Subcommand};
+
+use crate::config::{SphinxConfig, raw_config_from_conf_py};
+
+#[derive(Debug)]
+pub enum GrepError {
+    ToolNotInstalled { tool: String },
+    Io { path: String, message: String },
+    Message(String),
+}
+
+impl fmt::Display for GrepError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GrepError::ToolNotInstalled { tool } => {
+                write!(f, "required search tool '{tool}' is not installed or not in PATH")
+            }
+            GrepError::Io { path, message } => write!(f, "{path}: {message}"),
+            GrepError::Message(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for GrepError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchTool {
+    Grep,
+    Ripgrep,
+}
+
+impl SearchTool {
+    pub fn bin_name(self) -> &'static str {
+        match self {
+            Self::Grep => "grep",
+            Self::Ripgrep => "rg",
+        }
+    }
+
+    pub fn subcommand_name(self) -> &'static str {
+        match self {
+            Self::Grep => "grep",
+            Self::Ripgrep => "ripgrep",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "grep" => Some(Self::Grep),
+            "rg" | "ripgrep" => Some(Self::Ripgrep),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GrepDirectiveFormat {
+    #[default]
+    Text,
+    Table,
+}
+
+impl GrepDirectiveFormat {
+    pub fn from_str_lossy(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "text" | "code" | "raw" => Some(Self::Text),
+            "table" | "list-table" | "grid" => Some(Self::Table),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GrepCommandConfig {
+    pub tool: SearchTool,
+    pub conf: Option<PathBuf>,
+    pub srcdir: Option<PathBuf>,
+    pub include_static: bool,
+    pub include_build: bool,
+    pub passthrough_args: Vec<String>,
+    pub executable_override: Option<PathBuf>,
+    /// Force machine-parseable `file:line:text` flags (used by `--save` and directives).
+    pub machine_format: bool,
+}
+
+impl Default for GrepCommandConfig {
+    fn default() -> Self {
+        Self {
+            tool: SearchTool::Ripgrep,
+            conf: None,
+            srcdir: None,
+            include_static: false,
+            include_build: false,
+            passthrough_args: Vec::new(),
+            executable_override: None,
+            machine_format: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrepMatch {
+    pub file: String,
+    pub line: Option<usize>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct GrepExecution {
+    pub executable: PathBuf,
+    pub args: Vec<String>,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub matches: Vec<GrepMatch>,
+}
+
+/// Resolve `tool` on `PATH` (or verify an explicit override), returning
+/// [`GrepError::ToolNotInstalled`] if missing.
+pub fn resolve_tool(tool: SearchTool, override_path: Option<&Path>) -> Result<PathBuf, GrepError> {
+    if let Some(explicit) = override_path {
+        if explicit.is_file() {
+            return Ok(explicit.to_path_buf());
+        }
+        return Err(GrepError::ToolNotInstalled {
+            tool: explicit.display().to_string(),
+        });
+    }
+    let name = tool.bin_name();
+    find_in_path(name).ok_or_else(|| GrepError::ToolNotInstalled {
+        tool: name.to_string(),
+    })
+}
+
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(name);
+        if is_executable_file(&candidate) {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            let exe = dir.join(format!("{name}.exe"));
+            if is_executable_file(&exe) {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+struct ConfContext {
+    conf_path: Option<PathBuf>,
+    srcdir: PathBuf,
+    exclude_patterns: Vec<String>,
+    static_dirs: Vec<String>,
+}
+
+fn load_conf_context(cfg: &GrepCommandConfig) -> Result<ConfContext, GrepError> {
+    let explicit_conf = if let Some(conf) = cfg.conf.as_ref() {
+        let p = if conf.is_dir() {
+            conf.join("conf.py")
+        } else {
+            conf.clone()
+        };
+        if !p.is_file() {
+            return Err(GrepError::Io {
+                path: p.display().to_string(),
+                message: "conf.py not found".to_string(),
+            });
+        }
+        Some(p)
+    } else {
+        None
+    };
+
+    let mut candidate_dirs = Vec::new();
+    if let Some(src) = cfg.srcdir.as_ref() {
+        candidate_dirs.push(src.clone());
+    }
+    for path_arg in extract_positional_paths(cfg.tool, &cfg.passthrough_args) {
+        let p = Path::new(&path_arg);
+        if p.is_dir() {
+            candidate_dirs.push(p.to_path_buf());
+        } else if let Some(parent) = p.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            candidate_dirs.push(parent.to_path_buf());
+        }
+    }
+    candidate_dirs.push(PathBuf::from("."));
+    candidate_dirs.push(PathBuf::from("docs"));
+
+    let conf_path = explicit_conf.or_else(|| {
+        candidate_dirs
+            .iter()
+            .map(|d| d.join("conf.py"))
+            .find(|p| p.is_file())
+    });
+
+    let srcdir = cfg
+        .srcdir
+        .clone()
+        .or_else(|| {
+            conf_path
+                .as_ref()
+                .and_then(|p| p.parent())
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let mut exclude_patterns = Vec::new();
+    let mut static_dirs = vec!["_static".to_string()];
+
+    if let Some(conf) = conf_path.as_ref()
+        && let Ok(raw) = raw_config_from_conf_py(conf)
+    {
+        let sphinx_cfg = SphinxConfig::new(raw, Default::default());
+        exclude_patterns = sphinx_cfg.exclude_patterns();
+        if let Some(val) = sphinx_cfg.get("html_static_path")
+            && let Some(paths) = val.as_list()
+        {
+            for item in paths {
+                if let Some(s) = item.as_str() {
+                    let clean = s.trim().trim_matches('/');
+                    if !clean.is_empty() && !static_dirs.iter().any(|existing| existing == clean) {
+                        static_dirs.push(clean.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(ConfContext {
+        conf_path,
+        srcdir,
+        exclude_patterns,
+        static_dirs,
+    })
+}
+
+/// Build the full search tool argument vector incorporating `conf.py`,
+/// `_static`/`_build` inclusion/exclusion flags, and user passthrough arguments.
+pub fn build_tool_args(cfg: &GrepCommandConfig) -> Result<(PathBuf, Vec<String>), GrepError> {
+    let exe = resolve_tool(cfg.tool, cfg.executable_override.as_deref())?;
+    let ctx = load_conf_context(cfg)?;
+
+    let mut args = Vec::new();
+    let user_positionals = extract_positional_paths(cfg.tool, &cfg.passthrough_args);
+    let has_explicit_expr = has_explicit_expression_flag(&cfg.passthrough_args);
+    let search_paths_provided = if has_explicit_expr {
+        !user_positionals.is_empty()
+    } else {
+        user_positionals.len() >= 2
+    };
+    let help_or_version = cfg
+        .passthrough_args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--help" | "-h" | "--version" | "-V"));
+
+    match cfg.tool {
+        SearchTool::Ripgrep => {
+            if cfg.machine_format {
+                args.extend([
+                    "--line-number".to_string(),
+                    "--with-filename".to_string(),
+                    "--no-heading".to_string(),
+                    "--color=never".to_string(),
+                ]);
+            }
+            if !cfg.include_build {
+                args.push("--glob".into());
+                args.push("!_build".into());
+                args.push("--glob".into());
+                args.push("!**/_build/**".into());
+            }
+            if !cfg.include_static {
+                for dir in &ctx.static_dirs {
+                    args.push("--glob".into());
+                    args.push(format!("!{dir}"));
+                    args.push("--glob".into());
+                    args.push(format!("!**/{dir}/**"));
+                }
+            }
+            for pat in &ctx.exclude_patterns {
+                let clean = pat.trim().trim_start_matches("./");
+                if clean.is_empty() {
+                    continue;
+                }
+                if clean == "_build" || clean.starts_with("_build/") {
+                    continue;
+                }
+                if ctx
+                    .static_dirs
+                    .iter()
+                    .any(|s| clean == s || clean.starts_with(&format!("{s}/")))
+                {
+                    continue;
+                }
+                args.push("--glob".into());
+                if clean.contains('/') && !clean.starts_with("**/") {
+                    args.push(format!("!**/{clean}"));
+                } else {
+                    args.push(format!("!{clean}"));
+                }
+                if !clean.contains('*') && !clean.contains('.') {
+                    args.push("--glob".into());
+                    args.push(format!("!**/{clean}/**"));
+                }
+            }
+        }
+        SearchTool::Grep => {
+            if cfg.machine_format {
+                args.extend(["-r".into(), "-n".into(), "-H".into()]);
+            } else if !help_or_version
+                && !cfg
+                    .passthrough_args
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "-r" | "-R" | "--recursive" | "--dereference-recursive" | "-d"))
+            {
+                args.push("-r".into());
+                if !cfg
+                    .passthrough_args
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "-n" | "--line-number" | "-c" | "-l" | "-L" | "-q"))
+                {
+                    args.push("-n".into());
+                }
+            }
+            if !cfg.include_build {
+                args.push("--exclude-dir=_build".into());
+            }
+            if !cfg.include_static {
+                for dir in &ctx.static_dirs {
+                    args.push(format!("--exclude-dir={dir}"));
+                }
+            }
+            for pat in &ctx.exclude_patterns {
+                let clean = pat.trim().trim_end_matches("/**").trim_end_matches('/');
+                if clean.is_empty()
+                    || clean == "_build"
+                    || ctx.static_dirs.iter().any(|s| s == clean)
+                {
+                    continue;
+                }
+                if clean.contains('*') || clean.contains('.') {
+                    args.push(format!("--exclude={clean}"));
+                } else {
+                    args.push(format!("--exclude-dir={clean}"));
+                }
+            }
+        }
+    }
+
+    args.extend(cfg.passthrough_args.iter().cloned());
+
+    if !help_or_version && !search_paths_provided {
+        let target = if let Some(src) = cfg.srcdir.as_ref() {
+            src.to_string_lossy().into_owned()
+        } else if ctx.conf_path.is_some() {
+            ctx.srcdir.to_string_lossy().into_owned()
+        } else {
+            ".".to_string()
+        };
+        args.push(target);
+    }
+
+    Ok((exe, args))
+}
+
+fn has_explicit_expression_flag(args: &[String]) -> bool {
+    args.iter().any(|a| {
+        a == "-e"
+            || a == "--regexp"
+            || a.starts_with("--regexp=")
+            || a == "-f"
+            || a == "--file"
+            || a.starts_with("--file=")
+    })
+}
+
+fn extract_positional_paths(tool: SearchTool, args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut after_double_dash = false;
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if after_double_dash {
+            out.push(arg.clone());
+            continue;
+        }
+        if arg == "--" {
+            after_double_dash = true;
+            continue;
+        }
+        if arg.starts_with('-') && arg != "-" {
+            let takes_value = match tool {
+                SearchTool::Ripgrep => matches!(
+                    arg.as_str(),
+                    "-e" | "--regexp"
+                        | "-f"
+                        | "--file"
+                        | "-g"
+                        | "--glob"
+                        | "-t"
+                        | "--type"
+                        | "-T"
+                        | "--type-not"
+                        | "-A"
+                        | "--after-context"
+                        | "-B"
+                        | "--before-context"
+                        | "-C"
+                        | "--context"
+                        | "-m"
+                        | "--max-count"
+                        | "--max-depth"
+                        | "-j"
+                        | "--threads"
+                        | "--color"
+                        | "--encoding"
+                        | "-E"
+                        | "--replace"
+                        | "-r"
+                ),
+                SearchTool::Grep => matches!(
+                    arg.as_str(),
+                    "-e" | "--regexp"
+                        | "-f"
+                        | "--file"
+                        | "-m"
+                        | "--max-count"
+                        | "-A"
+                        | "--after-context"
+                        | "-B"
+                        | "--before-context"
+                        | "-C"
+                        | "--context"
+                        | "-d"
+                        | "--directories"
+                        | "-D"
+                        | "--devices"
+                        | "--exclude"
+                        | "--exclude-dir"
+                        | "--include"
+                        | "--label"
+                        | "--color"
+                        | "--colour"
+                ),
+            };
+            if takes_value && !arg.contains('=') {
+                skip_next = true;
+            }
+            continue;
+        }
+        out.push(arg.clone());
+    }
+    out
+}
+
+/// Execute the configured search tool and parse matches.
+pub fn run_grep(cfg: &GrepCommandConfig) -> Result<GrepExecution, GrepError> {
+    let (exe, args) = build_tool_args(cfg)?;
+    let output = Command::new(&exe).args(&args).output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            GrepError::ToolNotInstalled {
+                tool: cfg.tool.bin_name().to_string(),
+            }
+        } else {
+            GrepError::Io {
+                path: exe.display().to_string(),
+                message: e.to_string(),
+            }
+        }
+    })?;
+    let exit_code = output.status.code().unwrap_or(2);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let matches = parse_grep_output(&stdout);
+    Ok(GrepExecution {
+        executable: exe,
+        args,
+        exit_code,
+        stdout,
+        stderr,
+        matches,
+    })
+}
+
+pub fn parse_grep_output(stdout: &str) -> Vec<GrepMatch> {
+    let mut out = Vec::new();
+    for raw_line in stdout.lines() {
+        let trimmed = raw_line.trim_end();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((file, rest)) = split_match_prefix(trimmed) {
+            if let Some((line_str, text)) = rest.split_once(':')
+                && let Ok(line) = line_str.parse::<usize>()
+            {
+                out.push(GrepMatch {
+                    file: file.to_string(),
+                    line: Some(line),
+                    text: text.to_string(),
+                });
+                continue;
+            }
+            out.push(GrepMatch {
+                file: file.to_string(),
+                line: None,
+                text: rest.to_string(),
+            });
+        } else {
+            out.push(GrepMatch {
+                file: String::new(),
+                line: None,
+                text: trimmed.to_string(),
+            });
+        }
+    }
+    out
+}
+
+fn split_match_prefix(line: &str) -> Option<(&str, &str)> {
+    // Handle Windows drive letter prefix like `C:\foo:10:bar`.
+    let search_start = if line.as_bytes().get(1) == Some(&b':') {
+        2
+    } else {
+        0
+    };
+    let rel_idx = line[search_start..].find(':')?;
+    let idx = search_start + rel_idx;
+    Some((&line[..idx], &line[idx + 1..]))
+}
+
+// ── `--save` RST directive + table header generator ───────────────────────────
+
+pub struct SaveDirectiveSpec<'a> {
+    pub pattern: &'a str,
+    pub tool: SearchTool,
+    pub conf: Option<&'a Path>,
+    pub path: Option<&'a Path>,
+    pub include_static: bool,
+    pub include_build: bool,
+    pub extra_args: &'a [String],
+    pub header_rows: usize,
+    pub matches: &'a [GrepMatch],
+}
+
+/// Generate a `.. sphinxgrep::` directive block containing an RST grid table
+/// header, `header_rows` sample/header rows, and a `...` continuation row that
+/// is replaced when the Sphinx directive runs.
+pub fn format_saved_directive(spec: &SaveDirectiveSpec<'_>) -> String {
+    let mut out = format!(".. sphinxgrep:: {}\n", spec.pattern);
+    out.push_str(&format!("   :tool: {}\n", spec.tool.subcommand_name()));
+    out.push_str("   :format: table\n");
+    if let Some(conf) = spec.conf {
+        out.push_str(&format!("   :conf: {}\n", conf.to_string_lossy().replace('\\', "/")));
+    }
+    if let Some(path) = spec.path {
+        out.push_str(&format!("   :path: {}\n", path.to_string_lossy().replace('\\', "/")));
+    }
+    if spec.include_static {
+        out.push_str("   :include-static:\n");
+    }
+    if spec.include_build {
+        out.push_str("   :include-build:\n");
+    }
+    if !spec.extra_args.is_empty() {
+        out.push_str(&format!("   :args: {}\n", spec.extra_args.join(" ")));
+    }
+    out.push_str(&format!("   :header-rows: {}\n", spec.header_rows));
+    out.push('\n');
+
+    // Build table header + `header_rows` rows + continuation row.
+    let mut rows: Vec<[String; 3]> = Vec::new();
+    for m in spec.matches.iter().take(spec.header_rows) {
+        rows.push([
+            sanitize_grid_cell(&m.file),
+            m.line.map_or_else(|| "-".into(), |l| l.to_string()),
+            sanitize_grid_cell(&m.text),
+        ]);
+    }
+    while rows.len() < spec.header_rows {
+        rows.push(["<file>".into(), "<line>".into(), "<match>".into()]);
+    }
+    rows.push(["...".into(), "...".into(), "...".into()]);
+
+    let mut w0 = "File".len();
+    let mut w1 = "Line".len();
+    let mut w2 = "Match".len();
+    for row in &rows {
+        w0 = w0.max(row[0].chars().count());
+        w1 = w1.max(row[1].chars().count());
+        w2 = w2.max(row[2].chars().count());
+    }
+
+    let dash_rule = format!(
+        "   +{}+{}+{}+\n",
+        "-".repeat(w0 + 2),
+        "-".repeat(w1 + 2),
+        "-".repeat(w2 + 2)
+    );
+    let eq_rule = format!(
+        "   +{}+{}+{}+\n",
+        "=".repeat(w0 + 2),
+        "=".repeat(w1 + 2),
+        "=".repeat(w2 + 2)
+    );
+
+    out.push_str(&dash_rule);
+    out.push_str(&format!(
+        "   | {:<w0$} | {:<w1$} | {:<w2$} |\n",
+        "File", "Line", "Match"
+    ));
+    out.push_str(&eq_rule);
+    for row in &rows {
+        out.push_str(&format!(
+            "   | {:<w0$} | {:<w1$} | {:<w2$} |\n",
+            row[0], row[1], row[2]
+        ));
+        out.push_str(&dash_rule);
+    }
+    out
+}
+
+fn sanitize_grid_cell(raw: &str) -> String {
+    let collapsed: String = raw
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('|', "\\|");
+    if collapsed.chars().count() > 80 {
+        let prefix: String = collapsed.chars().take(77).collect();
+        format!("{prefix}...")
+    } else {
+        collapsed
+    }
+}
+
+/// Format live search matches for Sphinx directive expansion (`.. sphinxgrep::`).
+pub fn format_directive_expansion(
+    matches: &[GrepMatch],
+    raw_stdout: &str,
+    format: GrepDirectiveFormat,
+    limit: Option<usize>,
+) -> String {
+    match format {
+        GrepDirectiveFormat::Table => {
+            let mut out = String::from(".. list-table::\n   :header-rows: 1\n\n");
+            out.push_str("   * - File\n     - Line\n     - Match\n");
+            let selected: Vec<&GrepMatch> = match limit {
+                Some(n) => matches.iter().take(n).collect(),
+                None => matches.iter().collect(),
+            };
+            if selected.is_empty() {
+                out.push_str("   * - (no matches)\n     - -\n     - -\n");
+            } else {
+                for m in selected {
+                    let file = if m.file.is_empty() { "-" } else { &m.file };
+                    let line = m.line.map_or_else(|| "-".into(), |l| l.to_string());
+                    let text = m.text.trim();
+                    let text = if text.is_empty() { "-" } else { text };
+                    out.push_str(&format!(
+                        "   * - {}\n     - {}\n     - {}\n",
+                        file, line, text
+                    ));
+                }
+            }
+            out.push('\n');
+            out
+        }
+        GrepDirectiveFormat::Text => {
+            let mut out = String::from(".. code-block:: text\n\n");
+            let lines: Vec<&str> = raw_stdout.lines().collect();
+            let capped = match limit {
+                Some(n) => &lines[..lines.len().min(n)],
+                None => &lines[..],
+            };
+            if capped.is_empty() {
+                out.push_str("   (no matches)\n");
+            } else {
+                for line in capped {
+                    if line.is_empty() {
+                        out.push('\n');
+                    } else {
+                        out.push_str("   ");
+                        out.push_str(line);
+                        out.push('\n');
+                    }
+                }
+            }
+            out.push('\n');
+            out
+        }
+    }
+}
+
+// ── CLI entry point (`sphinxgrep` / `sg` / `sphinx-outline-rs {sg,rg,grep}`) ──
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "sphinxgrep",
+    about = "Search Sphinx documentation with conf.py exclusions and grep/ripgrep passthrough"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: CliSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum CliSubcommand {
+    /// Search using GNU/POSIX `grep` with Sphinx conf.py exclusions.
+    Grep(ToolArgs),
+    /// Search using `ripgrep` (`rg`) with Sphinx conf.py exclusions.
+    #[command(alias = "rg")]
+    Ripgrep(ToolArgs),
+}
+
+#[derive(Debug, Args)]
+struct ToolArgs {
+    /// Path to Sphinx conf.py (or directory containing it).
+    #[arg(short = 'c', long = "conf")]
+    conf: Option<PathBuf>,
+    /// Sphinx documentation source directory.
+    #[arg(long = "srcdir")]
+    srcdir: Option<PathBuf>,
+    /// Include _static (and html_static_path) directories in search.
+    #[arg(long = "include-static", conflicts_with = "exclude_static")]
+    include_static: bool,
+    /// Exclude _static (and html_static_path) directories (default).
+    #[arg(long = "exclude-static")]
+    exclude_static: bool,
+    /// Include _build directory in search.
+    #[arg(long = "include-build", conflicts_with = "exclude_build")]
+    include_build: bool,
+    /// Exclude _build directory (default).
+    #[arg(long = "exclude-build")]
+    exclude_build: bool,
+    /// Save a `.. sphinxgrep::` directive block with table header + N rows + continuation row to FILE.
+    #[arg(long = "save", value_name = "RST_FILE")]
+    save: Option<PathBuf>,
+    /// Overwrite --save destination instead of appending.
+    #[arg(long = "overwrite", requires = "save")]
+    overwrite: bool,
+    /// Number of preview/header rows before the continuation line when --save is used.
+    #[arg(long = "header-rows", default_value_t = 1)]
+    header_rows: usize,
+    /// Arguments passed through to `grep` / `rg` (flags, pattern, paths).
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    passthrough: Vec<String>,
+}
+
+pub fn run_cli_from_env() -> ExitCode {
+    let argv: Vec<String> = std::env::args().collect();
+    run_cli_with_args(&argv)
+}
+
+pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
+    let cli = match Cli::try_parse_from(argv) {
+        Ok(cli) => cli,
+        Err(err) => {
+            let ok = matches!(
+                err.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            );
+            let _ = err.print();
+            return if ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(2)
+            };
+        }
+    };
+
+    let (tool, tool_args) = match cli.command {
+        CliSubcommand::Grep(a) => (SearchTool::Grep, a),
+        CliSubcommand::Ripgrep(a) => (SearchTool::Ripgrep, a),
+    };
+
+    let save_mode = tool_args.save.is_some();
+    let cfg = GrepCommandConfig {
+        tool,
+        conf: tool_args.conf.clone(),
+        srcdir: tool_args.srcdir.clone(),
+        include_static: tool_args.include_static && !tool_args.exclude_static,
+        include_build: tool_args.include_build && !tool_args.exclude_build,
+        passthrough_args: tool_args.passthrough.clone(),
+        executable_override: None,
+        machine_format: save_mode,
+    };
+
+    let exec = match run_grep(&cfg) {
+        Ok(res) => res,
+        Err(err) => {
+            eprintln!("sphinxgrep: {err}");
+            return ExitCode::from(2);
+        }
+    };
+
+    if let Some(save_path) = tool_args.save.as_deref() {
+        if exec.exit_code > 1 {
+            if !exec.stderr.is_empty() {
+                eprint!("{}", exec.stderr);
+            }
+            return ExitCode::from(exec.exit_code as u8);
+        }
+        let positionals = extract_positional_paths(tool, &tool_args.passthrough);
+        let pattern = positionals
+            .first()
+            .map(String::as_str)
+            .unwrap_or_default();
+        let search_path = positionals.get(1).map(PathBuf::from);
+        let extra_args: Vec<String> = tool_args
+            .passthrough
+            .iter()
+            .filter(|a| a.starts_with('-') && *a != "-")
+            .cloned()
+            .collect();
+        let block = format_saved_directive(&SaveDirectiveSpec {
+            pattern,
+            tool,
+            conf: tool_args.conf.as_deref(),
+            path: search_path.as_deref().or(tool_args.srcdir.as_deref()),
+            include_static: cfg.include_static,
+            include_build: cfg.include_build,
+            extra_args: &extra_args,
+            header_rows: tool_args.header_rows,
+            matches: &exec.matches,
+        });
+        if let Some(parent) = save_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("sphinxgrep: failed to create {}: {err}", parent.display());
+                return ExitCode::from(2);
+            }
+        }
+        let content = if !tool_args.overwrite && save_path.is_file() {
+            let mut existing = fs::read_to_string(save_path).unwrap_or_default();
+            if !existing.is_empty() && !existing.ends_with('\n') {
+                existing.push('\n');
+            }
+            if !existing.is_empty() {
+                existing.push('\n');
+            }
+            existing.push_str(&block);
+            existing
+        } else {
+            block
+        };
+        if let Err(err) = fs::write(save_path, content) {
+            eprintln!("sphinxgrep: failed to write {}: {err}", save_path.display());
+            return ExitCode::from(2);
+        }
+    }
+
+    if !exec.stdout.is_empty() {
+        print!("{}", exec.stdout);
+    }
+    if !exec.stderr.is_empty() {
+        eprint!("{}", exec.stderr);
+    }
+
+    if save_mode && exec.exit_code == 1 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(exec.exit_code.clamp(0, 255) as u8)
+    }
+}

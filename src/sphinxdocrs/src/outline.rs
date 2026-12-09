@@ -242,6 +242,305 @@ pub struct LspSymbolNode {
     pub children: Vec<LspSymbolNode>,
 }
 
+pub const OUTLINE_BASELINE_FILENAME: &str = ".sphinxdocrs-outline.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutlineDiffReport {
+    pub baseline_source: String,
+    pub patch: String,
+    pub stat: String,
+    pub has_changes: bool,
+    pub outdated_sources: Vec<String>,
+}
+
+/// Save `report` as a JSON outline baseline on disk for future `--diff` / `diff` runs.
+pub fn save_outline_baseline(report: &OutlineReport, path: &Path) -> Result<(), OutlineError> {
+    write_outline_report(report, OutlineFormat::Json, path)
+}
+
+/// Resolve the default baseline path inside `doctreedir` (or `source_root`).
+pub fn default_baseline_path(request: &OutlineRequest) -> PathBuf {
+    let resolved = resolve_paths(request, None);
+    if let Some(dir) = resolved.doctreedir {
+        dir.join(OUTLINE_BASELINE_FILENAME)
+    } else if let Some(src) = resolved.srcdir {
+        src.join(OUTLINE_BASELINE_FILENAME)
+    } else {
+        resolved.source_root.join(OUTLINE_BASELINE_FILENAME)
+    }
+}
+
+/// Compute a diff between the previous build's outline (either an explicit/saved
+/// baseline file or reconstructed from `<doctreedir>/environment.json`) and the
+/// current on-disk tree.
+pub fn diff_outline_since_last_build(
+    request: &OutlineRequest,
+    format: OutlineFormat,
+    baseline_override: Option<&Path>,
+) -> Result<OutlineDiffReport, OutlineError> {
+    let resolved = resolve_paths(request, None);
+    let baseline_candidate = baseline_override
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            resolved
+                .doctreedir
+                .as_ref()
+                .map(|d| d.join(OUTLINE_BASELINE_FILENAME))
+        });
+
+    let (baseline_source, previous_report) = if let Some(path) = baseline_candidate.as_ref()
+        && path.is_file()
+    {
+        let bytes = fs::read(path).map_err(|e| OutlineError::Io {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        })?;
+        let parsed: OutlineReport = serde_json::from_slice(&bytes).map_err(|e| {
+            OutlineError::Message(format!("invalid outline baseline {}: {e}", path.display()))
+        })?;
+        (normalize_display_path(path), parsed)
+    } else if let Some(persisted) = resolved.persisted_env.as_ref() {
+        let env_path = resolved
+            .doctreedir
+            .as_ref()
+            .map(|d| normalize_display_path(&d.join("environment.json")))
+            .unwrap_or_else(|| "environment.json".to_string());
+        let prev = build_report_from_persisted(request, &resolved, persisted)?;
+        (env_path, prev)
+    } else {
+        return Err(OutlineError::Message(
+            "no previous build found (expected .sphinxdocrs-outline.json or environment.json in doctreedir)".to_string(),
+        ));
+    };
+
+    // Build current report with live srcdir toctree rescan so edited/new files appear even when
+    // old *.doctree files are still present in doctreedir.
+    let current_report = generate_outline_rescanning_srcdir(request, &resolved)?;
+    let outdated_sources = collect_outdated_source_names(&resolved);
+
+    let prev_rendered = format_outline(&previous_report, format)?;
+    let curr_rendered = format_outline(&current_report, format)?;
+    let patch = diffstat::unified_diff(
+        "outline",
+        Some(prev_rendered.as_bytes()),
+        Some(curr_rendered.as_bytes()),
+    );
+    let has_changes = !patch.is_empty() || !outdated_sources.is_empty();
+    let stat = if patch.is_empty() {
+        String::new()
+    } else {
+        diffstat::format_stat(&diffstat::parse(&patch))
+    };
+
+    Ok(OutlineDiffReport {
+        baseline_source,
+        patch,
+        stat,
+        has_changes,
+        outdated_sources,
+    })
+}
+
+fn build_report_from_persisted(
+    request: &OutlineRequest,
+    resolved: &ResolvedPaths,
+    persisted: &EnvPersisted,
+) -> Result<OutlineReport, OutlineError> {
+    let doctrees = if matches!(request.kind, OutlineKind::All | OutlineKind::Doctrees) {
+        let mut data = DoctreeGraphData {
+            root_doc: resolved
+                .sphinx_config
+                .as_ref()
+                .map(SphinxConfig::root_doc)
+                .unwrap_or_else(|| "index".to_string()),
+            all_docs: BTreeSet::new(),
+            titles: HashMap::new(),
+            toctree_includes: HashMap::new(),
+            hidden_toctree_includes: HashMap::new(),
+            doc_sources: HashMap::new(),
+            disk_doctrees: BTreeMap::new(),
+        };
+        if let Some(doctreedir) = resolved.doctreedir.as_ref()
+            && doctreedir.is_dir()
+        {
+            collect_disk_doctrees(doctreedir, doctreedir, &mut data.disk_doctrees)?;
+        }
+        absorb_persisted(persisted, &mut data);
+        Some(finalize_doctree_outline(request, resolved, &data))
+    } else {
+        None
+    };
+
+    let lsp = if matches!(request.kind, OutlineKind::All | OutlineKind::Lsp)
+        && !persisted.source_snapshots.is_empty()
+    {
+        let mut files = Vec::new();
+        for snap in persisted.source_snapshots.values() {
+            let sep = match snap.language {
+                SourceLanguage::Rust => "::",
+                _ => ".",
+            };
+            let mut by_file: BTreeMap<String, Vec<SourceDeclaration>> = BTreeMap::new();
+            for decl in &snap.declarations {
+                by_file
+                    .entry(decl.source.path.clone())
+                    .or_default()
+                    .push(decl.clone());
+            }
+            for (file, decls) in by_file {
+                let raw = declarations_to_document_symbols(&decls, sep);
+                let mut symbols = lsp_values_to_symbol_nodes(&file, "", sep, &raw);
+                apply_lsp_limits(&mut symbols, request);
+                if !symbols.is_empty() || request.filter.is_none() {
+                    files.push(LspFileTree {
+                        file,
+                        language: snap.language,
+                        server_identity: Some(snap.backend.clone()),
+                        symbols,
+                    });
+                }
+            }
+        }
+        Some(LspOutline {
+            source_root: normalize_display_path(&resolved.source_root),
+            backend: "persisted-snapshot".to_string(),
+            files,
+        })
+    } else {
+        None
+    };
+
+    Ok(OutlineReport {
+        doctrees,
+        autodoc: None,
+        lsp,
+    })
+}
+
+fn generate_outline_rescanning_srcdir(
+    request: &OutlineRequest,
+    resolved: &ResolvedPaths,
+) -> Result<OutlineReport, OutlineError> {
+    let mut report = generate_outline(request)?;
+    if let (Some(dt), Some(srcdir)) = (report.doctrees.as_mut(), resolved.srcdir.as_ref())
+        && srcdir.is_dir()
+    {
+        let mut data = DoctreeGraphData {
+            root_doc: dt.root_doc.clone(),
+            all_docs: BTreeSet::new(),
+            titles: HashMap::new(),
+            toctree_includes: HashMap::new(),
+            hidden_toctree_includes: HashMap::new(),
+            doc_sources: HashMap::new(),
+            disk_doctrees: BTreeMap::new(),
+        };
+        if let Some(doctreedir) = resolved.doctreedir.as_ref()
+            && doctreedir.is_dir()
+        {
+            collect_disk_doctrees(doctreedir, doctreedir, &mut data.disk_doctrees)?;
+        }
+        enrich_from_srcdir_live(
+            srcdir,
+            resolved.doctreedir.as_deref(),
+            resolved.sphinx_config.as_ref(),
+            &mut data,
+        );
+        *dt = finalize_doctree_outline(request, resolved, &data);
+    }
+    Ok(report)
+}
+
+fn enrich_from_srcdir_live(
+    srcdir: &Path,
+    doctreedir: Option<&Path>,
+    config: Option<&SphinxConfig>,
+    data: &mut DoctreeGraphData,
+) {
+    let cfg = config.cloned().unwrap_or_else(SphinxConfig::new_defaults);
+    let tmp_doctrees = doctreedir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| srcdir.join("_build/doctrees"));
+    let mut env = BuildEnvironment::new(
+        cfg,
+        crate::environment::EnvProject::new(srcdir, &[(".rst", "restructuredtext")]),
+        srcdir,
+        tmp_doctrees,
+    );
+    if env.find_files().is_err() {
+        return;
+    }
+    let discovered: Vec<(String, String)> = env
+        .project
+        .docname_to_path
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for (docname, rel) in discovered {
+        let abs = srcdir.join(&rel);
+        data.doc_sources
+            .insert(docname.clone(), normalize_display_path(&abs));
+        data.all_docs.insert(docname.clone());
+        if let Ok(source) = fs::read_to_string(&abs) {
+            let visible: Vec<String> = scan_toctree_entries_with_visibility(&source, true, false)
+                .into_iter()
+                .map(|(entry, _)| entry)
+                .collect();
+            let hidden: Vec<String> = scan_toctree_entries_with_visibility(&source, true, true)
+                .into_iter()
+                .map(|(entry, _)| entry)
+                .collect();
+            if !visible.is_empty() {
+                data.toctree_includes.insert(docname.clone(), visible);
+            }
+            if !hidden.is_empty() {
+                data.hidden_toctree_includes.insert(docname.clone(), hidden);
+            }
+            let tree = docutilsrs::parse_rst_for_sphinx(
+                &source,
+                &docname,
+                docutilsrs::TitlePromotion::Preserve,
+                false,
+            );
+            if let Some(title) = extract_title_from_doctree(&tree) {
+                data.titles.insert(docname, title);
+            }
+        }
+    }
+}
+
+fn collect_outdated_source_names(resolved: &ResolvedPaths) -> Vec<String> {
+    let (Some(srcdir), Some(doctreedir)) = (resolved.srcdir.as_ref(), resolved.doctreedir.as_ref())
+    else {
+        return Vec::new();
+    };
+    if !srcdir.is_dir() {
+        return Vec::new();
+    }
+    let outdir = doctreedir
+        .parent()
+        .map(|p| p.join("html"))
+        .unwrap_or_else(|| doctreedir.to_path_buf());
+    let Ok(mut app) = crate::application::SphinxApp::new(
+        srcdir,
+        outdir,
+        doctreedir,
+        "html",
+        HashMap::new(),
+    ) else {
+        return Vec::new();
+    };
+    app.outdated_source_files()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| {
+            p.strip_prefix(srcdir)
+                .unwrap_or(&p)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect()
+}
+
 /// Generate the requested outline report from disk / configuration.
 pub fn generate_outline(request: &OutlineRequest) -> Result<OutlineReport, OutlineError> {
     generate_outline_with_env(request, None)
@@ -625,6 +924,14 @@ fn build_doctree_outline(
         }
     }
 
+    Ok(finalize_doctree_outline(request, resolved, &data))
+}
+
+fn finalize_doctree_outline(
+    request: &OutlineRequest,
+    resolved: &ResolvedPaths,
+    data: &DoctreeGraphData,
+) -> DoctreeOutline {
     let filter_lower = request
         .filter
         .as_deref()
@@ -643,7 +950,7 @@ fn build_doctree_outline(
             0,
             request,
             resolved.doctreedir.as_deref(),
-            &data,
+            data,
             &mut stack,
             &mut visited,
         );
@@ -683,7 +990,7 @@ fn build_doctree_outline(
                 0,
                 request,
                 resolved.doctreedir.as_deref(),
-                &data,
+                data,
                 &mut stack,
                 &mut visited,
             );
@@ -706,7 +1013,7 @@ fn build_doctree_outline(
             0,
             request,
             resolved.doctreedir.as_deref(),
-            &data,
+            data,
             &mut stack,
             &mut visited,
         );
@@ -715,17 +1022,17 @@ fn build_doctree_outline(
         }
     }
 
-    Ok(DoctreeOutline {
+    DoctreeOutline {
         doctreedir: resolved
             .doctreedir
             .as_ref()
             .map(|p| normalize_display_path(p)),
         srcdir: resolved.srcdir.as_ref().map(|p| normalize_display_path(p)),
-        root_doc: data.root_doc,
+        root_doc: data.root_doc.clone(),
         total_doctree_files: data.disk_doctrees.len(),
         roots,
         orphans,
-    })
+    }
 }
 
 fn absorb_persisted(persisted: &EnvPersisted, data: &mut DoctreeGraphData) {

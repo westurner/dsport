@@ -43,6 +43,7 @@ pub mod events;
 pub mod extension;
 pub mod extensions;
 pub mod genindex;
+pub mod grep;
 pub mod http_client;
 pub mod intersphinx;
 pub mod intl;

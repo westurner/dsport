@@ -7,7 +7,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
 use sphinxdocrs::outline::{
-    OutlineFormat, OutlineKind, OutlineRequest, format_outline, generate_outline,
+    OutlineFormat, OutlineKind, OutlineRequest, default_baseline_path,
+    diff_outline_since_last_build, format_outline, generate_outline, save_outline_baseline,
     write_outline_report,
 };
 use sphinxdocrs::source_analysis::SourceLanguage;
@@ -87,7 +88,8 @@ impl From<CliSandbox> for SourceSandboxMode {
 #[derive(Debug, Parser)]
 #[command(
     name = "sphinx-outline-rs",
-    about = "Dump Sphinx doctree filenames, autodoc/apidoc source graphs, and LSP symbol trees"
+    about = "Dump Sphinx doctree filenames, autodoc/apidoc source graphs, and LSP symbol trees",
+    after_help = "Subcommands:\n  diff [PATH] [OPTS]   Show outline changes since the last build (or saved baseline)\n  sg [ARGS...]         Pass through to sphinxgrep\n  rg [ARGS...]         Pass through to sphinxgrep ripgrep\n  grep [ARGS...]       Pass through to sphinxgrep grep"
 )]
 struct Args {
     /// Root path (docs srcdir, doctrees dir, or code root). Defaults to current directory.
@@ -129,6 +131,18 @@ struct Args {
     /// Suppress stdout when --output is given.
     #[arg(short = 'q', long)]
     quiet: bool,
+    /// Compare the current outline against the last build (or --baseline).
+    #[arg(long)]
+    diff: bool,
+    /// Include diffstat summary when --diff or `diff` is used.
+    #[arg(long)]
+    stat: bool,
+    /// Explicit outline JSON baseline file for --diff (defaults to <doctreedir>/.sphinxdocrs-outline.json or environment.json).
+    #[arg(long, value_name = "PATH")]
+    baseline: Option<PathBuf>,
+    /// Save the current outline JSON baseline to <doctreedir>/.sphinxdocrs-outline.json (or --baseline).
+    #[arg(long = "save-baseline")]
+    save_baseline: bool,
     /// Optional external language server executable for live LSP symbol trees.
     #[arg(long = "lsp-server")]
     lsp_server: Option<String>,
@@ -150,6 +164,62 @@ struct Args {
 }
 
 fn main() -> ExitCode {
+    let raw_argv: Vec<String> = std::env::args().collect();
+    if let Some(sub) = raw_argv.get(1).map(String::as_str) {
+        match sub {
+            "sg" => {
+                let mut forwarded = Vec::with_capacity(raw_argv.len());
+                forwarded.push("sphinxgrep".to_string());
+                forwarded.extend(raw_argv.iter().skip(2).cloned());
+                return sphinxdocrs::grep::run_cli_with_args(&forwarded);
+            }
+            "rg" => {
+                let mut forwarded = Vec::with_capacity(raw_argv.len() + 1);
+                forwarded.push("sphinxgrep".to_string());
+                forwarded.push("ripgrep".to_string());
+                forwarded.extend(raw_argv.iter().skip(2).cloned());
+                return sphinxdocrs::grep::run_cli_with_args(&forwarded);
+            }
+            "grep" => {
+                let mut forwarded = Vec::with_capacity(raw_argv.len() + 1);
+                forwarded.push("sphinxgrep".to_string());
+                forwarded.push("grep".to_string());
+                forwarded.extend(raw_argv.iter().skip(2).cloned());
+                return sphinxdocrs::grep::run_cli_with_args(&forwarded);
+            }
+            "diff" => {
+                let mut rewritten = Vec::with_capacity(raw_argv.len() + 1);
+                rewritten.push(raw_argv[0].clone());
+                rewritten.push("--diff".to_string());
+                rewritten.extend(raw_argv.iter().skip(2).cloned());
+                let args = match Args::try_parse_from(&rewritten) {
+                    Ok(a) => a,
+                    Err(err) => {
+                        let ok = matches!(
+                            err.kind(),
+                            clap::error::ErrorKind::DisplayHelp
+                                | clap::error::ErrorKind::DisplayVersion
+                        );
+                        let _ = err.print();
+                        return if ok {
+                            ExitCode::SUCCESS
+                        } else {
+                            ExitCode::from(2)
+                        };
+                    }
+                };
+                return match run(args) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(err) => {
+                        eprintln!("sphinx-outline-rs: {err}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
+            _ => {}
+        }
+    }
+
     match run(Args::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -230,7 +300,56 @@ fn run(args: Args) -> Result<(), String> {
         .or_else(|| args.output.as_deref().and_then(OutlineFormat::infer_from_path))
         .unwrap_or(OutlineFormat::Tree);
 
+    if args.diff {
+        let diff = diff_outline_since_last_build(&request, format, args.baseline.as_deref())
+            .map_err(|e| e.to_string())?;
+        let mut rendered = String::new();
+        if args.stat && !diff.stat.is_empty() {
+            rendered.push_str(&diff.stat);
+        }
+        if !diff.outdated_sources.is_empty() {
+            rendered.push_str(&format!(
+                "Outdated source file(s) since last build ({}): {}\n",
+                diff.baseline_source,
+                diff.outdated_sources.join(", ")
+            ));
+        }
+        if diff.patch.is_empty() {
+            if rendered.is_empty() {
+                rendered.push_str("No outline changes since last build.\n");
+            }
+        } else {
+            rendered.push_str(&diff.patch);
+        }
+        if let Some(output_path) = args.output.as_deref() {
+            if let Some(parent) = output_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(output_path, &rendered).map_err(|e| e.to_string())?;
+        }
+        if !(args.quiet && args.output.is_some()) {
+            print!("{rendered}");
+        }
+        if args.save_baseline {
+            let current = generate_outline(&request).map_err(|e| e.to_string())?;
+            let target = args
+                .baseline
+                .unwrap_or_else(|| default_baseline_path(&request));
+            save_outline_baseline(&current, &target).map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+
     let report = generate_outline(&request).map_err(|e| e.to_string())?;
+    if args.save_baseline {
+        let target = args
+            .baseline
+            .unwrap_or_else(|| default_baseline_path(&request));
+        save_outline_baseline(&report, &target).map_err(|e| e.to_string())?;
+    }
     if let Some(output_path) = args.output.as_deref() {
         write_outline_report(&report, format, output_path).map_err(|e| e.to_string())?;
     }

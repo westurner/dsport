@@ -1209,7 +1209,7 @@ environment snapshots; fresh rereads reconstruct exact source origins.
 
 **Verification (2026-12-09):** `cargo test -p sphinxdocrs --lib` passes all
 1,256 library tests, and `cargo test -p sphinxdocrs --test domains_c_cpp`
-passes all 104 native C/C++ integration tests. A prior full
+passes all 105 native C/C++ integration tests. A prior full
 `cargo test -p sphinxdocrs` run passed 1,255 library tests and all then-current
 package targets. `cargo test -p docutilsrs` passes all library and integration
 targets, including 70 library tests and 88 parser integration tests.
@@ -1269,6 +1269,10 @@ string/character contents, escaped quotes, and literal prefixes are not linked
 as identifiers. The native scanners preserve ASCII quoting through smartquote
 processing. The C++ expression fixture now exercises the selected ID mappings
 listed above; it does not claim full C/C++ expression AST or display parity.
+`c_and_cpp_expression_roles_link_identifiers_across_operator_spellings`
+ports C and C++ `expr`/`texpr` role resolution across 24 symbolic and
+alternative operator spellings, and verifies declared identifiers link in
+both domains.
 `cpp_unicode_character_literal_template_bound_uses_encoded_expression_id`
 guards a UTF-8-prefixed universal-character escape through the full C++
 declaration-to-ID path. The expression-v2 unit table also checks operator-call

@@ -4471,6 +4471,77 @@ Expression: :cpp:expr:`a * f(a)`. Text expression: :cpp:texpr:`a * f(a)`.
 }
 
 #[test]
+fn c_and_cpp_expression_roles_link_identifiers_across_operator_spellings() {
+    let expressions = [
+        "a + b",
+        "a - b",
+        "a * b",
+        "a / b",
+        "a % b",
+        "a | b",
+        "a bitor b",
+        "a ^ b",
+        "a xor b",
+        "a & b",
+        "a bitand b",
+        "a || b",
+        "a or b",
+        "a && b",
+        "a and b",
+        "a == b",
+        "a != b",
+        "a not_eq b",
+        "a < b",
+        "a <= b",
+        "a > b",
+        "a >= b",
+        "a << b",
+        "a >> b",
+    ]
+    .join(", ");
+    let source = format!(
+        "\
+.. c:var:: int a
+
+.. c:var:: int b
+
+.. cpp:var:: int a
+
+.. cpp:var:: int b
+
+C: :c:expr:`{expressions}`. C text: :c:texpr:`{expressions}`.
+
+C++: :cpp:expr:`{expressions}`. C++ text: :cpp:texpr:`{expressions}`.
+"
+    );
+    let (_src, _doctrees, mut env) = make_env(&source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+    let mut tree = env.get_doctree("index").unwrap();
+
+    env.resolve_xref_nodes(&mut tree, "index");
+
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for (target, count) in [
+        ("#c.a", 48),
+        ("#c.b", 48),
+        ("#_CPPv41a", 48),
+        ("#_CPPv41b", 48),
+    ] {
+        assert_eq!(
+            links.iter().filter(|uri| **uri == target).count(),
+            count,
+            "unexpected C/C++ expression link count for {target}"
+        );
+    }
+}
+
+#[test]
 fn cpp_expression_and_any_roles_do_not_warn_for_member_targets() {
     let source = "\
 .. cpp:member:: int r

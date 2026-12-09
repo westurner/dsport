@@ -686,6 +686,32 @@ fn collect_source_files(
     Ok(())
 }
 
+/// Hash `lean-toolchain` and `lake-manifest.json` (if present in `root` or
+/// its parent directory) so Lean cache identities invalidate on toolchain or
+/// dependency manifest changes.
+pub(crate) fn lean_workspace_config_hash(root: &Path) -> String {
+    let base = if root.is_file() {
+        root.parent().unwrap_or(root)
+    } else {
+        root
+    };
+    let mut bytes = Vec::new();
+    for filename in ["lean-toolchain", "lake-manifest.json"] {
+        bytes.extend_from_slice(filename.as_bytes());
+        bytes.push(0);
+        let candidate = base.join(filename);
+        match fs::read(&candidate) {
+            Ok(data) => {
+                bytes.extend_from_slice(b"present:");
+                bytes.extend_from_slice(&data);
+            }
+            Err(_) => bytes.extend_from_slice(b"absent"),
+        }
+        bytes.push(0);
+    }
+    hash_bytes(&bytes)
+}
+
 pub(crate) fn hash_bytes(bytes: &[u8]) -> String {
     let mut hash = 0xcbf29ce484222325u64;
     for byte in bytes {

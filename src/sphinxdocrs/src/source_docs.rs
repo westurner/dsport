@@ -1745,6 +1745,132 @@ mod tests {
     }
 
     #[test]
+    fn lean_static_and_hybrid_consumers_preserve_identity_and_enrich_signatures() {
+        let dir = tempfile::tempdir().unwrap();
+        let lean_file = dir.path().join("Demo.lean");
+        std::fs::write(
+            &lean_file,
+            "/-- Static doc. -/\ntheorem Demo.add_zero (n : Nat) : n + 0 = n := rfl\n",
+        )
+        .unwrap();
+
+        let request = SourceAnalysisRequest::new(dir.path());
+        let mut static_decl = SourceDeclaration::new(
+            SourceLanguage::Lean,
+            "pygments-lean4",
+            "Demo.add_zero",
+            ".",
+            DeclarationKind::Theorem,
+            Some("theorem Demo.add_zero (n : Nat) : n + 0 = n".into()),
+            None,
+            "Static doc.",
+            Visibility::Public,
+            SourceSpan::new(
+                &lean_file,
+                SourcePosition {
+                    byte: 0,
+                    line: 2,
+                    column: 0,
+                },
+                None,
+            ),
+        );
+        static_decl.noindex = false;
+
+        let mut lsp_decl = SourceDeclaration::new(
+            SourceLanguage::Lean,
+            "lsp",
+            "Demo.add_zero",
+            ".",
+            DeclarationKind::Theorem,
+            Some("theorem Demo.add_zero (n : Nat) : n + 0 = n".into()),
+            Some("∀ (n : Nat), n + 0 = n".into()),
+            "",
+            Visibility::Unknown,
+            SourceSpan::new(
+                &lean_file,
+                SourcePosition {
+                    byte: 0,
+                    line: 2,
+                    column: 0,
+                },
+                None,
+            ),
+        );
+        lsp_decl
+            .attributes
+            .insert("lsp:definition_path".into(), "Demo.lean".into());
+
+        let static_provider = FixedProvider {
+            kind: SourceBackendKind::Static,
+            declarations: vec![static_decl],
+        };
+        let lsp_provider = FixedProvider {
+            kind: SourceBackendKind::Lsp,
+            declarations: vec![lsp_decl],
+        };
+        let hybrid_session = SourceAnalysisSession::new(
+            SourceBackendMode::Hybrid,
+            Some(Box::new(static_provider)),
+            Some(Box::new(lsp_provider)),
+        );
+        let hybrid_snapshot = hybrid_session.analyze(&request).unwrap();
+        let merged = &hybrid_snapshot.declarations[0];
+        assert_eq!(merged.documentation, "Static doc.");
+        assert_eq!(
+            merged.type_text.as_deref(),
+            Some("∀ (n : Nat), n + 0 = n")
+        );
+        assert_eq!(
+            merged.attributes.get("lsp:definition_path").map(String::as_str),
+            Some("Demo.lean")
+        );
+
+        let mut env = BuildEnvironment::new(
+            SphinxConfig::new_defaults(),
+            EnvProject::new(dir.path(), &[(".rst", "restructuredtext")]),
+            dir.path(),
+            dir.path().join("doctrees"),
+        );
+        env.note_source_snapshot("Demo", hybrid_snapshot.clone())
+            .unwrap();
+        assert!(
+            env.lean_domain
+                .resolve_xref(&env, "index", "thm", "Demo.add_zero")
+                .is_some()
+        );
+        let mut search = SearchIndex::new();
+        search.set_source_objects(env.lean_domain.source_objects());
+        assert!(search.to_json().to_string().contains("Demo.add_zero"));
+
+        struct FixedProvider {
+            kind: SourceBackendKind,
+            declarations: Vec<SourceDeclaration>,
+        }
+        impl SourceSnapshotProvider for FixedProvider {
+            fn backend_kind(&self) -> SourceBackendKind {
+                self.kind
+            }
+            fn analyze(
+                &self,
+                request: &SourceAnalysisRequest,
+            ) -> Result<AnalysisSnapshot, AnalysisError> {
+                let mut snap = AnalysisSnapshot::new(
+                    SourceLanguage::Lean,
+                    "test",
+                    "1",
+                    &request.source_root,
+                    "hash",
+                    self.declarations.clone(),
+                    Vec::new(),
+                );
+                snap.set_request_identity(request);
+                Ok(snap)
+            }
+        }
+    }
+
+    #[test]
     fn static_mode_never_requires_or_uses_lsp_provider() {
         let session = SourceAnalysisSession::new(
             SourceBackendMode::Static,

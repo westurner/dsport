@@ -46,3 +46,44 @@ jobs:
               --lib \
               source_docs::lsp_backend::tests::protected_rust_analyzer_live_returns_document_symbols_without_proc \
               -- --exact --nocapture --test-threads=1
+
+  protected-lean-server:
+    name: Protected Lean 4 LSP (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_NET_RETRY: 10
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - run: git config --global core.checkRoundtrip false
+        working-directory: .
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+      - uses: mozilla-actions/sccache-action@v0.0.10
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+      - name: Install Bubblewrap and elan
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap curl
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.16.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Run protected Lean 4 LSP integration
+        run: |
+          export ELAN_HOME="$HOME/.elan"
+          LEAN_BIN="$("$ELAN_HOME/bin/elan" which lean)"
+          SPHINXDOCRS_LEAN_LSP_COMMAND="$(python3 -c 'import json, sys; print(json.dumps([sys.argv[1], "--server"]))' "$LEAN_BIN")" \
+            cargo test -p sphinxdocrs \
+              --features source-sandbox,lean-source-analysis \
+              --lib \
+              source_docs::lsp_backend::tests::protected_lean_server_live_returns_document_symbols_without_proc \
+              -- --exact --nocapture --test-threads=1

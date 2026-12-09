@@ -401,6 +401,9 @@ fn canonicalize_mxc_paths(paths: &[PathBuf], access: &str) -> Result<Vec<PathBuf
 trait SourceLspClient {
     fn request(&mut self, method: &str, params: Value) -> Result<Value, AnalysisError>;
     fn notify(&self, method: &str, params: Value) -> Result<(), AnalysisError>;
+    fn wait_for_file_progress(&mut self, _uri: &str) -> Result<(), AnalysisError> {
+        Ok(())
+    }
     fn take_diagnostics(
         &self,
         workspace_root: &Path,
@@ -647,6 +650,7 @@ struct LspProcess {
     reader: Option<JoinHandle<()>>,
     writer: Option<JoinHandle<()>>,
     notifications: Receiver<RpcMessage>,
+    buffered_notifications: Mutex<Vec<RpcMessage>>,
     stderr: Option<JoinHandle<String>>,
     stderr_tail: String,
     next_id: u64,
@@ -655,6 +659,7 @@ struct LspProcess {
     session_deadline: Instant,
     server_identity: String,
     server_capability_identity: String,
+    is_lean_server: bool,
     hover_supported: bool,
     definition_supported: bool,
     #[cfg(windows)]
@@ -826,6 +831,7 @@ impl LspProcess {
             reader: Some(reader),
             writer: Some(writer_thread),
             notifications: notification_receiver,
+            buffered_notifications: Mutex::new(Vec::new()),
             stderr,
             stderr_tail: String::new(),
             next_id: 1,
@@ -834,6 +840,7 @@ impl LspProcess {
             session_deadline: Instant::now() + session_timeout,
             server_identity: "unreported".into(),
             server_capability_identity: "unreported".into(),
+            is_lean_server: false,
             hover_supported: false,
             definition_supported: false,
             #[cfg(windows)]
@@ -875,6 +882,11 @@ impl LspProcess {
         }
         process.server_identity = initialize_server_identity(&initialized);
         process.server_capability_identity = initialize_capability_identity(&initialized);
+        process.is_lean_server = initialized
+            .get("serverInfo")
+            .and_then(|info| info.get("name"))
+            .and_then(Value::as_str)
+            .is_some_and(|name| name.to_ascii_lowercase().contains("lean"));
         let capabilities = initialized.get("capabilities");
         process.hover_supported = capabilities
             .and_then(|capabilities| capabilities.get("hoverProvider"))
@@ -946,6 +958,80 @@ impl LspProcess {
             .map_err(|_| protocol_error("LSP writer stopped"))
     }
 
+    fn wait_for_file_progress(&mut self, uri: &str) -> Result<(), AnalysisError> {
+        if self.config.language != SourceLanguage::Lean {
+            return Ok(());
+        }
+        let deadline = (Instant::now() + self.config.request_timeout).min(self.session_deadline);
+        let probe_deadline = if self.is_lean_server {
+            (Instant::now() + Duration::from_millis(150)).min(deadline)
+        } else {
+            Instant::now()
+        };
+        let mut saw_active_processing = false;
+
+        loop {
+            let now = Instant::now();
+            let current_limit = if saw_active_processing {
+                deadline
+            } else {
+                probe_deadline
+            };
+            if now >= current_limit {
+                if saw_active_processing {
+                    self.terminate();
+                    return Err(AnalysisError::BackendUnavailable {
+                        backend: "lsp".to_string(),
+                        message: format!("Lean elaboration ($/lean/fileProgress) timed out for {uri}"),
+                    });
+                }
+                return Ok(());
+            }
+            let wait_for = (current_limit - now).min(Duration::from_millis(20));
+            let received = if wait_for.is_zero() {
+                self.notifications.try_recv().ok()
+            } else {
+                match self.notifications.recv_timeout(wait_for) {
+                    Ok(msg) => Some(msg),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if saw_active_processing && self.child.try_wait().ok().flatten().is_some() {
+                            self.terminate();
+                            return Err(AnalysisError::BackendUnavailable {
+                                backend: "lsp".into(),
+                                message: "Lean server exited during $/lean/fileProgress".into(),
+                            });
+                        }
+                        None
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                }
+            };
+            let Some(message) = received else {
+                continue;
+            };
+            if message.method.as_deref() == Some("$/lean/fileProgress") {
+                let params = message.params.as_ref().unwrap_or(&Value::Null);
+                let msg_uri = params
+                    .get("textDocument")
+                    .and_then(|doc| doc.get("uri"))
+                    .and_then(Value::as_str);
+                if msg_uri == Some(uri) {
+                    let processing = params
+                        .get("processing")
+                        .and_then(Value::as_array)
+                        .map_or(false, |arr| !arr.is_empty());
+                    if processing {
+                        saw_active_processing = true;
+                    } else {
+                        return Ok(());
+                    }
+                }
+            } else if let Ok(mut buffered) = self.buffered_notifications.lock() {
+                buffered.push(message);
+            }
+        }
+    }
+
     fn take_diagnostics(
         &self,
         workspace_root: &Path,
@@ -955,7 +1041,14 @@ impl LspProcess {
         let Ok(workspace_root) = workspace_root.canonicalize() else {
             return;
         };
+        let mut messages = Vec::new();
+        if let Ok(mut buffered) = self.buffered_notifications.lock() {
+            messages.append(&mut *buffered);
+        }
         while let Ok(message) = self.notifications.try_recv() {
+            messages.push(message);
+        }
+        for message in messages {
             if message.method.as_deref() != Some("textDocument/publishDiagnostics") {
                 continue;
             }
@@ -1086,6 +1179,10 @@ impl SourceLspClient for LspProcess {
 
     fn notify(&self, method: &str, params: Value) -> Result<(), AnalysisError> {
         LspProcess::notify(self, method, params)
+    }
+
+    fn wait_for_file_progress(&mut self, uri: &str) -> Result<(), AnalysisError> {
+        LspProcess::wait_for_file_progress(self, uri)
     }
 
     fn take_diagnostics(
@@ -1585,6 +1682,12 @@ impl LspSnapshotProvider {
         bytes.extend_from_slice(self.config.workspace_root.to_string_lossy().as_bytes());
         bytes.extend_from_slice(&self.config.request_timeout.as_millis().to_le_bytes());
         bytes.extend_from_slice(&(self.config.max_message_bytes as u64).to_le_bytes());
+        if self.config.language == SourceLanguage::Lean {
+            bytes.extend_from_slice(
+                crate::source_analysis::lean_workspace_config_hash(&self.config.workspace_root)
+                    .as_bytes(),
+            );
+        }
         for argument in &self.config.command {
             bytes.extend_from_slice(argument.as_bytes());
             bytes.push(0);
@@ -1911,6 +2014,9 @@ impl LspSnapshotProvider {
                 "textDocument": {"uri":uri, "languageId":language_id, "version":1, "text":text}
             }),
         )?;
+        if self.config.language == SourceLanguage::Lean {
+            process.wait_for_file_progress(&uri)?;
+        }
         let symbols = process.request(
             "textDocument/documentSymbol",
             json!({"textDocument":{"uri":uri}}),
@@ -2783,6 +2889,96 @@ mod tests {
                 .iter()
                 .any(|declaration| { declaration.qualified_name.ends_with("lspLiveProbe") })
         );
+    }
+
+    #[cfg(all(feature = "source-sandbox", target_os = "linux"))]
+    #[test]
+    fn protected_lean_server_live_returns_document_symbols_without_proc() {
+        let Ok(command) = std::env::var("SPHINXDOCRS_LEAN_LSP_COMMAND") else {
+            eprintln!(
+                "skipping protected Lean live test: SPHINXDOCRS_LEAN_LSP_COMMAND is unset"
+            );
+            return;
+        };
+        let command: Vec<String> = serde_json::from_str(&command)
+            .expect("SPHINXDOCRS_LEAN_LSP_COMMAND must be a JSON string array");
+        assert!(!command.is_empty(), "Lean LSP argv must not be empty");
+        let home = PathBuf::from(std::env::var_os("HOME").expect("HOME is required"));
+        let elan_home = PathBuf::from(
+            std::env::var_os("ELAN_HOME").unwrap_or_else(|| home.join(".elan").into_os_string()),
+        );
+        let workspace = TempDir::new().unwrap();
+        let source = workspace.path().join("Main.lean");
+        std::fs::write(&source, "def lspProtectedLeanProbe : Nat := 42\n").unwrap();
+
+        let mut settings = SourceDocsSettings::default();
+        settings.backend = super::super::provider::SourceBackendMode::Lsp;
+        settings.lsp_sandbox = SourceSandboxMode::ProtectedLsp;
+        settings.lsp_timeout_ms = 120_000;
+        settings.lsp_servers.insert("lean".into(), command);
+        settings.lsp_read_only_roots.push(elan_home.clone());
+        settings
+            .lsp_server_environment
+            .entry("lean".into())
+            .or_default()
+            .insert("ELAN_HOME".into(), elan_home.to_string_lossy().into_owned());
+        settings
+            .lsp_sandbox_environment
+            .insert("LANG".into(), "C".into());
+        let provider =
+            LspSnapshotProvider::from_settings(&settings, SourceLanguage::Lean, workspace.path())
+                .unwrap();
+        let mut request = SourceAnalysisRequest::new(workspace.path());
+        request.selected.push(source);
+
+        let snapshot = provider.analyze(&request).unwrap();
+        assert!(
+            snapshot
+                .declarations
+                .iter()
+                .any(|declaration| declaration.qualified_name.ends_with("lspProtectedLeanProbe"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lean_file_progress_waits_for_elaboration_preserves_diagnostics_and_times_out() {
+        let workspace = TempDir::new().unwrap();
+        let source = workspace.path().join("Demo.lean");
+        std::fs::write(&source, "theorem add_zero (n : Nat) : n + 0 = n := by sorry\n").unwrap();
+        std::fs::write(workspace.path().join("lean-toolchain"), "leanprover/lean4:v4.16.0\n")
+            .unwrap();
+
+        let mut config = fake_server_config(workspace.path(), "lean-progress");
+        config.language = SourceLanguage::Lean;
+        let provider = LspSnapshotProvider::new(config.clone());
+        let mut request = SourceAnalysisRequest::new(workspace.path());
+        request.selected.push(source.clone());
+
+        let snapshot = provider.analyze(&request).unwrap();
+        assert!(
+            snapshot
+                .declarations
+                .iter()
+                .any(|d| d.qualified_name == "Demo.add_zero")
+        );
+        assert!(
+            snapshot
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("sorry"))
+        );
+        let id_v1 = provider.cache_identity(&request);
+        std::fs::write(workspace.path().join("lean-toolchain"), "leanprover/lean4:v4.17.0\n")
+            .unwrap();
+        assert_ne!(id_v1, provider.cache_identity(&request));
+
+        let mut timeout_config = fake_server_config(workspace.path(), "lean-progress-timeout");
+        timeout_config.language = SourceLanguage::Lean;
+        timeout_config.request_timeout = Duration::from_millis(200);
+        let timeout_provider = LspSnapshotProvider::new(timeout_config);
+        let err = timeout_provider.analyze(&request).unwrap_err();
+        assert!(err.to_string().contains("fileProgress") || err.to_string().contains("timed out"));
     }
 
     #[cfg(unix)]

@@ -98,8 +98,9 @@ impl SourceAnalyzer for ArboriumLeanAnalyzer {
 
     fn cache_identity(&self, request: &SourceAnalysisRequest) -> String {
         format!(
-            "lean-source-v1:{BACKEND_VERSION}:{}",
-            request.cache_identity()
+            "lean-source-v1:{BACKEND_VERSION}:{}:toolchain={}",
+            request.cache_identity(),
+            super::lean_workspace_config_hash(&request.source_root)
         )
     }
 }

@@ -73,6 +73,76 @@ while True:
                     },
                 }
             )
+        elif mode == "lean-progress" and method == "textDocument/didOpen":
+            uri = message["params"]["textDocument"]["uri"]
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "$/lean/fileProgress",
+                    "params": {
+                        "textDocument": {"uri": uri, "version": 1},
+                        "processing": [
+                            {
+                                "range": {
+                                    "start": {"line": 0, "character": 0},
+                                    "end": {"line": 0, "character": 10},
+                                },
+                                "kind": 1,
+                            }
+                        ],
+                    },
+                }
+            )
+            time.sleep(0.03)
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/publishDiagnostics",
+                    "params": {
+                        "uri": uri,
+                        "diagnostics": [
+                            {
+                                "range": {
+                                    "start": {"line": 0, "character": 0},
+                                    "end": {"line": 0, "character": 1},
+                                },
+                                "severity": 2,
+                                "message": "declaration uses 'sorry'",
+                            }
+                        ],
+                    },
+                }
+            )
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "$/lean/fileProgress",
+                    "params": {
+                        "textDocument": {"uri": uri, "version": 1},
+                        "processing": [],
+                    },
+                }
+            )
+        elif mode == "lean-progress-timeout" and method == "textDocument/didOpen":
+            uri = message["params"]["textDocument"]["uri"]
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "$/lean/fileProgress",
+                    "params": {
+                        "textDocument": {"uri": uri, "version": 1},
+                        "processing": [
+                            {
+                                "range": {
+                                    "start": {"line": 0, "character": 0},
+                                    "end": {"line": 0, "character": 10},
+                                },
+                                "kind": 1,
+                            }
+                        ],
+                    },
+                }
+            )
         continue
     if method == "initialize" and mode == "initialize-crash":
         sys.stderr.write("fixture initialize failure\n")
@@ -80,15 +150,16 @@ while True:
         sys.exit(4)
     elif method == "initialize":
         capabilities = {"documentSymbolProvider": True}
-        if mode == "hover":
+        if mode in ("hover", "lean-progress"):
             capabilities["hoverProvider"] = True
         if mode == "definition":
             capabilities["definitionProvider"] = True
+        server_name = "fake-lean4-lsp" if mode.startswith("lean-progress") else "fake-lsp"
         result = {
             "capabilities": capabilities,
-            "serverInfo": {"name": "fake-lsp", "version": "fixture-1"},
+            "serverInfo": {"name": server_name, "version": "fixture-1"},
         }
-    elif method == "textDocument/hover" and mode == "hover":
+    elif method == "textDocument/hover" and mode in ("hover", "lean-progress"):
         result = {"contents": {"kind": "markdown", "value": "Hover **answer**"}}
     elif method == "textDocument/definition" and mode == "definition":
         result = {
@@ -112,6 +183,28 @@ while True:
         ])
         time.sleep(5)
         continue
+    elif method == "textDocument/documentSymbol" and mode == "lean-progress":
+        result = [
+            {
+                "name": "Demo",
+                "kind": 3,
+                "range": {
+                    "start": {"line": 0, "character": 0},
+                    "end": {"line": 0, "character": 0},
+                },
+                "children": [
+                    {
+                        "name": "add_zero",
+                        "kind": 12,
+                        "detail": "theorem add_zero (n : Nat) : n + 0 = n",
+                        "range": {
+                            "start": {"line": 0, "character": 0},
+                            "end": {"line": 0, "character": 0},
+                        },
+                    }
+                ],
+            }
+        ]
     elif method == "textDocument/documentSymbol":
         result = [
             {

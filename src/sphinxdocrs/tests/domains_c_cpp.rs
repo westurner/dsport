@@ -2436,6 +2436,60 @@ fn cpp_requires_clause_nonfunction_ids_match_upstream() {
 }
 
 #[test]
+fn cpp_template_template_parameter_requires_clause_id_matches_upstream() {
+    let source = "\
+.. cpp:function:: template<template<typename T> requires R<T> typename X> void f()
+
+References: :cpp:func:`f`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let expected = "_CPPv4II0EIQ1RI1TEE0E1fvv";
+    assert!(
+        object_ids(&tree).contains(&expected.to_string()),
+        "missing template-template constraint ID {expected}: {:?}\n{}",
+        object_ids(&tree),
+        docutilsrs::pseudo_xml(&tree)
+    );
+    env.resolve_xref_nodes(&mut tree, "index");
+    assert!(
+        unresolved_xrefs(&tree).is_empty(),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
+fn cpp_multiple_constrained_template_heads_keep_canonical_id() {
+    let source = "\
+.. cpp:function:: template<typename T> requires R<T> template<typename U> requires S<T> void A<T>::f() requires B
+
+References: :cpp:func:`A<T>::f`.
+";
+    let (_src, _doctrees, mut env) = make_env(source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("index").unwrap();
+    let expected = "_CPPv4I0EIQ1RI1TEEI0EIQaa1SI1TE1BEN1A1fEvv";
+    let ids = object_ids(&tree);
+    assert!(
+        ids.contains(&expected.to_string()),
+        "missing multiple-template-head constraint ID {expected}: {ids:?}\n{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+    env.resolve_xref_nodes(&mut tree, "index");
+    assert!(
+        unresolved_xrefs(&tree).is_empty(),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_template_argument_expression_table_matches_upstream() {
     let source = "\
 .. cpp:function:: template<typename F> void allow(F *f, typename func<F, B, G != 1>::type tt)

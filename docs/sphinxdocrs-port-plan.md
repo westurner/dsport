@@ -935,8 +935,10 @@ registration and xref portion of `test_domain_cpp_ast_requires_clauses` for
 leading/trailing and nested logical clauses, including exact Itanium IDs for
 the basic function cases. `cpp_requires_clause_nonfunction_ids_match_upstream`
 ports constrained alias, class, union, and member IDs from the same upstream
-matrix. Requirements nested inside template-template parameters and multiple
-constrained template headers remain open.
+matrix. `cpp_template_template_parameter_requires_clause_id_matches_upstream`
+and `cpp_multiple_constrained_template_heads_keep_canonical_id` cover the
+remaining template-template and multi-header cases; together these fixtures
+port all cases in `test_domain_cpp_ast_requires_clauses`.
 
 `cpp_member_arrays_and_bit_fields_register_the_declared_names` ports
 representative `test_domain_cpp_ast_member_definitions` declarators; the
@@ -1137,7 +1139,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-09):** all 6 signature-helper unit tests, all 81
+**Verification (2026-12-09):** all 6 signature-helper unit tests, all 83
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

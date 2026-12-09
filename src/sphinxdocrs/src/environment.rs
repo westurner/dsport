@@ -6779,6 +6779,11 @@ fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> O
     } else {
         format!("{}::{name}", scope.unwrap_or_default())
     };
+    let name = if is_function && !template_id.is_empty() {
+        cpp_strip_template_arguments_from_scope(&name)
+    } else {
+        name
+    };
     let mut encoded_name = cpp_encode_name(&name)?;
     let mut member_qualifiers = String::new();
     if qualifiers
@@ -6835,23 +6840,120 @@ fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> O
     ))
 }
 
+fn cpp_strip_template_arguments_from_scope(qualified_name: &str) -> String {
+    let Some((scope, name)) = qualified_name.rsplit_once("::") else {
+        return qualified_name.to_string();
+    };
+    let mut unqualified_scope = String::new();
+    let mut template_depth = 0usize;
+    for character in scope.chars() {
+        match character {
+            '<' => template_depth += 1,
+            '>' => template_depth = template_depth.saturating_sub(1),
+            _ if template_depth == 0 => unqualified_scope.push(character),
+            _ => {}
+        }
+    }
+    format!("{unqualified_scope}::{name}")
+}
+
 fn cpp_template_prefix(declaration: &str) -> (String, &str) {
-    let trimmed = declaration.trim_start();
-    let Some(rest) = trimmed.strip_prefix("template") else {
-        return cpp_template_introduction_prefix(trimmed)
-            .unwrap_or_else(|| (String::new(), declaration));
-    };
-    let rest = rest.trim_start();
-    let Some(rest) = rest.strip_prefix('<') else {
-        return (String::new(), declaration);
-    };
-    let mut depth = 1;
+    let mut rest = declaration.trim_start();
+    let mut template_id = String::new();
+    loop {
+        let Some(after_keyword) = rest.strip_prefix("template") else {
+            if template_id.is_empty() {
+                return cpp_template_introduction_prefix(rest)
+                    .unwrap_or_else(|| (String::new(), declaration));
+            }
+            return (template_id, rest);
+        };
+        let Some(parameters_source) = after_keyword.trim_start().strip_prefix('<') else {
+            return (template_id, declaration);
+        };
+        let mut depth = 1usize;
+        let mut close = None;
+        for (index, character) in parameters_source.char_indices() {
+            match character {
+                '<' => depth += 1,
+                '>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(close) = close else {
+            return (template_id, declaration);
+        };
+        let parameters = split_cpp_parameters(&parameters_source[..close]);
+        let header_id = if parameters.is_empty() || parameters == [""] {
+            "IE".to_string()
+        } else if parameters.len() == 1 {
+            cpp_template_template_parameter_id(parameters[0]).unwrap_or_else(|| "I0E".to_string())
+        } else {
+            let mut encoded = String::from("I");
+            for index in 0..parameters.len() {
+                encoded.push_str(&index.to_string());
+            }
+            encoded.push('E');
+            encoded
+        };
+        let after_header = parameters_source[close + 1..].trim_start();
+        template_id.push_str(&header_id);
+
+        if let Some(after_requires) = after_header.strip_prefix("requires ")
+            && let Some(next_template) = cpp_next_template_head_start(after_requires)
+        {
+            let constraint = after_requires[..next_template].trim();
+            let Some(encoded_constraint) = cpp_encode_constraint_expression(constraint) else {
+                return (String::new(), declaration);
+            };
+            template_id.push_str(&format!("IQ{encoded_constraint}E"));
+            rest = after_requires[next_template..].trim_start();
+            continue;
+        }
+        if cpp_starts_template_head(after_header) {
+            rest = after_header;
+            continue;
+        }
+        return (template_id, after_header);
+    }
+}
+
+fn cpp_starts_template_head(source: &str) -> bool {
+    source
+        .trim_start()
+        .strip_prefix("template")
+        .is_some_and(|rest| rest.trim_start().starts_with('<'))
+}
+
+fn cpp_next_template_head_start(source: &str) -> Option<usize> {
+    source.match_indices("template").find_map(|(index, _)| {
+        let previous_is_boundary = source[..index]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace);
+        (previous_is_boundary && cpp_starts_template_head(&source[index..])).then_some(index)
+    })
+}
+
+fn cpp_template_template_parameter_id(parameter: &str) -> Option<String> {
+    let rest = parameter.trim().strip_prefix("template")?.trim_start();
+    if !rest.starts_with('<') {
+        return None;
+    }
+
+    let mut depth = 0usize;
     let mut close = None;
     for (index, character) in rest.char_indices() {
         match character {
             '<' => depth += 1,
             '>' => {
-                depth -= 1;
+                depth = depth.checked_sub(1)?;
                 if depth == 0 {
                     close = Some(index);
                     break;
@@ -6860,23 +6962,26 @@ fn cpp_template_prefix(declaration: &str) -> (String, &str) {
             _ => {}
         }
     }
-    let Some(close) = close else {
-        return (String::new(), declaration);
+    let close = close?;
+    let inner_parameters = split_cpp_parameters(&rest[1..close]);
+    let (Some(constraint), _) = cpp_split_leading_requires(rest[close + 1..].trim_start())
+    else {
+        return None;
     };
-    let parameters = split_cpp_parameters(&rest[..close]);
-    let template_id = if parameters.is_empty() || parameters == [""] {
-        "IE".to_string()
-    } else if parameters.len() == 1 {
-        "I0E".to_string()
-    } else {
-        let mut encoded = String::from("I");
-        for index in 0..parameters.len() {
-            encoded.push_str(&index.to_string());
-        }
-        encoded.push('E');
-        encoded
+    let inner_id = match inner_parameters.len() {
+        0 => "IE".to_string(),
+        1 => "I0E".to_string(),
+        count => format!(
+            "I{}E",
+            (0..count)
+                .map(|index| index.to_string())
+                .collect::<String>()
+        ),
     };
-    (template_id, rest[close + 1..].trim_start())
+    Some(format!(
+        "I{inner_id}IQ{}E0E",
+        cpp_encode_constraint_expression(constraint)?
+    ))
 }
 
 fn cpp_template_introduction_prefix(declaration: &str) -> Option<(String, &str)> {

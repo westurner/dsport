@@ -1023,8 +1023,9 @@ the normalized `virtual private` signature.
 `test_domain_cpp_ast_placeholder_types`, including constrained `auto`,
 `decltype(auto)`, const references, and whitespace normalization.
 `cpp_template_array_bound_literals_match_upstream` ports C++ v2 IDs for
-`nullptr`, booleans, integer suffix orderings/separators, and decimal/hex float
-array bounds from `test_domain_cpp_ast_expressions`.
+`nullptr`, booleans, integer suffix orderings/separators, decimal/hex floats,
+character and string literals, and representative user-defined literals from
+`test_domain_cpp_ast_expressions`.
 `cpp_function_parameter_pointer_cv_ids_match_upstream` ports pointer
 `const`/`volatile` parameter IDs from the same upstream matrix, including
 canonical pointer-level and pointee-level qualifier ordering.

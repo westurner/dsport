@@ -3220,6 +3220,12 @@ fn cpp_template_array_bound_literals_match_upstream() {
     ]
     .map(|(expression, id)| (expression.to_string(), format!("_CPPv4{id}")))
     .to_vec();
+    for expression in ["5_udl", "5uludl", r#""abc"_udl"#, "6.62607015e-34q_J"] {
+        expressions.push((
+            expression.to_string(),
+            format!("_CPPv4IE1CIA{expression}_1aE"),
+        ));
+    }
     let integer_literals = [
         "5",
         "0",
@@ -3297,6 +3303,29 @@ fn cpp_template_array_bound_literals_match_upstream() {
             expressions.push((expression.clone(), format!("_CPPv4IE1CIA{expression}_1aE")));
         }
     }
+    let character_literals = [
+        r#"'a'"#,
+        r#"'\n'"#,
+        r#"'\012'"#,
+        r#"'\0'"#,
+        r#"'\x0a'"#,
+        r#"'\x0A'"#,
+        r#"'\u0a42'"#,
+        r#"'\u0A42'"#,
+        r#"'\U0001f34c'"#,
+        r#"'\U0001F34C'"#,
+    ];
+    for prefix in ["", "u8", "u", "U", "L"] {
+        for literal in character_literals {
+            let expression = format!("{prefix}{literal}");
+            expressions.push((expression.clone(), format!("_CPPv4IE1CIA{expression}_1aE")));
+        }
+    }
+    let string_literal = r#""abc\"cba""#;
+    expressions.push((
+        string_literal.to_string(),
+        format!("_CPPv4IE1CIA{string_literal}_1aE"),
+    ));
     expressions.sort_by(|left, right| left.0.cmp(&right.0));
     expressions.dedup_by(|left, right| left.0 == right.0);
     let source = expressions

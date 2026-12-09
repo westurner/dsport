@@ -1179,6 +1179,12 @@ whole-doc comparator has no C/C++-owned gaps. The new parameter regression
 extends the upstream C `test_domain_c_build_function_param_target` contract
 with nested function-pointer parameters; the call-operator regression
 extends the upstream `test_domain_cpp.py` operator and role fixtures.
+`test_domain_cpp_normalize_unspecialized_template_args` remains pending
+alongside H8b: upstream verifies C++ symbol-tree merges, while the Rust domain
+currently stores flat object and overload maps. The C/C++ signature line-length
+tests also remain pending: `ObjectDescription` stores opaque `sig_text`, so
+structured parameter lists and HTML/text wrapping behavior must be implemented
+before those upstream cases can be meaningfully ported.
 
 Design note: define
 `trait Domain { fn name(); fn resolve_xref(..); fn get_objects(..); fn merge_domaindata(..); }`

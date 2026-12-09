@@ -7987,6 +7987,38 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
             cpp_encode_expression_v2(alternative)?
         ));
     }
+    for (operator, code) in [
+        ("||", "oo"),
+        ("or", "oo"),
+        ("&&", "aa"),
+        ("and", "aa"),
+        ("|", "or"),
+        ("bitor", "or"),
+        ("^", "eo"),
+        ("xor", "eo"),
+        ("&", "an"),
+        ("bitand", "an"),
+        ("==", "eq"),
+        ("!=", "ne"),
+        ("not_eq", "ne"),
+        ("<=>", "ss"),
+        ("<=", "le"),
+        (">=", "ge"),
+        ("<<", "ls"),
+        (">>", "rs"),
+        ("<", "lt"),
+        (">", "gt"),
+        ("->*", "pm"),
+        (".*", "ds"),
+    ] {
+        if let Some((left, right)) = cpp_split_expression_token(expression, operator) {
+            return Some(format!(
+                "{code}{}{}",
+                cpp_encode_expression_v2(left)?,
+                cpp_encode_expression_v2(right)?
+            ));
+        }
+    }
     if let Some((left, right)) = cpp_split_expression_operator(expression, '+') {
         return Some(format!(
             "pl{}{}",
@@ -8051,6 +8083,90 @@ fn cpp_encode_expression_v2(expression: &str) -> Option<String> {
             && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
     });
     is_name.then(|| cpp_encode_name(expression)).flatten()
+}
+
+fn cpp_split_expression_token<'a>(expression: &'a str, token: &str) -> Option<(&'a str, &'a str)> {
+    let (mut angle, mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize, 0usize);
+    let mut quote = None;
+    let mut escaped = false;
+    let mut split = None;
+    let mut cursor = 0;
+
+    while cursor < expression.len() {
+        let character = expression[cursor..].chars().next()?;
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            cursor += character.len_utf8();
+            continue;
+        }
+
+        if character == '"' || character == '\'' {
+            quote = Some(character);
+            cursor += character.len_utf8();
+            continue;
+        }
+
+        if angle == 0
+            && paren == 0
+            && bracket == 0
+            && brace == 0
+            && expression[cursor..].starts_with(token)
+        {
+            let end = cursor + token.len();
+            let previous = expression[..cursor].chars().next_back();
+            let previous_nonspace = expression[..cursor].trim_end().chars().next_back();
+            let next = expression[end..].chars().next();
+            let word_token = token
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_');
+            let word_boundary = !word_token
+                || (!previous.is_some_and(|character| {
+                    character.is_ascii_alphanumeric() || character == '_'
+                }) && !next.is_some_and(|character| {
+                    character.is_ascii_alphanumeric() || character == '_'
+                }));
+            let spaced_comparison = !matches!(token, "<" | ">")
+                || (previous.is_some_and(char::is_whitespace)
+                    && next.is_some_and(char::is_whitespace));
+            let compound_operator = !matches!(token, "|" | "&" | "^")
+                || (!matches!(previous, Some('|' | '&' | '^'))
+                    && !matches!(next, Some('|' | '&' | '^' | '=')));
+            let binary_left_operand = !matches!(token, "|" | "&" | "^")
+                || previous_nonspace.is_some_and(|character| {
+                    !matches!(
+                        character,
+                        '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '!' | '=' | '?' | ':' | '(' | ','
+                    )
+                });
+            if word_boundary && spaced_comparison && compound_operator && binary_left_operand {
+                split = Some((cursor, end));
+                cursor = end;
+                continue;
+            }
+        }
+
+        match character {
+            '<' => angle += 1,
+            '>' => angle = angle.saturating_sub(1),
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            _ => {}
+        }
+        cursor += character.len_utf8();
+    }
+
+    let (start, end) = split?;
+    Some((&expression[..start], &expression[end..]))
 }
 
 fn cpp_split_expression_operator(expression: &str, operator: char) -> Option<(&str, &str)> {

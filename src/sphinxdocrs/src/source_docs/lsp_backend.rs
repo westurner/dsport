@@ -52,6 +52,14 @@ const CLIENT_NAME: &str = "sphinxdocrs";
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CLIENT_CAPABILITY_PROFILE: &str = "document-symbol-hover-definition-v1";
 
+/// Raw nested LSP `textDocument/documentSymbol` tree for a single source file.
+#[derive(Debug, Clone)]
+pub struct LspFileSymbolTree {
+    pub path: PathBuf,
+    pub server_identity: Option<String>,
+    pub symbols: Vec<Value>,
+}
+
 #[derive(Debug, Clone)]
 pub struct LspServerConfig {
     pub command: Vec<String>,
@@ -2014,6 +2022,65 @@ impl LspSnapshotProvider {
             &process.server_capability_identity,
         );
         Ok(snapshot)
+    }
+
+    /// Query raw nested LSP `textDocument/documentSymbol` trees per source file.
+    pub fn document_symbol_trees(
+        &self,
+        request: &SourceAnalysisRequest,
+    ) -> Result<Vec<LspFileSymbolTree>, AnalysisError> {
+        let paths = self.source_paths(request)?;
+        let mut guard = self.process.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.is_none() {
+            *guard = Some(LspProcess::start(self.config.clone(), self.execution.clone())?);
+        }
+        let process = guard.as_mut().expect("LSP process initialized");
+        let server_identity = process.server_identity.clone();
+        let mut out = Vec::with_capacity(paths.len());
+        let language_id = match self.config.language {
+            SourceLanguage::Rust => "rust",
+            SourceLanguage::Lean => "lean4",
+            SourceLanguage::Python => "python",
+        };
+        for path in &paths {
+            let uri = file_uri(path)?;
+            let mut text = String::new();
+            std::fs::File::open(path)
+                .and_then(|file| {
+                    file.take((MAX_SOURCE_DOCUMENT_BYTES as u64) + 1)
+                        .read_to_string(&mut text)
+                })
+                .map_err(|error| AnalysisError::Io {
+                    path: path.display().to_string(),
+                    message: error.to_string(),
+                })?;
+            if text.len() > MAX_SOURCE_DOCUMENT_BYTES {
+                return Err(AnalysisError::InvalidRequest(format!(
+                    "LSP source file exceeds the {MAX_SOURCE_DOCUMENT_BYTES}-byte document limit"
+                )));
+            }
+            process.notify(
+                "textDocument/didOpen",
+                json!({
+                    "textDocument": {"uri": uri, "languageId": language_id, "version": 1, "text": text}
+                }),
+            )?;
+            process.wait_for_document_ready(&uri)?;
+            let symbols = process.request(
+                "textDocument/documentSymbol",
+                json!({"textDocument": {"uri": uri}}),
+            )?;
+            let _ = process.notify("textDocument/didClose", json!({"textDocument": {"uri": uri}}));
+            let items = symbols
+                .as_array()
+                .ok_or_else(|| protocol_error("documentSymbol result is not an array"))?;
+            out.push(LspFileSymbolTree {
+                path: path.clone(),
+                server_identity: (!server_identity.is_empty()).then(|| server_identity.clone()),
+                symbols: items.clone(),
+            });
+        }
+        Ok(out)
     }
 
     /// Opt-in `$/lean/rpc/*` probe to inspect elaborated Lean declaration

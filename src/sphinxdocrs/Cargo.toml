@@ -225,3 +225,7 @@ path = "src/bin/sphinx_errors.rs"
 [[bin]]
 name = "sphinx-source-status"
 path = "src/bin/sphinx_source_port.rs"
+
+[[bin]]
+name = "sphinx-outline-rs"
+path = "src/bin/sphinx_outline.rs"

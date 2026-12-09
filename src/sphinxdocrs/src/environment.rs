@@ -1797,6 +1797,8 @@ impl BuildEnvironment {
         let (expanded_lean_source, lean_snapshots) =
             self.expand_lean_module_directives(docname, source)?;
         let source = expanded_lean_source.as_deref().unwrap_or(source);
+        let expanded_outline_source = self.expand_outline_directives(docname, source)?;
+        let source = expanded_outline_source.as_deref().unwrap_or(source);
         let highlighted_source = self.apply_highlight_language(source);
         let parse_source = highlighted_source.as_deref().unwrap_or(source);
         let mut tree = self.parse_source(docname, parse_source)?;
@@ -2612,6 +2614,204 @@ impl BuildEnvironment {
             None
         };
         Ok((rewritten, merged_snapshots))
+    }
+
+    fn expand_outline_directives(
+        &self,
+        docname: &str,
+        source: &str,
+    ) -> Result<Option<String>, BuildError> {
+        let lines: Vec<&str> = source.lines().collect();
+        let mut output = Vec::with_capacity(lines.len());
+        let mut changed = false;
+        let mut index = 0usize;
+        let doc_dir = self
+            .doc2path(docname)
+            .parent()
+            .unwrap_or(self.srcdir.as_path())
+            .to_path_buf();
+
+        while index < lines.len() {
+            let line = lines[index];
+            let trimmed = line.trim_start();
+            let indent = source_indentation(line);
+            let matched = [".. outline::", ".. sphinx-outline::", ".. graph-outline::"]
+                .iter()
+                .find_map(|prefix| trimmed.strip_prefix(prefix));
+            if indent == 0
+                && let Some(arg) = matched
+            {
+                let mut kind_raw = arg.trim().to_string();
+                let mut format_raw: Option<String> = None;
+                let mut source_opt: Option<String> = None;
+                let mut doctrees_opt: Option<String> = None;
+                let mut language_opt: Option<String> = None;
+                let mut depth_opt: Option<usize> = None;
+                let mut filter_opt: Option<String> = None;
+                let mut include_hidden = false;
+                let mut include_private = false;
+                let mut output_opt: Option<String> = None;
+
+                let mut next = index + 1;
+                while next < lines.len() {
+                    let opt_line = lines[next].trim();
+                    if opt_line.is_empty() {
+                        next += 1;
+                        continue;
+                    }
+                    if let Some(rest) = opt_line.strip_prefix(":kind:") {
+                        kind_raw = rest.trim().to_string();
+                        next += 1;
+                        continue;
+                    }
+                    if let Some(rest) = opt_line.strip_prefix(":format:") {
+                        format_raw = Some(rest.trim().to_string());
+                        next += 1;
+                        continue;
+                    }
+                    if let Some(rest) = opt_line.strip_prefix(":source:") {
+                        source_opt = Some(rest.trim().to_string());
+                        next += 1;
+                        continue;
+                    }
+                    if let Some(rest) = opt_line.strip_prefix(":doctrees:") {
+                        doctrees_opt = Some(rest.trim().to_string());
+                        next += 1;
+                        continue;
+                    }
+                    if let Some(rest) = opt_line.strip_prefix(":language:") {
+                        language_opt = Some(rest.trim().to_string());
+                        next += 1;
+                        continue;
+                    }
+                    if let Some(rest) = opt_line
+                        .strip_prefix(":depth:")
+                        .or_else(|| opt_line.strip_prefix(":maxdepth:"))
+                    {
+                        depth_opt = rest.trim().parse::<usize>().ok();
+                        next += 1;
+                        continue;
+                    }
+                    if let Some(rest) = opt_line.strip_prefix(":filter:") {
+                        filter_opt = Some(rest.trim().to_string());
+                        next += 1;
+                        continue;
+                    }
+                    if matches!(opt_line, ":include-hidden:" | ":hidden:") {
+                        include_hidden = true;
+                        next += 1;
+                        continue;
+                    }
+                    if matches!(opt_line, ":include-private:" | ":private:") {
+                        include_private = true;
+                        next += 1;
+                        continue;
+                    }
+                    if let Some(rest) = opt_line.strip_prefix(":output:") {
+                        output_opt = Some(rest.trim().to_string());
+                        next += 1;
+                        continue;
+                    }
+                    if opt_line.starts_with(':') {
+                        next += 1;
+                        continue;
+                    }
+                    break;
+                }
+
+                let kind = if kind_raw.is_empty() {
+                    crate::outline::OutlineKind::All
+                } else {
+                    crate::outline::OutlineKind::from_str_lossy(&kind_raw).ok_or_else(|| {
+                        BuildError::Other(format!("unknown outline :kind: {kind_raw:?}"))
+                    })?
+                };
+                let format = match format_raw.as_deref() {
+                    Some(raw) if !raw.is_empty() => crate::outline::OutlineFormat::from_str_lossy(
+                        raw,
+                    )
+                    .ok_or_else(|| {
+                        BuildError::Other(format!("unknown outline :format: {raw:?}"))
+                    })?,
+                    _ => crate::outline::OutlineFormat::Tree,
+                };
+                let resolve_rel = |raw: &str| {
+                    let p = Path::new(raw);
+                    if p.is_absolute() {
+                        p.to_path_buf()
+                    } else if doc_dir.join(p).exists() {
+                        doc_dir.join(p)
+                    } else {
+                        self.srcdir.join(p)
+                    }
+                };
+                let source_root = source_opt
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(resolve_rel);
+                let doctreedir = doctrees_opt
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(resolve_rel);
+                let language = match language_opt
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+                {
+                    Some("python" | "py") => Some(SourceLanguage::Python),
+                    Some("rust" | "rs") => Some(SourceLanguage::Rust),
+                    Some("lean" | "lean4") => Some(SourceLanguage::Lean),
+                    Some(other) => {
+                        return Err(BuildError::Other(format!(
+                            "unknown outline :language: {other:?}"
+                        )));
+                    }
+                    None => None,
+                };
+
+                let req = crate::outline::OutlineRequest {
+                    kind,
+                    srcdir: Some(self.srcdir.clone()),
+                    doctreedir: doctreedir.or_else(|| Some(self.doctreedir.clone())),
+                    source_root,
+                    language,
+                    max_depth: depth_opt,
+                    include_hidden,
+                    include_private,
+                    filter: filter_opt,
+                    ..Default::default()
+                };
+                let report = crate::outline::generate_outline_with_env(&req, Some(self))
+                    .map_err(|e| BuildError::Other(e.to_string()))?;
+                if let Some(out_raw) = output_opt.as_deref().filter(|s| !s.is_empty()) {
+                    let out_path = Path::new(out_raw);
+                    let resolved_out = if out_path.is_absolute() {
+                        out_path.to_path_buf()
+                    } else {
+                        self.srcdir.join(out_path)
+                    };
+                    crate::outline::write_outline_report(&report, format, &resolved_out)
+                        .map_err(|e| BuildError::Other(e.to_string()))?;
+                }
+                let rendered = crate::outline::render_directive_rst(&report, format)
+                    .map_err(|e| BuildError::Other(e.to_string()))?;
+                output.extend(rendered.lines().map(str::to_owned));
+                index = next;
+                changed = true;
+                continue;
+            }
+            output.push(line.to_string());
+            index += 1;
+        }
+
+        if !changed {
+            return Ok(None);
+        }
+        let mut text = output.join("\n");
+        if source.ends_with('\n') && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        Ok(Some(text))
     }
 
     fn analyze_lean_module_source(
@@ -5802,7 +6002,7 @@ fn scan_hidden_toctree_entries_with_titles_mode(
     scan_toctree_entries_with_visibility(source, strip_source_suffixes, true)
 }
 
-fn scan_toctree_entries_with_visibility(
+pub(crate) fn scan_toctree_entries_with_visibility(
     source: &str,
     strip_source_suffixes: bool,
     hidden_only: bool,

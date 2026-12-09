@@ -47,6 +47,7 @@ pub mod http_client;
 pub mod intersphinx;
 pub mod intl;
 pub mod locale;
+pub mod outline;
 pub mod project;
 pub mod quickstart;
 pub mod registry;

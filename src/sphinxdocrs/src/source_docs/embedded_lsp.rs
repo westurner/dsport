@@ -1,7 +1,9 @@
 //! Embedded stdio LSP server for Python and Rust `textDocument/documentSymbol`
 //! extraction, plus helpers to extract and compare API and test symbols.
 
+#[cfg(feature = "lsp-source-analysis")]
 use std::collections::HashMap;
+#[cfg(feature = "lsp-source-analysis")]
 use std::io::{BufReader, Read, Write};
 
 use ruff_python_ast::{Expr, Stmt, StmtClassDef, StmtFunctionDef};
@@ -9,18 +11,21 @@ use ruff_python_parser::parse_module;
 use ruff_text_size::Ranged;
 use serde_json::{Value, json};
 
+#[cfg(feature = "lsp-source-analysis")]
 use super::lsp_backend::{LspServerConfig, LspSnapshotProvider, read_frame, write_frame};
-use super::model::{
-    AnalysisError, AnalysisSnapshot, DeclarationKind, SourceAnalysisRequest, SourceDeclaration,
-    SourceLanguage,
-};
+use super::model::{DeclarationKind, SourceDeclaration};
+#[cfg(feature = "lsp-source-analysis")]
+use super::model::{AnalysisError, AnalysisSnapshot, SourceAnalysisRequest, SourceLanguage};
+#[cfg(feature = "lsp-source-analysis")]
 use super::provider::SourceSnapshotProvider;
 
+#[cfg(feature = "lsp-source-analysis")]
 const MAX_STDIO_BYTES: usize = 8 * 1024 * 1024;
 
 /// Run an LSP JSON-RPC 2.0 server over `stdin`/`stdout` supporting
 /// `initialize`, `initialized`, `textDocument/didOpen`, `textDocument/didClose`,
 /// `textDocument/documentSymbol`, `shutdown`, and `exit`.
+#[cfg(feature = "lsp-source-analysis")]
 pub fn run_embedded_lsp_stdio(
     language: SourceLanguage,
     stdin: impl Read,
@@ -91,7 +96,7 @@ pub fn run_embedded_lsp_stdio(
                 match language {
                     SourceLanguage::Python => Value::Array(python_document_symbols(&text)),
                     SourceLanguage::Rust => Value::Array(rust_document_symbols(&text)),
-                    SourceLanguage::Lean => Value::Array(Vec::new()),
+                    SourceLanguage::Lean => Value::Array(lean_document_symbols(&text)),
                 }
             }
             Some("shutdown") => Value::Null,
@@ -107,6 +112,127 @@ pub fn run_embedded_lsp_stdio(
     }
 
     Ok(())
+}
+
+/// Extract hierarchical LSP `DocumentSymbol` objects from Lean 4 source text.
+pub fn lean_document_symbols(source: &str) -> Vec<Value> {
+    let decls = crate::source_analysis::lean_lexer::lean_source_declarations(
+        std::path::Path::new("module.lean"),
+        source,
+        true,
+    );
+    declarations_to_document_symbols(&decls, ".")
+}
+
+/// Nest flat `SourceDeclaration`s into hierarchical LSP `DocumentSymbol` objects
+/// using `parent`/`qualified_name` boundaries.
+pub fn declarations_to_document_symbols(
+    declarations: &[SourceDeclaration],
+    separator: &str,
+) -> Vec<Value> {
+    fn lsp_kind_for(kind: &DeclarationKind) -> u64 {
+        match kind {
+            DeclarationKind::Module => 2,
+            DeclarationKind::Namespace => 3,
+            DeclarationKind::Class => 5,
+            DeclarationKind::Method => 6,
+            DeclarationKind::Field => 8,
+            DeclarationKind::Enum => 10,
+            DeclarationKind::Trait => 11,
+            DeclarationKind::Function
+            | DeclarationKind::Definition
+            | DeclarationKind::Theorem
+            | DeclarationKind::Lemma
+            | DeclarationKind::Example
+            | DeclarationKind::Abbrev
+            | DeclarationKind::Axiom
+            | DeclarationKind::Opaque
+            | DeclarationKind::Tactic
+            | DeclarationKind::Syntax
+            | DeclarationKind::Macro => 12,
+            DeclarationKind::Constant
+            | DeclarationKind::AssociatedConstant
+            | DeclarationKind::Static => 14,
+            DeclarationKind::Variant => 22,
+            DeclarationKind::Structure | DeclarationKind::Struct | DeclarationKind::Inductive => 23,
+            _ => 13,
+        }
+    }
+
+    #[derive(Clone)]
+    struct Entry {
+        qualified_name: String,
+        node: Value,
+        children: Vec<Entry>,
+    }
+
+    fn insert_entry(roots: &mut Vec<Entry>, item: Entry, separator: &str) {
+        if let Some(parent) = roots.iter_mut().rev().find(|candidate| {
+            item.qualified_name
+                .strip_prefix(&candidate.qualified_name)
+                .is_some_and(|rest| rest.starts_with(separator))
+        }) {
+            insert_entry(&mut parent.children, item, separator);
+        } else {
+            roots.push(item);
+        }
+    }
+
+    fn into_values(entries: Vec<Entry>) -> Vec<Value> {
+        entries
+            .into_iter()
+            .map(|mut entry| {
+                let child_vals = into_values(entry.children);
+                if let Some(obj) = entry.node.as_object_mut() {
+                    obj.insert("children".into(), Value::Array(child_vals));
+                }
+                entry.node
+            })
+            .collect()
+    }
+
+    let mut roots = Vec::new();
+    for decl in declarations {
+        let start_line = decl.source.start.line.saturating_sub(1);
+        let start_col = decl.source.start.column;
+        let end_line = decl
+            .source
+            .end
+            .map_or(start_line, |end| end.line.saturating_sub(1));
+        let end_col = decl.source.end.map_or(start_col, |end| end.column);
+        let range = json!({
+            "start": { "line": start_line, "character": start_col },
+            "end": { "line": end_line, "character": end_col }
+        });
+        let detail = decl
+            .signature
+            .clone()
+            .or_else(|| decl.type_text.clone())
+            .unwrap_or_default();
+        let is_test = decl
+            .attributes
+            .get("lsp:is_test")
+            .is_some_and(|v| v == "true");
+        let node = json!({
+            "name": decl.short_name,
+            "kind": lsp_kind_for(&decl.kind),
+            "detail": detail,
+            "range": range,
+            "selectionRange": range,
+            "isTest": is_test,
+            "children": [],
+        });
+        insert_entry(
+            &mut roots,
+            Entry {
+                qualified_name: decl.qualified_name.clone(),
+                node,
+                children: Vec::new(),
+            },
+            separator,
+        );
+    }
+    into_values(roots)
 }
 
 /// Extract hierarchical LSP `DocumentSymbol` objects from Python source text
@@ -870,6 +996,7 @@ impl LspComparisonReport {
 
 /// Run an LSP `textDocument/documentSymbol` analysis over `selected_files`
 /// inside `workspace_root` by spawning `server_executable --lsp-stdio <lang>`.
+#[cfg(feature = "lsp-source-analysis")]
 pub fn analyze_with_embedded_lsp_server(
     server_executable: &std::path::Path,
     language: SourceLanguage,
@@ -940,6 +1067,7 @@ pub fn summarize_declarations(
 
 /// Build the full `LspComparisonReport` for `repo_root` using `server_executable`
 /// over the LSP stdio protocol.
+#[cfg(feature = "lsp-source-analysis")]
 pub fn build_repository_comparison_report(
     server_executable: &std::path::Path,
     repo_root: &std::path::Path,
@@ -1032,6 +1160,7 @@ pub fn build_repository_comparison_report(
     })
 }
 
+#[cfg(feature = "lsp-source-analysis")]
 fn collect_matching_files(
     root: &std::path::Path,
     ext: &str,
@@ -1074,6 +1203,7 @@ fn collect_matching_files(
     Ok(out)
 }
 
+#[allow(dead_code)]
 struct SubsystemSpec {
     name: &'static str,
     sphinx_api_prefixes: &'static [&'static str],
@@ -1083,6 +1213,7 @@ struct SubsystemSpec {
     py_bridge_prefixes: &'static [&'static str],
 }
 
+#[allow(dead_code)]
 const SUBSYSTEM_SPECS: &[SubsystemSpec] = &[
     SubsystemSpec {
         name: "errors",
@@ -1338,6 +1469,7 @@ const SUBSYSTEM_SPECS: &[SubsystemSpec] = &[
     },
 ];
 
+#[allow(dead_code)]
 fn matches_any_prefix(path: &str, prefixes: &[&str], exclude_prefixes: &[&str]) -> bool {
     if exclude_prefixes
         .iter()
@@ -1350,6 +1482,7 @@ fn matches_any_prefix(path: &str, prefixes: &[&str], exclude_prefixes: &[&str]) 
         .any(|prefix| path == *prefix || path.starts_with(prefix))
 }
 
+#[allow(dead_code)]
 fn build_subsystem_rows(
     sphinx_api: &[SourceDeclaration],
     sphinx_tests: &[SourceDeclaration],
@@ -1445,6 +1578,7 @@ fn build_subsystem_rows(
     rows
 }
 
+#[allow(dead_code)]
 fn unique_file_count(decls: &[&SourceDeclaration]) -> usize {
     decls
         .iter()
@@ -1456,6 +1590,7 @@ fn unique_file_count(decls: &[&SourceDeclaration]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "lsp-source-analysis")]
     use std::io::Cursor;
 
     #[test]
@@ -1515,6 +1650,7 @@ mod tests {
         assert_eq!(symbols[2]["children"][0]["isTest"], true);
     }
 
+    #[cfg(feature = "lsp-source-analysis")]
     #[test]
     fn embedded_stdio_server_handles_initialize_and_document_symbol_roundtrip() {
         let mut input = Vec::new();

@@ -26,6 +26,15 @@ use super::{
 pub const BACKEND: &str = "pygments-lean4";
 pub const BACKEND_VERSION: &str = "2.18";
 
+pub(crate) fn lean_source_declarations(
+    path: &Path,
+    source: &str,
+    include_private: bool,
+) -> Vec<SourceDeclaration> {
+    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+    analyze_lean_tokens(path, &normalized, None, include_private).0
+}
+
 /// Lexical analyzer for Lean 4 source files backed by `pygmentsrs::Lean4Lexer`.
 #[derive(Debug, Clone, Default)]
 pub struct PygmentsLeanAnalyzer;

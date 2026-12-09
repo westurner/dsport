@@ -39,6 +39,8 @@ enum CliFormat {
     Grep,
     Rg,
     Json,
+    Yaml,
+    Yml,
     Markdown,
     Rst,
 }
@@ -49,6 +51,7 @@ impl From<CliFormat> for OutlineFormat {
             CliFormat::Tree => Self::Tree,
             CliFormat::Grep | CliFormat::Rg => Self::Grep,
             CliFormat::Json => Self::Json,
+            CliFormat::Yaml | CliFormat::Yml => Self::Yaml,
             CliFormat::Markdown => Self::Markdown,
             CliFormat::Rst => Self::Rst,
         }
@@ -93,7 +96,7 @@ struct Args {
     /// Which outline(s) to dump: all, doctrees, autodoc (or apidoc), or lsp.
     #[arg(long, value_enum, default_value_t = CliKind::All)]
     kind: CliKind,
-    /// Output format: tree, grep/rg, json, markdown, or rst.
+    /// Output format: tree, grep/rg, json, yaml/yml, markdown, or rst.
     #[arg(short = 'f', long, value_enum)]
     format: Option<CliFormat>,
     /// Sphinx documentation source directory (containing conf.py / index.rst).

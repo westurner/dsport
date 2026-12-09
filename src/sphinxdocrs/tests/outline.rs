@@ -52,7 +52,7 @@ fn build_sample_project(root: &Path) -> (std::path::PathBuf, std::path::PathBuf,
     .unwrap();
     fs::write(
         srcdir.join("outline_page.rst"),
-        "Project Graph\n=============\n\n.. outline:: all\n   :format: tree\n   :source: ..\n   :include-hidden:\n   :output: _generated/outline_report.txt\n\n.. sphinx-outline:: doctrees\n   :format: grep\n\n.. graph-outline:: lsp\n   :format: rst\n   :source: ../mypkg\n",
+        "Project Graph\n=============\n\n.. outline:: all\n   :format: tree\n   :source: ..\n   :include-hidden:\n   :output: _generated/outline_report.txt\n\n.. sphinx-outline:: doctrees\n   :format: grep\n\n.. graph-outline:: lsp\n   :format: rst\n   :source: ../mypkg\n\n.. outline:: doctrees\n   :format: yaml\n",
     )
     .unwrap();
 
@@ -182,13 +182,33 @@ fn outline_dumps_doctrees_autodoc_lsp_in_tree_grep_json_markdown_rst_and_directi
         l.contains("[lsp:Method] Engine.run")
     }));
 
-    // 3. JSON and Markdown reports written to disk.
+    // 3. JSON, YAML, and Markdown reports written to disk.
     let json_path = tmp.path().join("reports/outline.json");
     write_outline_report(&report, OutlineFormat::Json, &json_path).unwrap();
     let parsed: Value = serde_json::from_str(&fs::read_to_string(&json_path).unwrap()).unwrap();
     assert!(parsed["doctrees"]["roots"][0]["doctree_path"].is_string());
     assert!(parsed["autodoc"]["roots"].is_array());
     assert!(parsed["lsp"]["files"].is_array());
+
+    let yaml_path = tmp.path().join("reports/outline.yaml");
+    write_outline_report(&report, OutlineFormat::Yaml, &yaml_path).unwrap();
+    let yaml_txt = fs::read_to_string(&yaml_path).unwrap();
+    let yaml_parsed: Value = serde_yaml::from_str(&yaml_txt).unwrap();
+    assert!(yaml_parsed["doctrees"]["roots"][0]["doctree_path"].is_string());
+    assert!(yaml_parsed["autodoc"]["roots"].is_array());
+    assert!(yaml_parsed["lsp"]["files"].is_array());
+    assert_eq!(
+        OutlineFormat::from_str_lossy("yaml"),
+        Some(OutlineFormat::Yaml)
+    );
+    assert_eq!(
+        OutlineFormat::from_str_lossy("yml"),
+        Some(OutlineFormat::Yaml)
+    );
+    assert_eq!(
+        OutlineFormat::infer_from_path(Path::new("out.yml")),
+        Some(OutlineFormat::Yaml)
+    );
 
     let md_path = tmp.path().join("reports/outline.md");
     write_outline_report(&report, OutlineFormat::Markdown, &md_path).unwrap();
@@ -205,6 +225,8 @@ fn outline_dumps_doctrees_autodoc_lsp_in_tree_grep_json_markdown_rst_and_directi
     assert!(outline_html.contains("Doctree Graph Outline"));
     assert!(outline_html.contains("[doctree:"));
     assert!(outline_html.contains("LSP Symbol Tree"));
+    assert!(outline_html.contains("highlight-yaml"));
+    assert!(outline_html.contains("root_doc"));
     assert!(srcdir.join("_generated/outline_report.txt").is_file());
 }
 
@@ -261,7 +283,7 @@ fn cli_sphinx_outline_rs_dumps_stdout_grep_and_disk_reports() {
         "Engine"
     );
 
-    // 3. LSP tree only in tree format.
+    // 3. LSP tree only in tree format, and YAML via --format yaml + inferred -o report.yaml.
     let out_lsp = Command::new(bin)
         .arg(repo_root.join("lean_proj"))
         .args(["--kind", "lsp", "--language", "lean"])
@@ -271,6 +293,28 @@ fn cli_sphinx_outline_rs_dumps_stdout_grep_and_disk_reports() {
     let lsp_txt = String::from_utf8_lossy(&out_lsp.stdout);
     assert!(lsp_txt.contains("=== LSP Symbol Tree"));
     assert!(lsp_txt.contains("[Function] addOne"));
+
+    let out_yaml_stdout = Command::new(bin)
+        .arg(&doctreedir)
+        .args(["--kind", "doctrees", "--format", "yaml"])
+        .output()
+        .unwrap();
+    assert!(out_yaml_stdout.status.success());
+    let yaml_stdout: Value =
+        serde_yaml::from_str(&String::from_utf8_lossy(&out_yaml_stdout.stdout)).unwrap();
+    assert_eq!(yaml_stdout["doctrees"]["root_doc"], "index");
+
+    let disk_yaml = tmp.path().join("cli_out/report.yml");
+    let out_yaml_disk = Command::new(bin)
+        .arg(repo_root.join("lean_proj"))
+        .args(["--kind", "lsp", "--language", "lean", "--quiet", "-o"])
+        .arg(&disk_yaml)
+        .output()
+        .unwrap();
+    assert!(out_yaml_disk.status.success());
+    assert!(out_yaml_disk.stdout.is_empty());
+    let yaml_disk: Value = serde_yaml::from_str(&fs::read_to_string(&disk_yaml).unwrap()).unwrap();
+    assert_eq!(yaml_disk["lsp"]["files"][0]["symbols"][0]["name"], "Core");
 }
 
 #[cfg(all(feature = "lsp-source-analysis", unix))]

@@ -78,6 +78,7 @@ pub enum OutlineFormat {
     Tree,
     Grep,
     Json,
+    Yaml,
     Markdown,
     Rst,
 }
@@ -88,6 +89,7 @@ impl OutlineFormat {
             "tree" | "ascii" | "text" => Some(Self::Tree),
             "grep" | "rg" | "ripgrep" => Some(Self::Grep),
             "json" => Some(Self::Json),
+            "yaml" | "yml" => Some(Self::Yaml),
             "md" | "markdown" => Some(Self::Markdown),
             "rst" | "restructuredtext" => Some(Self::Rst),
             _ => None,
@@ -102,6 +104,7 @@ impl OutlineFormat {
             .as_deref()
         {
             Some("json") => Some(Self::Json),
+            Some("yaml" | "yml") => Some(Self::Yaml),
             Some("md" | "markdown") => Some(Self::Markdown),
             Some("rst") => Some(Self::Rst),
             Some("grep" | "rg") => Some(Self::Grep),
@@ -1997,6 +2000,14 @@ pub fn format_outline(
         OutlineFormat::Json => serde_json::to_string_pretty(report)
             .map(|s| format!("{s}\n"))
             .map_err(|e| OutlineError::Message(format!("JSON serialization error: {e}"))),
+        OutlineFormat::Yaml => serde_yaml::to_string(report)
+            .map(|mut s| {
+                if !s.ends_with('\n') {
+                    s.push('\n');
+                }
+                s
+            })
+            .map_err(|e| OutlineError::Message(format!("YAML serialization error: {e}"))),
         OutlineFormat::Markdown => Ok(format_markdown(report)),
         OutlineFormat::Rst => Ok(format_rst(report)),
     }
@@ -2031,6 +2042,10 @@ pub fn render_directive_rst(
         OutlineFormat::Json => {
             let body = format_outline(report, OutlineFormat::Json)?;
             Ok(code_block_rst("json", &body))
+        }
+        OutlineFormat::Yaml => {
+            let body = format_outline(report, OutlineFormat::Yaml)?;
+            Ok(code_block_rst("yaml", &body))
         }
         OutlineFormat::Markdown => {
             let body = format_outline(report, OutlineFormat::Markdown)?;

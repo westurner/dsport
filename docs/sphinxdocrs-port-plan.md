@@ -1074,6 +1074,10 @@ backslash character literal retains its variable target without diagnostics.
 tab-indented `field-role.rst` fixture from `test_domain_c_build_field_role`;
 the docutils parser now expands source tabs to eight-column stops before
 indentation-based block parsing.
+`cpp_field_role_fixture_preserves_function_exception_fields` ports the
+tab-indented `:throws:` fields from `test_domain_cpp_build_field_role`,
+checking both fields remain in the doctree and the C++ function stays
+cross-referenceable.
 `c_semicolon_declaration_table_registers_objects_without_diagnostics` ports
 the member/var/function/aggregate/enum/typedef terminator cases from
 `test_domain_c_build_semicolon`.
@@ -1121,7 +1125,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-08):** all 6 signature-helper unit tests, all 78
+**Verification (2026-12-08):** all 6 signature-helper unit tests, all 79
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.

@@ -2759,6 +2759,28 @@ fn c_field_role_fixture_preserves_function_parameter_fields() {
 }
 
 #[test]
+fn cpp_field_role_fixture_preserves_function_exception_fields() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-cpp/field-role.rst");
+    let (_src, _doctrees, mut env) = make_env_with_file("field-role.rst", source);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let mut tree = env.get_doctree("field-role").unwrap();
+    env.resolve_xref_nodes(&mut tree, "field-role");
+
+    let fields = (0..tree.nodes_len())
+        .filter(|&id| matches!(tree.node(id).kind, NodeKind::FieldName))
+        .count();
+    assert_eq!(fields, 2, "{}", docutilsrs::pseudo_xml(&tree));
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("function".into(), "f".into()))
+    );
+    assert!(unresolved_xrefs(&tree).is_empty());
+}
+
+#[test]
 fn c_semicolon_declaration_table_registers_objects_without_diagnostics() {
     let source = "\
 .. c:member:: int member;

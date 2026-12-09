@@ -1099,6 +1099,143 @@ fn outline_covers_doctree_cycles_orphans_private_ast_and_directive_edges() {
     assert_eq!(live_rep.lsp.unwrap().backend, "persisted-snapshot");
 }
 
+#[test]
+fn cli_sphinx_outline_rs_searches_searchtools_index_and_optional_docindex() {
+    let tmp = tempdir().unwrap();
+    let srcdir = tmp.path().join("docs");
+    let outdir = srcdir.join("_build/html");
+    let doctreedir = srcdir.join("_build/doctrees");
+    fs::create_dir_all(&srcdir).unwrap();
+
+    #[cfg(feature = "docindex-search")]
+    let conf_py = "project = 'OutlineSearch'\nextensions = ['sphinxdocrs::extensions::docindex']\n";
+    #[cfg(not(feature = "docindex-search"))]
+    let conf_py = "project = 'OutlineSearch'\n";
+    fs::write(srcdir.join("conf.py"), conf_py).unwrap();
+    fs::write(
+        srcdir.join("index.rst"),
+        "Outline Search\n==============\n\n.. toctree::\n\n   api\n",
+    )
+    .unwrap();
+    fs::write(
+        srcdir.join("api.rst"),
+        "API Reference\n=============\n\n.. py:function:: compute_outline(depth)\n\n   Computes an outline cleanly.\n",
+    )
+    .unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_sphinx-outline-rs");
+
+    // 1. Before HTML build: `search` succeeds gracefully and notes no searchindex exists.
+    let unbuilt = Command::new(bin)
+        .args(["search", "compute_outline"])
+        .arg(&srcdir)
+        .output()
+        .unwrap();
+    assert!(unbuilt.status.success());
+    let unbuilt_txt = String::from_utf8_lossy(&unbuilt.stdout);
+    assert!(unbuilt_txt.contains("<none>"), "{unbuilt_txt}");
+
+    // 2. Build HTML (`searchindex.js` + optional `_static/docindex.json`).
+    SphinxApp::new(&srcdir, &outdir, &doctreedir, "html", HashMap::new())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    // 3. `sphinx-outline-rs search` across tree, grep, json, yaml, markdown, rst formats.
+    for (fmt, needle) in [
+        ("tree", "=== Sphinx Searchtools Index"),
+        ("grep", "[searchindex:object]"),
+        ("json", "\"searchtools_hits\""),
+        ("yaml", "searchtools_hits:"),
+        ("markdown", "## Sphinx Searchtools Index"),
+        ("rst", "Sphinx Index Search\n-------------------"),
+    ] {
+        let out = Command::new(bin)
+            .args(["search", "compute_outline"])
+            .arg(&srcdir)
+            .args(["--doctreedir"])
+            .arg(&doctreedir)
+            .args(["--format", fmt])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "fmt={fmt} stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let txt = String::from_utf8_lossy(&out.stdout);
+        assert!(txt.contains(needle), "fmt={fmt} stdout:\n{txt}");
+    }
+
+    // 4. `sphinx-outline-rs --search ... -q -o <file>` + `sphinx-outline-rs searchindex` passthrough.
+    let saved_search = tmp.path().join("search_out.json");
+    let quiet_out = Command::new(bin)
+        .arg(&srcdir)
+        .args([
+            "--doctreedir",
+            &doctreedir.to_string_lossy(),
+            "--search",
+            "compute_outline",
+            "--quiet",
+            "-o",
+        ])
+        .arg(&saved_search)
+        .output()
+        .unwrap();
+    assert!(quiet_out.status.success());
+    assert!(quiet_out.stdout.is_empty());
+    let json: Value = serde_json::from_str(&fs::read_to_string(&saved_search).unwrap()).unwrap();
+    assert!(!json["searchtools_hits"].as_array().unwrap().is_empty());
+
+    let passthrough = Command::new(bin)
+        .args([
+            "searchindex",
+            "--srcdir",
+            &srcdir.to_string_lossy(),
+            "--doctreedir",
+            &doctreedir.to_string_lossy(),
+            "compute_outline",
+        ])
+        .output()
+        .unwrap();
+    assert!(passthrough.status.success());
+    assert!(String::from_utf8_lossy(&passthrough.stdout).contains("searchindex:object"));
+
+    #[cfg(feature = "docindex-search")]
+    {
+        for fmt in ["tree", "grep", "json", "markdown"] {
+            let doc_out = Command::new(bin)
+                .args(["search", "outline", "--docindex", "--format", fmt])
+                .arg(&srcdir)
+                .args(["--doctreedir"])
+                .arg(&doctreedir)
+                .output()
+                .unwrap();
+            assert!(
+                doc_out.status.success(),
+                "docindex fmt={fmt} stderr: {}",
+                String::from_utf8_lossy(&doc_out.stderr)
+            );
+            let txt = String::from_utf8_lossy(&doc_out.stdout);
+            assert!(txt.contains("docindex"), "fmt={fmt} stdout:\n{txt}");
+        }
+
+        let doc_pass = Command::new(bin)
+            .args([
+                "docindex",
+                "--srcdir",
+                &srcdir.to_string_lossy(),
+                "--doctreedir",
+                &doctreedir.to_string_lossy(),
+                "outline",
+            ])
+            .output()
+            .unwrap();
+        assert!(doc_pass.status.success());
+        assert!(String::from_utf8_lossy(&doc_pass.stdout).contains("[docindex:"));
+    }
+}
+
 #[cfg(all(feature = "lsp-source-analysis", unix))]
 #[test]
 fn outline_supports_live_lsp_server_trees_and_persisted_snapshot_fallback() {

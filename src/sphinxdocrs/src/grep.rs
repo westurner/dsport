@@ -35,6 +35,9 @@ impl std::error::Error for GrepError {}
 pub enum SearchTool {
     Grep,
     Ripgrep,
+    SearchIndex,
+    #[cfg(feature = "docindex-search")]
+    DocIndex,
 }
 
 impl SearchTool {
@@ -42,6 +45,9 @@ impl SearchTool {
         match self {
             Self::Grep => "grep",
             Self::Ripgrep => "rg",
+            Self::SearchIndex => "searchindex",
+            #[cfg(feature = "docindex-search")]
+            Self::DocIndex => "docindex",
         }
     }
 
@@ -49,6 +55,9 @@ impl SearchTool {
         match self {
             Self::Grep => "grep",
             Self::Ripgrep => "ripgrep",
+            Self::SearchIndex => "searchindex",
+            #[cfg(feature = "docindex-search")]
+            Self::DocIndex => "docindex",
         }
     }
 
@@ -56,6 +65,9 @@ impl SearchTool {
         match raw.trim().to_ascii_lowercase().as_str() {
             "grep" => Some(Self::Grep),
             "rg" | "ripgrep" => Some(Self::Ripgrep),
+            "searchindex" | "searchtools" | "index" => Some(Self::SearchIndex),
+            #[cfg(feature = "docindex-search")]
+            "docindex" | "docindexrs" => Some(Self::DocIndex),
             _ => None,
         }
     }
@@ -83,6 +95,7 @@ pub struct GrepCommandConfig {
     pub tool: SearchTool,
     pub conf: Option<PathBuf>,
     pub srcdir: Option<PathBuf>,
+    pub doctreedir: Option<PathBuf>,
     pub include_build: bool,
     pub include_downloads: bool,
     pub include_drafts: bool,
@@ -91,6 +104,23 @@ pub struct GrepCommandConfig {
     pub executable_override: Option<PathBuf>,
     /// Force machine-parseable `file:line:text` flags (used by `--save` and directives).
     pub machine_format: bool,
+    /// Also search the Sphinx searchtools index (`searchindex.js` / `searchindex.json`) if present.
+    pub search_index: bool,
+    /// Explicit path to `searchindex.js` / `searchindex.json` (or `docindex.json` for `DocIndex`).
+    pub index_path: Option<PathBuf>,
+    /// Stemmer language for searchindex queries (defaults to `conf.py` `language` or `"en"`).
+    pub index_language: Option<String>,
+    /// Optional cap on index query hits.
+    pub index_limit: Option<usize>,
+    /// Also search a built DocIndex artifact (`_static/docindex.json`) if present.
+    #[cfg(feature = "docindex-search")]
+    pub docindex: bool,
+    /// Explicit path to a DocIndex artifact (`_static/docindex.json`).
+    #[cfg(feature = "docindex-search")]
+    pub docindex_path: Option<PathBuf>,
+    /// Optional DocIndex document type filter.
+    #[cfg(feature = "docindex-search")]
+    pub docindex_type: Option<String>,
 }
 
 impl Default for GrepCommandConfig {
@@ -99,6 +129,7 @@ impl Default for GrepCommandConfig {
             tool: SearchTool::Ripgrep,
             conf: None,
             srcdir: None,
+            doctreedir: None,
             include_static: false,
             include_build: false,
             include_drafts: false,
@@ -106,6 +137,16 @@ impl Default for GrepCommandConfig {
             passthrough_args: Vec::new(),
             executable_override: None,
             machine_format: false,
+            search_index: false,
+            index_path: None,
+            index_language: None,
+            index_limit: None,
+            #[cfg(feature = "docindex-search")]
+            docindex: false,
+            #[cfg(feature = "docindex-search")]
+            docindex_path: None,
+            #[cfg(feature = "docindex-search")]
+            docindex_type: None,
         }
     }
 }
@@ -182,6 +223,9 @@ fn is_executable_file(path: &Path) -> bool {
 struct ConfContext {
     conf_path: Option<PathBuf>,
     srcdir: PathBuf,
+    language: String,
+    #[cfg(feature = "docindex-search")]
+    docindex_artifact_path: Option<String>,
     exclude_patterns: Vec<String>,
     static_dirs: Vec<String>,
     download_dirs: Vec<String>,
@@ -244,11 +288,21 @@ fn load_conf_context(cfg: &GrepCommandConfig) -> Result<ConfContext, GrepError> 
     let mut exclude_patterns = Vec::new();
     let mut static_dirs = vec!["_static".to_string()];
     let mut download_dirs = vec!["_downloads".to_string()];
+    let mut language = "en".to_string();
+    #[cfg(feature = "docindex-search")]
+    let mut docindex_artifact_path: Option<String> = None;
 
     if let Some(conf) = conf_path.as_ref()
         && let Ok(raw) = raw_config_from_conf_py(conf)
     {
         let sphinx_cfg = SphinxConfig::new(raw, Default::default());
+        language = sphinx_cfg.language();
+        #[cfg(feature = "docindex-search")]
+        {
+            docindex_artifact_path = sphinx_cfg
+                .get("docindex_artifact_path")
+                .and_then(|v| v.as_str().map(str::to_string));
+        }
         exclude_patterns = sphinx_cfg.exclude_patterns();
         if let Some(val) = sphinx_cfg.get("html_static_path")
             && let Some(paths) = val.as_list()
@@ -293,6 +347,9 @@ fn load_conf_context(cfg: &GrepCommandConfig) -> Result<ConfContext, GrepError> 
     Ok(ConfContext {
         conf_path,
         srcdir,
+        language,
+        #[cfg(feature = "docindex-search")]
+        docindex_artifact_path,
         exclude_patterns,
         static_dirs,
         download_dirs,
@@ -302,6 +359,13 @@ fn load_conf_context(cfg: &GrepCommandConfig) -> Result<ConfContext, GrepError> 
 /// Build the full search tool argument vector incorporating `conf.py`,
 /// `_static`/`_build` inclusion/exclusion flags, and user passthrough arguments.
 pub fn build_tool_args(cfg: &GrepCommandConfig) -> Result<(PathBuf, Vec<String>), GrepError> {
+    if matches!(cfg.tool, SearchTool::SearchIndex) {
+        return Ok((PathBuf::from("searchindex"), cfg.passthrough_args.clone()));
+    }
+    #[cfg(feature = "docindex-search")]
+    if matches!(cfg.tool, SearchTool::DocIndex) {
+        return Ok((PathBuf::from("docindex"), cfg.passthrough_args.clone()));
+    }
     let exe = resolve_tool(cfg.tool, cfg.executable_override.as_deref())?;
     let ctx = load_conf_context(cfg)?;
 
@@ -452,6 +516,9 @@ pub fn build_tool_args(cfg: &GrepCommandConfig) -> Result<(PathBuf, Vec<String>)
                 }
             }
         }
+        SearchTool::SearchIndex => {}
+        #[cfg(feature = "docindex-search")]
+        SearchTool::DocIndex => {}
     }
 
     args.extend(cfg.passthrough_args.iter().cloned());
@@ -552,6 +619,9 @@ fn extract_positional_paths(tool: SearchTool, args: &[String]) -> Vec<String> {
                         | "--color"
                         | "--colour"
                 ),
+                SearchTool::SearchIndex => matches!(arg.as_str(), "-e" | "--regexp"),
+                #[cfg(feature = "docindex-search")]
+                SearchTool::DocIndex => matches!(arg.as_str(), "-e" | "--regexp"),
             };
             if takes_value {
                 skip_next = true;
@@ -563,8 +633,208 @@ fn extract_positional_paths(tool: SearchTool, args: &[String]) -> Vec<String> {
     out
 }
 
+fn extract_search_query(tool: SearchTool, passthrough: &[String]) -> String {
+    let mut iter = passthrough.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "-e" || arg == "--regexp" {
+            if let Some(val) = iter.next() {
+                return val.clone();
+            }
+        } else if let Some(val) = arg.strip_prefix("--regexp=") {
+            return val.to_string();
+        }
+    }
+    let positionals = extract_positional_paths(tool, passthrough);
+    if matches!(tool, SearchTool::Grep | SearchTool::Ripgrep) {
+        positionals.first().cloned().unwrap_or_default()
+    } else {
+        positionals.join(" ")
+    }
+}
+
+fn format_searchtools_match(hit: &crate::search::SearchToolsHit) -> (GrepMatch, String) {
+    let anchor_suffix = hit
+        .anchor
+        .as_deref()
+        .map(|a| format!("#{a}"))
+        .unwrap_or_default();
+    let text = format!(
+        "[searchindex:{}] {}{} — {}",
+        hit.kind, hit.title, anchor_suffix, hit.detail
+    );
+    let line_str = format!("{}:1:{}", hit.filename, text);
+    let m = GrepMatch {
+        file: hit.filename.clone(),
+        line: Some(1),
+        text,
+    };
+    (m, line_str)
+}
+
+#[cfg(feature = "docindex-search")]
+fn format_docindex_match(hit: &crate::extensions::docindex::DocIndexHit) -> (GrepMatch, String) {
+    let file = hit
+        .source_uri
+        .as_deref()
+        .or(hit.url.as_deref())
+        .unwrap_or(&hit.id)
+        .to_string();
+    let snippet = hit
+        .content_snippet
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = if snippet.is_empty() {
+        format!("[docindex:{}] {}", hit.document_type, hit.title)
+    } else {
+        format!("[docindex:{}] {} — {}", hit.document_type, hit.title, snippet)
+    };
+    let line_str = format!("{file}:1:{text}");
+    let m = GrepMatch {
+        file,
+        line: Some(1),
+        text,
+    };
+    (m, line_str)
+}
+
+fn run_index_queries(
+    cfg: &GrepCommandConfig,
+    ctx: &ConfContext,
+    query: &str,
+    include_searchindex: bool,
+    include_docindex: bool,
+) -> Result<(Vec<GrepMatch>, String, String, bool), GrepError> {
+    let mut matches = Vec::new();
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    let mut any_index_found = false;
+
+    if include_searchindex {
+        let index_path = crate::search::discover_searchtools_index(
+            cfg.index_path.as_deref(),
+            Some(&ctx.srcdir),
+            cfg.doctreedir.as_deref(),
+        )
+        .map_err(GrepError::Message)?;
+        if let Some(path) = index_path {
+            any_index_found = true;
+            let lang = cfg
+                .index_language
+                .as_deref()
+                .unwrap_or(&ctx.language);
+            let hits = crate::search::search_searchtools_index(
+                &path,
+                query,
+                lang,
+                cfg.index_limit,
+            )
+            .map_err(GrepError::Message)?;
+            for hit in &hits {
+                let (m, line) = format_searchtools_match(hit);
+                matches.push(m);
+                stdout.push_str(&line);
+                stdout.push('\n');
+            }
+        } else if cfg.tool == SearchTool::SearchIndex && !include_docindex {
+            stderr.push_str(
+                "sphinxgrep: no Sphinx searchtools index (searchindex.js/searchindex.json) found\n",
+            );
+        }
+    }
+
+    #[cfg(feature = "docindex-search")]
+    if include_docindex {
+        let explicit = cfg
+            .docindex_path
+            .as_deref()
+            .or_else(|| {
+                (cfg.tool == SearchTool::DocIndex)
+                    .then_some(cfg.index_path.as_deref())
+                    .flatten()
+            });
+        let artifact = crate::extensions::docindex::discover_docindex_artifact(
+            explicit,
+            Some(&ctx.srcdir),
+            cfg.doctreedir.as_deref(),
+            ctx.docindex_artifact_path.as_deref(),
+        )
+        .map_err(GrepError::Message)?;
+        if let Some(path) = artifact {
+            any_index_found = true;
+            let doc_type = cfg
+                .docindex_type
+                .as_deref()
+                .map(crate::extensions::docindex::parse_docindex_document_type)
+                .transpose()
+                .map_err(GrepError::Message)?;
+            let hits = crate::extensions::docindex::search_docindex_artifact(
+                &path,
+                query,
+                doc_type,
+                cfg.index_limit.unwrap_or(20),
+            )
+            .map_err(GrepError::Message)?;
+            for hit in &hits {
+                let (m, line) = format_docindex_match(hit);
+                matches.push(m);
+                stdout.push_str(&line);
+                stdout.push('\n');
+            }
+        } else if cfg.tool == SearchTool::DocIndex {
+            stderr.push_str("sphinxgrep: no docindex.json artifact found\n");
+        }
+    }
+    #[cfg(not(feature = "docindex-search"))]
+    let _ = include_docindex;
+
+    Ok((matches, stdout, stderr, any_index_found))
+}
+
 /// Execute the configured search tool and parse matches.
 pub fn run_grep(cfg: &GrepCommandConfig) -> Result<GrepExecution, GrepError> {
+    #[cfg(feature = "docindex-search")]
+    let docindex_requested = cfg.docindex
+        || cfg.docindex_path.is_some()
+        || matches!(cfg.tool, SearchTool::DocIndex);
+    #[cfg(not(feature = "docindex-search"))]
+    let docindex_requested = false;
+
+    if matches!(cfg.tool, SearchTool::SearchIndex) {
+        let ctx = load_conf_context(cfg)?;
+        let query = extract_search_query(cfg.tool, &cfg.passthrough_args);
+        let (matches, stdout, stderr, _found) =
+            run_index_queries(cfg, &ctx, &query, true, docindex_requested)?;
+        let exit_code = if matches.is_empty() { 1 } else { 0 };
+        return Ok(GrepExecution {
+            executable: PathBuf::from("searchindex"),
+            args: cfg.passthrough_args.clone(),
+            exit_code,
+            stdout,
+            stderr,
+            matches,
+        });
+    }
+
+    #[cfg(feature = "docindex-search")]
+    if matches!(cfg.tool, SearchTool::DocIndex) {
+        let ctx = load_conf_context(cfg)?;
+        let query = extract_search_query(cfg.tool, &cfg.passthrough_args);
+        let (matches, stdout, stderr, _found) =
+            run_index_queries(cfg, &ctx, &query, cfg.search_index, true)?;
+        let exit_code = if matches.is_empty() { 1 } else { 0 };
+        return Ok(GrepExecution {
+            executable: PathBuf::from("docindex"),
+            args: cfg.passthrough_args.clone(),
+            exit_code,
+            stdout,
+            stderr,
+            matches,
+        });
+    }
+
     let (exe, args) = build_tool_args(cfg)?;
     let output = Command::new(&exe)
         .args(&args)
@@ -573,10 +843,37 @@ pub fn run_grep(cfg: &GrepCommandConfig) -> Result<GrepExecution, GrepError> {
             path: exe.display().to_string(),
             message: e.to_string(),
         })?;
-    let exit_code = output.status.code().unwrap_or(2);
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    let matches = parse_grep_output(&stdout);
+    let mut exit_code = output.status.code().unwrap_or(2);
+    let mut stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let mut matches = parse_grep_output(&stdout);
+
+    let searchindex_requested = cfg.search_index || cfg.index_path.is_some();
+    if exit_code <= 1 && (searchindex_requested || docindex_requested) {
+        let ctx = load_conf_context(cfg)?;
+        let query = extract_search_query(cfg.tool, &cfg.passthrough_args);
+        let (idx_matches, idx_stdout, idx_stderr, _found) = run_index_queries(
+            cfg,
+            &ctx,
+            &query,
+            searchindex_requested,
+            docindex_requested,
+        )?;
+        if !idx_matches.is_empty() {
+            if !stdout.is_empty() && !stdout.ends_with('\n') {
+                stdout.push('\n');
+            }
+            stdout.push_str(&idx_stdout);
+            matches.extend(idx_matches);
+            if exit_code == 1 {
+                exit_code = 0;
+            }
+        }
+        if !idx_stderr.is_empty() {
+            stderr.push_str(&idx_stderr);
+        }
+    }
+
     Ok(GrepExecution {
         executable: exe,
         args,
@@ -823,6 +1120,13 @@ enum CliSubcommand {
     /// Search using `ripgrep` (`rg`) with Sphinx conf.py exclusions.
     #[command(alias = "rg")]
     Ripgrep(ToolArgs),
+    /// Search the built Sphinx searchtools index (`searchindex.js` / `searchindex.json`) if present.
+    #[command(aliases = ["searchtools", "index"])]
+    Searchindex(IndexSearchArgs),
+    /// Search a built DocIndex artifact (`_static/docindex.json`) via docindexrs.
+    #[cfg(feature = "docindex-search")]
+    #[command(alias = "docindexrs")]
+    Docindex(DocIndexArgs),
 }
 
 #[derive(Debug, Args)]
@@ -833,6 +1137,33 @@ struct ToolArgs {
     /// Sphinx documentation source directory.
     #[arg(long = "srcdir")]
     srcdir: Option<PathBuf>,
+    /// Sphinx doctrees directory (helps auto-discover built searchindex / docindex).
+    #[arg(long = "doctreedir")]
+    doctreedir: Option<PathBuf>,
+    /// Also search the built Sphinx searchtools index (`searchindex.js` / `searchindex.json`) if present.
+    #[arg(long = "search-index")]
+    search_index: bool,
+    /// Explicit path to `searchindex.js` or `searchindex.json` (implies --search-index).
+    #[arg(long = "index", value_name = "PATH")]
+    index_path: Option<PathBuf>,
+    /// Stemmer language for searchindex queries (defaults to conf.py language or "en").
+    #[arg(long = "language")]
+    language: Option<String>,
+    /// Maximum hits returned per index query.
+    #[arg(long = "limit")]
+    limit: Option<usize>,
+    /// Also search a built DocIndex artifact (`_static/docindex.json`) if present.
+    #[cfg(feature = "docindex-search")]
+    #[arg(long = "docindex")]
+    docindex: bool,
+    /// Explicit path to `docindex.json` (implies --docindex).
+    #[cfg(feature = "docindex-search")]
+    #[arg(long = "docindex-path", value_name = "PATH")]
+    docindex_path: Option<PathBuf>,
+    /// Optional DocIndex document type filter (e.g. sphinx_html, bibliography_entry).
+    #[cfg(feature = "docindex-search")]
+    #[arg(long = "docindex-type")]
+    docindex_type: Option<String>,
     /// Include _static (and html_static_path) directories in search.
     #[arg(long = "include-static", conflicts_with = "exclude_static")]
     include_static: bool,
@@ -871,6 +1202,93 @@ struct ToolArgs {
     passthrough: Vec<String>,
 }
 
+#[derive(Debug, Args)]
+struct IndexSearchArgs {
+    /// Path to Sphinx conf.py (or directory containing it).
+    #[arg(short = 'c', long = "conf")]
+    conf: Option<PathBuf>,
+    /// Sphinx documentation source directory.
+    #[arg(long = "srcdir")]
+    srcdir: Option<PathBuf>,
+    /// Sphinx doctrees directory.
+    #[arg(long = "doctreedir")]
+    doctreedir: Option<PathBuf>,
+    /// Explicit path to `searchindex.js`, `searchindex.json`, or build directory.
+    #[arg(long = "index", value_name = "PATH")]
+    index_path: Option<PathBuf>,
+    /// Stemmer language for searchindex queries (defaults to conf.py language or "en").
+    #[arg(long = "language")]
+    language: Option<String>,
+    /// Maximum hits to return.
+    #[arg(long = "limit")]
+    limit: Option<usize>,
+    /// Emit hits as JSON instead of `file:line:text`.
+    #[arg(long = "json")]
+    json: bool,
+    /// Also search a built DocIndex artifact (`_static/docindex.json`) if present.
+    #[cfg(feature = "docindex-search")]
+    #[arg(long = "docindex")]
+    docindex: bool,
+    /// Explicit path to `docindex.json` (implies --docindex).
+    #[cfg(feature = "docindex-search")]
+    #[arg(long = "docindex-path", value_name = "PATH")]
+    docindex_path: Option<PathBuf>,
+    /// Optional DocIndex document type filter.
+    #[cfg(feature = "docindex-search")]
+    #[arg(long = "docindex-type")]
+    docindex_type: Option<String>,
+    /// Save a `.. sphinxgrep::` directive block to FILE.
+    #[arg(long = "save", value_name = "RST_FILE")]
+    save: Option<PathBuf>,
+    /// Overwrite --save destination instead of appending.
+    #[arg(long = "overwrite", requires = "save")]
+    overwrite: bool,
+    /// Number of preview/header rows before the continuation line when --save is used.
+    #[arg(long = "header-rows", default_value_t = 1)]
+    header_rows: usize,
+    /// Search query terms.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    query: Vec<String>,
+}
+
+#[cfg(feature = "docindex-search")]
+#[derive(Debug, Args)]
+struct DocIndexArgs {
+    /// Path to Sphinx conf.py (or directory containing it).
+    #[arg(short = 'c', long = "conf")]
+    conf: Option<PathBuf>,
+    /// Sphinx documentation source directory.
+    #[arg(long = "srcdir")]
+    srcdir: Option<PathBuf>,
+    /// Sphinx doctrees directory.
+    #[arg(long = "doctreedir")]
+    doctreedir: Option<PathBuf>,
+    /// Explicit path to `_static/docindex.json` or build directory.
+    #[arg(long = "index", alias = "docindex-path", value_name = "PATH")]
+    index_path: Option<PathBuf>,
+    /// Filter by document type (e.g. sphinx_html, sphinx_rst, bibliography_entry).
+    #[arg(long = "type", alias = "docindex-type")]
+    doc_type: Option<String>,
+    /// Maximum hits to return.
+    #[arg(long = "limit", default_value_t = 20)]
+    limit: usize,
+    /// Emit hits as JSON instead of `file:line:text`.
+    #[arg(long = "json")]
+    json: bool,
+    /// Save a `.. sphinxgrep::` directive block to FILE.
+    #[arg(long = "save", value_name = "RST_FILE")]
+    save: Option<PathBuf>,
+    /// Overwrite --save destination instead of appending.
+    #[arg(long = "overwrite", requires = "save")]
+    overwrite: bool,
+    /// Number of preview/header rows before the continuation line when --save is used.
+    #[arg(long = "header-rows", default_value_t = 1)]
+    header_rows: usize,
+    /// Search query terms.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    query: Vec<String>,
+}
+
 pub fn run_cli_from_env() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
     run_cli_with_args(&argv)
@@ -893,25 +1311,154 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
         }
     };
 
-    let (tool, tool_args) = match cli.command {
-        CliSubcommand::Grep(a) => (SearchTool::Grep, a),
-        CliSubcommand::Ripgrep(a) => (SearchTool::Ripgrep, a),
-    };
-
-    let save_mode = tool_args.save.is_some();
-    let cfg = GrepCommandConfig {
+    let (
         tool,
-        conf: tool_args.conf.clone(),
-        srcdir: tool_args.srcdir.clone(),
-        include_static: tool_args.include_static && !tool_args.exclude_static,
-        include_build: tool_args.include_build && !tool_args.exclude_build,
-        include_drafts: tool_args.include_drafts && !tool_args.exclude_drafts,
-        include_downloads: tool_args.include_downloads && !tool_args.exclude_downloads,
-        passthrough_args: tool_args.passthrough.clone(),
-        executable_override: None,
-        machine_format: save_mode,
+        conf,
+        srcdir,
+        save,
+        overwrite,
+        header_rows,
+        passthrough,
+        json_out,
+        cfg,
+    ) = match cli.command {
+        CliSubcommand::Grep(a) => {
+            let save_mode = a.save.is_some();
+            let cfg = GrepCommandConfig {
+                tool: SearchTool::Grep,
+                conf: a.conf.clone(),
+                srcdir: a.srcdir.clone(),
+                doctreedir: a.doctreedir.clone(),
+                include_static: a.include_static && !a.exclude_static,
+                include_build: a.include_build && !a.exclude_build,
+                include_drafts: a.include_drafts && !a.exclude_drafts,
+                include_downloads: a.include_downloads && !a.exclude_downloads,
+                passthrough_args: a.passthrough.clone(),
+                executable_override: None,
+                machine_format: save_mode,
+                search_index: a.search_index || a.index_path.is_some(),
+                index_path: a.index_path.clone(),
+                index_language: a.language.clone(),
+                index_limit: a.limit,
+                #[cfg(feature = "docindex-search")]
+                docindex: a.docindex || a.docindex_path.is_some(),
+                #[cfg(feature = "docindex-search")]
+                docindex_path: a.docindex_path.clone(),
+                #[cfg(feature = "docindex-search")]
+                docindex_type: a.docindex_type.clone(),
+            };
+            (
+                SearchTool::Grep,
+                a.conf,
+                a.srcdir,
+                a.save,
+                a.overwrite,
+                a.header_rows,
+                a.passthrough,
+                false,
+                cfg,
+            )
+        }
+        CliSubcommand::Ripgrep(a) => {
+            let save_mode = a.save.is_some();
+            let cfg = GrepCommandConfig {
+                tool: SearchTool::Ripgrep,
+                conf: a.conf.clone(),
+                srcdir: a.srcdir.clone(),
+                doctreedir: a.doctreedir.clone(),
+                include_static: a.include_static && !a.exclude_static,
+                include_build: a.include_build && !a.exclude_build,
+                include_drafts: a.include_drafts && !a.exclude_drafts,
+                include_downloads: a.include_downloads && !a.exclude_downloads,
+                passthrough_args: a.passthrough.clone(),
+                executable_override: None,
+                machine_format: save_mode,
+                search_index: a.search_index || a.index_path.is_some(),
+                index_path: a.index_path.clone(),
+                index_language: a.language.clone(),
+                index_limit: a.limit,
+                #[cfg(feature = "docindex-search")]
+                docindex: a.docindex || a.docindex_path.is_some(),
+                #[cfg(feature = "docindex-search")]
+                docindex_path: a.docindex_path.clone(),
+                #[cfg(feature = "docindex-search")]
+                docindex_type: a.docindex_type.clone(),
+            };
+            (
+                SearchTool::Ripgrep,
+                a.conf,
+                a.srcdir,
+                a.save,
+                a.overwrite,
+                a.header_rows,
+                a.passthrough,
+                false,
+                cfg,
+            )
+        }
+        CliSubcommand::Searchindex(a) => {
+            let cfg = GrepCommandConfig {
+                tool: SearchTool::SearchIndex,
+                conf: a.conf.clone(),
+                srcdir: a.srcdir.clone(),
+                doctreedir: a.doctreedir.clone(),
+                passthrough_args: a.query.clone(),
+                machine_format: true,
+                search_index: true,
+                index_path: a.index_path.clone(),
+                index_language: a.language.clone(),
+                index_limit: a.limit,
+                #[cfg(feature = "docindex-search")]
+                docindex: a.docindex || a.docindex_path.is_some(),
+                #[cfg(feature = "docindex-search")]
+                docindex_path: a.docindex_path.clone(),
+                #[cfg(feature = "docindex-search")]
+                docindex_type: a.docindex_type.clone(),
+                ..Default::default()
+            };
+            (
+                SearchTool::SearchIndex,
+                a.conf,
+                a.srcdir,
+                a.save,
+                a.overwrite,
+                a.header_rows,
+                a.query,
+                a.json,
+                cfg,
+            )
+        }
+        #[cfg(feature = "docindex-search")]
+        CliSubcommand::Docindex(a) => {
+            let cfg = GrepCommandConfig {
+                tool: SearchTool::DocIndex,
+                conf: a.conf.clone(),
+                srcdir: a.srcdir.clone(),
+                doctreedir: a.doctreedir.clone(),
+                passthrough_args: a.query.clone(),
+                machine_format: true,
+                index_path: a.index_path.clone(),
+                index_limit: Some(a.limit),
+                docindex: true,
+                docindex_path: a.index_path.clone(),
+                docindex_type: a.doc_type.clone(),
+                ..Default::default()
+            };
+            (
+                SearchTool::DocIndex,
+                a.conf,
+                a.srcdir,
+                a.save,
+                a.overwrite,
+                a.header_rows,
+                a.query,
+                a.json,
+                cfg,
+            )
+        }
     };
 
+    let save_mode = save.is_some();
     let exec = match run_grep(&cfg) {
         Ok(res) => res,
         Err(err) => {
@@ -920,36 +1467,40 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
         }
     };
 
-    if let Some(save_path) = tool_args.save.as_deref() {
+    if let Some(save_path) = save.as_deref() {
         if exec.exit_code > 1 {
             if !exec.stderr.is_empty() {
                 eprint!("{}", exec.stderr);
             }
             return ExitCode::from(exec.exit_code as u8);
         }
-        let positionals = extract_positional_paths(tool, &tool_args.passthrough);
-        let pattern = positionals
-            .first()
-            .map(String::as_str)
-            .unwrap_or_default();
-        let search_path = positionals.get(1).map(PathBuf::from);
-        let extra_args: Vec<String> = tool_args
-            .passthrough
+        let positionals = extract_positional_paths(tool, &passthrough);
+        let pattern = if matches!(tool, SearchTool::Grep | SearchTool::Ripgrep) {
+            positionals.first().cloned().unwrap_or_default()
+        } else {
+            positionals.join(" ")
+        };
+        let search_path = if matches!(tool, SearchTool::Grep | SearchTool::Ripgrep) {
+            positionals.get(1).map(PathBuf::from)
+        } else {
+            None
+        };
+        let extra_args: Vec<String> = passthrough
             .iter()
             .filter(|a| a.starts_with('-') && *a != "-")
             .cloned()
             .collect();
         let block = format_saved_directive(&SaveDirectiveSpec {
-            pattern,
+            pattern: &pattern,
             tool,
-            conf: tool_args.conf.as_deref(),
-            path: search_path.as_deref().or(tool_args.srcdir.as_deref()),
+            conf: conf.as_deref(),
+            path: search_path.as_deref().or(srcdir.as_deref()),
             include_static: cfg.include_static,
             include_build: cfg.include_build,
             include_drafts: cfg.include_drafts,
             include_downloads: cfg.include_downloads,
             extra_args: &extra_args,
-            header_rows: tool_args.header_rows,
+            header_rows,
             matches: &exec.matches,
         });
         if let Some(parent) = save_path
@@ -961,7 +1512,7 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
                 return ExitCode::from(2);
             }
         }
-        let content = if !tool_args.overwrite && save_path.is_file() {
+        let content = if !overwrite && save_path.is_file() {
             let mut existing = fs::read_to_string(save_path).unwrap_or_default();
             if !existing.is_empty() && !existing.ends_with('\n') {
                 existing.push('\n');
@@ -980,7 +1531,23 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
         }
     }
 
-    if !exec.stdout.is_empty() {
+    if json_out {
+        let json_matches: Vec<serde_json::Value> = exec
+            .matches
+            .iter()
+            .map(|m| {
+                serde_json::json!({
+                    "file": m.file,
+                    "line": m.line,
+                    "text": m.text,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_matches).unwrap_or_else(|_| "[]".into())
+        );
+    } else if !exec.stdout.is_empty() {
         print!("{}", exec.stdout);
     }
     if !exec.stderr.is_empty() {

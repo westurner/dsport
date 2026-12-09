@@ -7,9 +7,10 @@ use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
 use sphinxdocrs::outline::{
-    OutlineFormat, OutlineKind, OutlineRequest, default_baseline_path,
-    diff_outline_since_last_build, format_outline, generate_outline, save_outline_baseline,
-    write_outline_report,
+    OutlineFormat, OutlineKind, OutlineRequest, OutlineSearchRequest, default_baseline_path,
+    diff_outline_since_last_build, format_outline, format_outline_search, generate_outline,
+    save_outline_baseline, search_outline_indexes, write_outline_report,
+    write_outline_search_report,
 };
 use sphinxdocrs::source_analysis::SourceLanguage;
 use sphinxdocrs::source_docs::config::SourceSandboxMode;
@@ -89,7 +90,7 @@ impl From<CliSandbox> for SourceSandboxMode {
 #[command(
     name = "sphinx-outline-rs",
     about = "Dump Sphinx doctree filenames, autodoc/apidoc source graphs, and LSP symbol trees",
-    after_help = "Subcommands:\n  diff [PATH] [OPTS]   Show outline changes since the last build (or saved baseline)\n  sg [ARGS...]         Pass through to sphinxgrep\n  rg [ARGS...]         Pass through to sphinxgrep ripgrep\n  grep [ARGS...]       Pass through to sphinxgrep grep"
+    after_help = "Subcommands:\n  diff [PATH] [OPTS]        Show outline changes since the last build (or saved baseline)\n  search <QUERY> [OPTS]     Search Sphinx searchtools index (and docindex when enabled)\n  searchindex [ARGS...]     Pass through to sphinxgrep searchindex\n  sg [ARGS...]              Pass through to sphinxgrep\n  rg [ARGS...]              Pass through to sphinxgrep ripgrep\n  grep [ARGS...]            Pass through to sphinxgrep grep"
 )]
 struct Args {
     /// Root path (docs srcdir, doctrees dir, or code root). Defaults to current directory.
@@ -101,6 +102,30 @@ struct Args {
     /// Output format: tree, grep/rg, json, yaml/yml, markdown, or rst.
     #[arg(short = 'f', long, value_enum)]
     format: Option<CliFormat>,
+    /// Search Sphinx searchtools index (searchindex.js/json) if present (and docindex with feature).
+    #[arg(long = "search", value_name = "QUERY")]
+    search: Option<String>,
+    /// Explicit path to `searchindex.js` or `searchindex.json`.
+    #[arg(long = "index", value_name = "PATH")]
+    index_path: Option<PathBuf>,
+    /// Stemmer language for searchtools queries (defaults to conf.py language or "en").
+    #[arg(long = "search-language")]
+    search_language: Option<String>,
+    /// Maximum hits returned by --search.
+    #[arg(long = "limit")]
+    limit: Option<usize>,
+    /// Also search a built DocIndex artifact (`_static/docindex.json`) if present.
+    #[cfg(feature = "docindex-search")]
+    #[arg(long = "docindex")]
+    docindex: bool,
+    /// Explicit path to `_static/docindex.json` (implies --docindex).
+    #[cfg(feature = "docindex-search")]
+    #[arg(long = "docindex-path", value_name = "PATH")]
+    docindex_path: Option<PathBuf>,
+    /// Optional DocIndex document type filter.
+    #[cfg(feature = "docindex-search")]
+    #[arg(long = "docindex-type")]
+    docindex_type: Option<String>,
     /// Sphinx documentation source directory (containing conf.py / index.rst).
     #[arg(long)]
     srcdir: Option<PathBuf>,
@@ -186,6 +211,57 @@ fn main() -> ExitCode {
                 forwarded.push("grep".to_string());
                 forwarded.extend(raw_argv.iter().skip(2).cloned());
                 return sphinxdocrs::grep::run_cli_with_args(&forwarded);
+            }
+            "searchindex" | "searchtools" => {
+                let mut forwarded = Vec::with_capacity(raw_argv.len() + 1);
+                forwarded.push("sphinxgrep".to_string());
+                forwarded.push("searchindex".to_string());
+                forwarded.extend(raw_argv.iter().skip(2).cloned());
+                return sphinxdocrs::grep::run_cli_with_args(&forwarded);
+            }
+            #[cfg(feature = "docindex-search")]
+            "docindex" | "docindexrs" => {
+                let mut forwarded = Vec::with_capacity(raw_argv.len() + 1);
+                forwarded.push("sphinxgrep".to_string());
+                forwarded.push("docindex".to_string());
+                forwarded.extend(raw_argv.iter().skip(2).cloned());
+                return sphinxdocrs::grep::run_cli_with_args(&forwarded);
+            }
+            "search" => {
+                let mut rewritten = Vec::with_capacity(raw_argv.len() + 1);
+                rewritten.push(raw_argv[0].clone());
+                if let Some(q) = raw_argv.get(2)
+                    && !q.starts_with('-')
+                {
+                    rewritten.push("--search".to_string());
+                    rewritten.push(q.clone());
+                    rewritten.extend(raw_argv.iter().skip(3).cloned());
+                } else {
+                    rewritten.extend(raw_argv.iter().skip(2).cloned());
+                }
+                let args = match Args::try_parse_from(&rewritten) {
+                    Ok(a) => a,
+                    Err(err) => {
+                        let ok = matches!(
+                            err.kind(),
+                            clap::error::ErrorKind::DisplayHelp
+                                | clap::error::ErrorKind::DisplayVersion
+                        );
+                        let _ = err.print();
+                        return if ok {
+                            ExitCode::SUCCESS
+                        } else {
+                            ExitCode::from(2)
+                        };
+                    }
+                };
+                return match run(args) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(err) => {
+                        eprintln!("sphinx-outline-rs: {err}");
+                        ExitCode::FAILURE
+                    }
+                };
             }
             "diff" => {
                 let mut rewritten = Vec::with_capacity(raw_argv.len() + 1);
@@ -299,6 +375,36 @@ fn run(args: Args) -> Result<(), String> {
         .map(OutlineFormat::from)
         .or_else(|| args.output.as_deref().and_then(OutlineFormat::infer_from_path))
         .unwrap_or(OutlineFormat::Tree);
+
+    if let Some(query) = args.search {
+        #[cfg(feature = "docindex-search")]
+        let use_docindex = args.docindex || args.docindex_path.is_some();
+        let search_req = OutlineSearchRequest {
+            query,
+            srcdir: request.srcdir.clone().or_else(|| request.source_root.clone()),
+            doctreedir: request.doctreedir.clone(),
+            index_path: args.index_path,
+            language: args.search_language,
+            limit: args.limit,
+            use_searchtools: true,
+            #[cfg(feature = "docindex-search")]
+            use_docindex,
+            #[cfg(feature = "docindex-search")]
+            docindex_path: args.docindex_path,
+            #[cfg(feature = "docindex-search")]
+            docindex_type: args.docindex_type,
+        };
+        let search_report = search_outline_indexes(&search_req).map_err(|e| e.to_string())?;
+        if let Some(output_path) = args.output.as_deref() {
+            write_outline_search_report(&search_report, format, output_path)
+                .map_err(|e| e.to_string())?;
+        }
+        if !(args.quiet && args.output.is_some()) {
+            let rendered = format_outline_search(&search_report, format).map_err(|e| e.to_string())?;
+            print!("{rendered}");
+        }
+        return Ok(());
+    }
 
     if args.diff {
         let diff = diff_outline_since_last_build(&request, format, args.baseline.as_deref())

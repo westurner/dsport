@@ -73,6 +73,167 @@ pub fn build_finished(app: &SphinxApp) -> Result<(), AppError> {
     Ok(())
 }
 
+/// A search result returned by querying a built DocIndex JSON artifact
+/// (`_static/docindex.json`), gated behind the `docindex-search` feature.
+#[cfg(feature = "docindex-search")]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DocIndexHit {
+    pub id: String,
+    pub document_type: String,
+    pub title: String,
+    pub url: Option<String>,
+    pub source_uri: Option<String>,
+    pub content_snippet: String,
+    pub relevance_score: f64,
+    pub matched_fields: Vec<String>,
+    pub artifact_path: String,
+}
+
+#[cfg(feature = "docindex-search")]
+pub fn parse_docindex_document_type(
+    raw: &str,
+) -> Result<docindexrs_native::DocumentType, String> {
+    use docindexrs_native::DocumentType;
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "chat" => Ok(DocumentType::Chat),
+        "chat_input" => Ok(DocumentType::ChatInput),
+        "chat_thinking" => Ok(DocumentType::ChatThinking),
+        "chat_output" => Ok(DocumentType::ChatOutput),
+        "sphinx_rst" | "rst" => Ok(DocumentType::SphinxRst),
+        "sphinx_md" | "md" | "markdown" => Ok(DocumentType::SphinxMd),
+        "sphinx_nb" | "nb" | "notebook" => Ok(DocumentType::SphinxNb),
+        "sphinx_html" | "html" => Ok(DocumentType::SphinxHtml),
+        "bibliography_entry" | "bibtex" | "bib" => Ok(DocumentType::BibliographyEntry),
+        "docling" => Ok(DocumentType::Docling),
+        "json" => Ok(DocumentType::Json),
+        _ => Err(format!("unknown docindex document type: {raw:?}")),
+    }
+}
+
+/// Discover a built `docindexrs` artifact (`_static/docindex.json`), returning
+/// `Ok(None)` when no explicit path was passed and no artifact exists.
+#[cfg(feature = "docindex-search")]
+pub fn discover_docindex_artifact(
+    explicit: Option<&std::path::Path>,
+    srcdir: Option<&std::path::Path>,
+    doctreedir: Option<&std::path::Path>,
+    configured_artifact_path: Option<&str>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let artifact_rel = configured_artifact_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("_static/docindex.json");
+
+    if let Some(p) = explicit {
+        if p.is_file() {
+            return Ok(Some(p.to_path_buf()));
+        }
+        if p.is_dir() {
+            for rel in [
+                artifact_rel,
+                "_static/docindex.json",
+                "docindex.json",
+                "_build/html/_static/docindex.json",
+                "html/_static/docindex.json",
+            ] {
+                let candidate = p.join(rel);
+                if candidate.is_file() {
+                    return Ok(Some(candidate));
+                }
+            }
+            return Err(format!("no docindex.json artifact found in {}", p.display()));
+        }
+        return Err(format!("docindex artifact path not found: {}", p.display()));
+    }
+
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    let cfg_path = std::path::Path::new(artifact_rel);
+    if cfg_path.is_absolute() {
+        candidates.push(cfg_path.to_path_buf());
+    }
+
+    if let Some(dt) = doctreedir
+        && let Some(parent) = dt.parent()
+    {
+        for dir_name in ["html", "dirhtml", "singlehtml"] {
+            candidates.push(parent.join(dir_name).join(artifact_rel));
+            candidates.push(parent.join(dir_name).join("_static/docindex.json"));
+        }
+    }
+
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(src) = srcdir {
+        roots.push(src.to_path_buf());
+        if let Some(parent) = src.parent() {
+            roots.push(parent.to_path_buf());
+        }
+    } else if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd.clone());
+        roots.push(cwd.join("docs"));
+    }
+
+    for root in roots {
+        candidates.push(root.join(artifact_rel));
+        candidates.push(root.join("docindex.json"));
+        for prefix in [
+            "_build/html",
+            "_build/dirhtml",
+            "_build/singlehtml",
+            "build/html",
+            ".build/html",
+        ] {
+            candidates.push(root.join(prefix).join(artifact_rel));
+            candidates.push(root.join(prefix).join("_static/docindex.json"));
+        }
+    }
+
+    Ok(candidates.into_iter().find(|p| p.is_file()))
+}
+
+/// Read and query a built `docindex.json` artifact via `docindexrs-native`.
+#[cfg(feature = "docindex-search")]
+pub fn search_docindex_artifact(
+    artifact_path: &std::path::Path,
+    query: &str,
+    document_type: Option<docindexrs_native::DocumentType>,
+    limit: usize,
+) -> Result<Vec<DocIndexHit>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let index = NativeDocIndex::read_artifact(artifact_path)
+        .map_err(|e| format!("failed to read docindex artifact {}: {e}", artifact_path.display()))?;
+    let q = docindexrs_native::SearchQuery {
+        text: trimmed.to_string(),
+        limit,
+        offset: 0,
+        document_type,
+    };
+    let artifact_display = artifact_path.to_string_lossy().replace('\\', "/");
+    Ok(index
+        .search(&q)
+        .into_iter()
+        .map(|res| {
+            let doc_type = serde_json::to_value(res.document_type)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_else(|| format!("{:?}", res.document_type).to_ascii_lowercase());
+            DocIndexHit {
+                id: res.id,
+                document_type: doc_type,
+                title: res.title,
+                url: res.url,
+                source_uri: res.source_uri,
+                content_snippet: res.content_snippet,
+                relevance_score: res.relevance_score,
+                matched_fields: res.matched_fields,
+                artifact_path: artifact_display.clone(),
+            }
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

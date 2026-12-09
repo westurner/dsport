@@ -6,10 +6,10 @@ pub mod docling;
 use std::path::Path;
 use std::time::Instant;
 
-pub use docindexrs_core::{Document, DocumentMetadata, DocumentType};
+pub use docindexrs_core::{Document, DocumentMetadata, DocumentType, SearchQuery, SearchResult};
 use docindexrs_core::{
-    DocumentIndexer, DocumentSearcher, InMemoryIndex, IndexArtifact, IndexingStats, SearchQuery,
-    SearchResult, parse_chat_document, parse_html_document,
+    DocumentIndexer, DocumentSearcher, InMemoryIndex, IndexArtifact, IndexingStats,
+    parse_chat_document, parse_html_document,
 };
 use nbconvertrs::{TransformOptions, markdown_to_notebook, notebook_to_markdown};
 use nbformat::v4::Cell;

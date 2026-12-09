@@ -2886,6 +2886,13 @@ impl BuildEnvironment {
                 let mut include_downloads = false;
                 let mut include_drafts = false;
                 let mut include_static = false;
+                let mut search_index = false;
+                let mut index_opt: Option<String> = None;
+                let mut doctrees_opt: Option<String> = None;
+                let mut language_opt: Option<String> = None;
+                let mut docindex = false;
+                let mut docindex_path_opt: Option<String> = None;
+                let mut docindex_type_opt: Option<String> = None;
                 let mut extra_args: Vec<String> = Vec::new();
                 let mut limit_opt: Option<usize> = None;
                 let mut body_has_table = false;
@@ -2921,6 +2928,21 @@ impl BuildEnvironment {
                             conf_opt = Some(rest.trim().to_string());
                         } else if let Some(rest) = opt_line.strip_prefix(":path:") {
                             path_opt = Some(rest.trim().to_string());
+                        } else if opt_line == ":search-index:" {
+                            search_index = true;
+                        } else if let Some(rest) = opt_line.strip_prefix(":index:") {
+                            index_opt = Some(rest.trim().to_string());
+                        } else if let Some(rest) = opt_line.strip_prefix(":doctrees:") {
+                            doctrees_opt = Some(rest.trim().to_string());
+                        } else if let Some(rest) = opt_line.strip_prefix(":language:") {
+                            language_opt = Some(rest.trim().to_string());
+                        } else if opt_line == ":docindex:" {
+                            docindex = true;
+                        } else if let Some(rest) = opt_line.strip_prefix(":docindex-path:") {
+                            docindex = true;
+                            docindex_path_opt = Some(rest.trim().to_string());
+                        } else if let Some(rest) = opt_line.strip_prefix(":docindex-type:") {
+                            docindex_type_opt = Some(rest.trim().to_string());
                         } else if opt_line == ":include-build:" {
                             include_build = true;
                         } else if opt_line == ":exclude-build:" {
@@ -2953,6 +2975,18 @@ impl BuildEnvironment {
                         body_has_table = true;
                     }
                     next += 1;
+                }
+
+                #[cfg(not(feature = "docindex-search"))]
+                if docindex
+                    || docindex_path_opt.is_some()
+                    || tool_opt
+                        .as_deref()
+                        .is_some_and(|t| matches!(t.trim(), "docindex" | "docindexrs"))
+                {
+                    return Err(BuildError::Other(
+                        "sphinxgrep docindex requires the `docindex-search` feature".to_string(),
+                    ));
                 }
 
                 let tool = match tool_opt.as_deref() {
@@ -2991,6 +3025,22 @@ impl BuildEnvironment {
                     .as_deref()
                     .filter(|s| !s.is_empty())
                     .map(resolve_rel);
+                let index_path = index_opt
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(resolve_rel);
+                let doctreedir = doctrees_opt
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(resolve_rel)
+                    .or_else(|| Some(self.doctreedir.clone()));
+                #[cfg(feature = "docindex-search")]
+                let docindex_path = docindex_path_opt
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(resolve_rel);
+                #[cfg(not(feature = "docindex-search"))]
+                let _ = (docindex, docindex_path_opt, docindex_type_opt);
 
                 let mut passthrough = extra_args;
                 if !pattern.is_empty() {
@@ -3004,6 +3054,7 @@ impl BuildEnvironment {
                     tool,
                     conf: conf_path,
                     srcdir: Some(self.srcdir.clone()),
+                    doctreedir,
                     include_build,
                     include_downloads,
                     include_drafts,
@@ -3011,6 +3062,16 @@ impl BuildEnvironment {
                     passthrough_args: passthrough,
                     executable_override: None,
                     machine_format: true,
+                    search_index: search_index || index_path.is_some(),
+                    index_path,
+                    index_language: language_opt.filter(|s| !s.is_empty()),
+                    index_limit: limit_opt,
+                    #[cfg(feature = "docindex-search")]
+                    docindex,
+                    #[cfg(feature = "docindex-search")]
+                    docindex_path,
+                    #[cfg(feature = "docindex-search")]
+                    docindex_type: docindex_type_opt.filter(|s| !s.is_empty()),
                 };
                 let exec = crate::grep::run_grep(&cfg)
                     .map_err(|e| BuildError::Other(format!("sphinxgrep failed: {e}")))?;

@@ -48,7 +48,9 @@ sphinx-build-rs diff [SOURCE_DIR] [OPTIONS]
 ```text
 sphinx-outline-rs [PATH] [OPTIONS]
 sphinx-outline-rs diff [PATH] [OPTIONS]
-sphinx-outline-rs {sg|rg|grep} [ARGS...]
+sphinx-outline-rs search <QUERY> [PATH] [OPTIONS]
+sphinx-outline-rs {sg|rg|grep|searchindex} [ARGS...]
+sphinx-outline-rs docindex [ARGS...]   # requires `--features docindex-search`
 ```
 
 | Option / Subcommand | Description |
@@ -61,8 +63,10 @@ sphinx-outline-rs {sg|rg|grep} [ARGS...]
 | `--include-hidden`, `--include-private` | Include `:hidden:` toctrees and private symbols |
 | `-o, --output <PATH>`, `-q, --quiet` | Write report to disk and optionally suppress stdout |
 | `--diff`, `--stat`, `--baseline <PATH>`, `--save-baseline` | Diff current outline against `.sphinxdocrs-outline.json` or `<doctreedir>/environment.json` |
+| `search <QUERY>` / `--search <QUERY>` | Search Sphinx `searchindex.js`/`searchindex.json` if present (supports `--index`, `--search-language`, `--limit`) |
+| `--docindex`, `--docindex-path <PATH>`, `--docindex-type <TYPE>` | Also search `_static/docindex.json` via `docindexrs` (feature-gated behind `docindex-search` / `docindexrs`) |
 | `--lsp-server`, `--lsp-arg`, `--lsp-sandbox`, `--lsp-timeout`, `--lsp-read-only-root`, `--lsp-sandbox-env` | Query a live external LSP server for `textDocument/documentSymbol` trees |
-| `sg`, `rg`, `grep` | Pass arguments directly to `sphinxgrep` |
+| `sg`, `rg`, `grep`, `searchindex`, `docindex` | Pass arguments directly to `sphinxgrep` (`docindex` requires `docindex-search`) |
 
 Sphinx directives: `.. outline::`, `.. sphinx-outline::`, and `.. graph-outline::`
 with `:kind:`, `:format:`, `:source:`, `:doctrees:`, `:language:`, `:depth:`,
@@ -72,13 +76,18 @@ with `:kind:`, `:format:`, `:source:`, `:doctrees:`, `:language:`, `:depth:`,
 
 ```text
 sphinxgrep {grep|ripgrep|rg} [OPTIONS] [--] [TOOL_ARGS...]
-sg {grep|ripgrep|rg} [OPTIONS] [--] [TOOL_ARGS...]
+sphinxgrep searchindex [OPTIONS] <QUERY...>
+sphinxgrep docindex [OPTIONS] <QUERY...>   # requires `--features docindex-search`
+sg {grep|ripgrep|rg|searchindex|docindex} [OPTIONS] [--] [TOOL_ARGS...]
 ```
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `-c, --conf <PATH>` | auto-detect | Path to Sphinx `conf.py` (reads `exclude_patterns`, `html_static_path`, `html_downloads_path` / `downloads_path` / `download_dir`) |
-| `--srcdir <DIR>` | `.` / `conf.py` dir | Sphinx documentation source root |
+| `-c, --conf <PATH>` | auto-detect | Path to Sphinx `conf.py` (reads `exclude_patterns`, `html_static_path`, `html_downloads_path` / `downloads_path` / `download_dir`, `language`, `docindex_artifact_path`) |
+| `--srcdir <DIR>`, `--doctreedir <DIR>` | `.` / `conf.py` dir | Sphinx documentation source and doctree roots |
+| `--search-index`, `--index <PATH>`, `--language <LANG>`, `--limit <N>` | off / auto-detect | Search `searchindex.js` / `searchindex.json` if present (or via `searchindex` subcommand) |
+| `--docindex`, `--docindex-path <PATH>`, `--docindex-type <TYPE>` | off / auto-detect | Search `_static/docindex.json` via `docindexrs` (requires `--features docindex-search` / `docindexrs`) |
+| `--json` | off | Emit JSON matches on `searchindex` / `docindex` subcommands |
 | `--include-static` / `--exclude-static` | exclude | Control `_static` and `html_static_path` inclusion |
 | `--include-build` / `--exclude-build` | exclude | Control `_build` inclusion |
 | `--include-drafts` / `--exclude-drafts` | exclude | Control `drafts`/`_drafts` inclusion (overrides `conf.py` drafts exclusions) |
@@ -86,9 +95,11 @@ sg {grep|ripgrep|rg} [OPTIONS] [--] [TOOL_ARGS...]
 | `--save <RST_FILE>`, `--overwrite`, `--header-rows <N>` | off / `1` | Write a `.. sphinxgrep::` directive with an RST grid table header, `N` rows, and a `...` continuation row |
 
 Sphinx directives: `.. sphinxgrep:: <pattern>` and `.. sg:: <pattern>` with
-`:tool:`, `:format: table|text` (or `:table:`), `:conf:`, `:path:`,
-`:include-static:`, `:include-build:`, `:include-drafts:`, `:include-downloads:`,
-`:args:`, and `:limit:`.
+`:tool:` (`grep`, `ripgrep`, `searchindex`, or feature-gated `docindex`),
+`:format: table|text` (or `:table:`), `:conf:`, `:path:`, `:search-index:`,
+`:index:`, `:doctrees:`, `:language:`, `:docindex:`, `:docindex-path:`,
+`:docindex-type:`, `:include-static:`, `:include-build:`, `:include-drafts:`,
+`:include-downloads:`, `:args:`, and `:limit:`.
 
 ## `sphinx-quickstart-rs`
 

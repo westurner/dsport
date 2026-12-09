@@ -2877,6 +2877,316 @@ fn format_rst(report: &OutlineReport) -> String {
     out
 }
 
+// ── Search across Sphinx searchtools index + optional docindexrs ────────────
+
+#[derive(Debug, Clone, Default)]
+pub struct OutlineSearchRequest {
+    pub query: String,
+    pub srcdir: Option<PathBuf>,
+    pub doctreedir: Option<PathBuf>,
+    pub index_path: Option<PathBuf>,
+    pub language: Option<String>,
+    pub limit: Option<usize>,
+    /// Explicitly include/skip searchtools index (defaults to true: search if present).
+    pub use_searchtools: bool,
+    #[cfg(feature = "docindex-search")]
+    pub use_docindex: bool,
+    #[cfg(feature = "docindex-search")]
+    pub docindex_path: Option<PathBuf>,
+    #[cfg(feature = "docindex-search")]
+    pub docindex_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutlineSearchReport {
+    pub query: String,
+    pub searchtools_index_path: Option<String>,
+    pub searchtools_hits: Vec<crate::search::SearchToolsHit>,
+    #[cfg(feature = "docindex-search")]
+    pub docindex_artifact_path: Option<String>,
+    #[cfg(feature = "docindex-search")]
+    pub docindex_hits: Vec<crate::extensions::docindex::DocIndexHit>,
+}
+
+/// Query the Sphinx searchtools index (`searchindex.js` / `searchindex.json`) if
+/// one exists (and, when compiled with `docindex-search`, the DocIndex artifact
+/// `_static/docindex.json` if requested/present).
+pub fn search_outline_indexes(
+    request: &OutlineSearchRequest,
+) -> Result<OutlineSearchReport, OutlineError> {
+    let base_req = OutlineRequest {
+        srcdir: request.srcdir.clone(),
+        doctreedir: request.doctreedir.clone(),
+        ..Default::default()
+    };
+    let resolved = resolve_paths(&base_req, None);
+    let conf_lang = request
+        .language
+        .clone()
+        .or_else(|| resolved.sphinx_config.as_ref().map(SphinxConfig::language))
+        .unwrap_or_else(|| "en".to_string());
+
+    let mut searchtools_index_path = None;
+    let mut searchtools_hits = Vec::new();
+    if request.use_searchtools || request.index_path.is_some() {
+        let discovered = crate::search::discover_searchtools_index(
+            request.index_path.as_deref(),
+            resolved.srcdir.as_deref(),
+            resolved.doctreedir.as_deref(),
+        )
+        .map_err(OutlineError::Message)?;
+        if let Some(path) = discovered {
+            searchtools_index_path = Some(normalize_display_path(&path));
+            searchtools_hits = crate::search::search_searchtools_index(
+                &path,
+                &request.query,
+                &conf_lang,
+                request.limit,
+            )
+            .map_err(OutlineError::Message)?;
+        }
+    }
+
+    #[cfg(feature = "docindex-search")]
+    let (docindex_artifact_path, docindex_hits) = {
+        let mut art_path = None;
+        let mut hits = Vec::new();
+        if request.use_docindex || request.docindex_path.is_some() {
+            let configured_art = resolved
+                .sphinx_config
+                .as_ref()
+                .and_then(|cfg| cfg.get("docindex_artifact_path"))
+                .and_then(|v| v.as_str().map(str::to_string));
+            let discovered = crate::extensions::docindex::discover_docindex_artifact(
+                request.docindex_path.as_deref(),
+                resolved.srcdir.as_deref(),
+                resolved.doctreedir.as_deref(),
+                configured_art.as_deref(),
+            )
+            .map_err(OutlineError::Message)?;
+            if let Some(path) = discovered {
+                art_path = Some(normalize_display_path(&path));
+                let doc_type = request
+                    .docindex_type
+                    .as_deref()
+                    .map(crate::extensions::docindex::parse_docindex_document_type)
+                    .transpose()
+                    .map_err(OutlineError::Message)?;
+                hits = crate::extensions::docindex::search_docindex_artifact(
+                    &path,
+                    &request.query,
+                    doc_type,
+                    request.limit.unwrap_or(20),
+                )
+                .map_err(OutlineError::Message)?;
+            }
+        }
+        (art_path, hits)
+    };
+
+    Ok(OutlineSearchReport {
+        query: request.query.clone(),
+        searchtools_index_path,
+        searchtools_hits,
+        #[cfg(feature = "docindex-search")]
+        docindex_artifact_path,
+        #[cfg(feature = "docindex-search")]
+        docindex_hits,
+    })
+}
+
+pub fn format_outline_search(
+    report: &OutlineSearchReport,
+    format: OutlineFormat,
+) -> Result<String, OutlineError> {
+    match format {
+        OutlineFormat::Json => serde_json::to_string_pretty(report)
+            .map(|s| format!("{s}\n"))
+            .map_err(|e| OutlineError::Message(e.to_string())),
+        OutlineFormat::Yaml => serde_yaml::to_string(report)
+            .map_err(|e| OutlineError::Message(e.to_string())),
+        OutlineFormat::Grep => {
+            let mut out = String::new();
+            for hit in &report.searchtools_hits {
+                let anchor = hit
+                    .anchor
+                    .as_deref()
+                    .map(|a| format!("#{a}"))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "{}:1:[searchindex:{}] {}{} — {} (score={})\n",
+                    hit.filename, hit.kind, hit.title, anchor, hit.detail, hit.score
+                ));
+            }
+            #[cfg(feature = "docindex-search")]
+            for hit in &report.docindex_hits {
+                let file = hit
+                    .source_uri
+                    .as_deref()
+                    .or(hit.url.as_deref())
+                    .unwrap_or(&hit.id);
+                let snippet = hit
+                    .content_snippet
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                out.push_str(&format!(
+                    "{}:1:[docindex:{}] {} — {} (score={:.2})\n",
+                    file, hit.document_type, hit.title, snippet, hit.relevance_score
+                ));
+            }
+            Ok(out)
+        }
+        OutlineFormat::Markdown => {
+            let mut out = format!("# Sphinx Index Search: `{}`\n\n", report.query);
+            out.push_str("## Sphinx Searchtools Index\n\n");
+            if let Some(p) = &report.searchtools_index_path {
+                out.push_str(&format!("- Index: `{p}`\n\n"));
+                if report.searchtools_hits.is_empty() {
+                    out.push_str("(no matches)\n\n");
+                } else {
+                    for hit in &report.searchtools_hits {
+                        let anchor = hit
+                            .anchor
+                            .as_deref()
+                            .map(|a| format!("#{a}"))
+                            .unwrap_or_default();
+                        out.push_str(&format!(
+                            "- `[{}]` **{}** (`{}{}`) — {}\n",
+                            hit.kind, hit.title, hit.filename, anchor, hit.detail
+                        ));
+                    }
+                    out.push('\n');
+                }
+            } else {
+                out.push_str("(no searchindex.js / searchindex.json found)\n\n");
+            }
+            #[cfg(feature = "docindex-search")]
+            {
+                out.push_str("## DocIndex Artifact\n\n");
+                if let Some(p) = &report.docindex_artifact_path {
+                    out.push_str(&format!("- Artifact: `{p}`\n\n"));
+                    if report.docindex_hits.is_empty() {
+                        out.push_str("(no matches)\n");
+                    } else {
+                        for hit in &report.docindex_hits {
+                            out.push_str(&format!(
+                                "- `[{}]` **{}** (`{}`) — {}\n",
+                                hit.document_type,
+                                hit.title,
+                                hit.source_uri.as_deref().unwrap_or(&hit.id),
+                                hit.content_snippet.trim()
+                            ));
+                        }
+                    }
+                } else {
+                    out.push_str("(no docindex.json found)\n");
+                }
+            }
+            Ok(out)
+        }
+        OutlineFormat::Rst => {
+            let text = format_outline_search(report, OutlineFormat::Tree)?;
+            Ok(format!(
+                "Sphinx Index Search\n-------------------\n\n{}",
+                code_block_rst("text", &text)
+            ))
+        }
+        OutlineFormat::Tree => {
+            let mut out = String::new();
+            let idx_label = report
+                .searchtools_index_path
+                .as_deref()
+                .unwrap_or("<none>");
+            out.push_str(&format!(
+                "=== Sphinx Searchtools Index ({idx_label}, hits: {}) ===\n",
+                report.searchtools_hits.len()
+            ));
+            if report.searchtools_index_path.is_none() {
+                out.push_str("(no searchindex.js or searchindex.json found)\n");
+            } else if report.searchtools_hits.is_empty() {
+                out.push_str("(no matches)\n");
+            } else {
+                for (i, hit) in report.searchtools_hits.iter().enumerate() {
+                    let conn = if i + 1 == report.searchtools_hits.len() {
+                        "└── "
+                    } else {
+                        "├── "
+                    };
+                    let anchor = hit
+                        .anchor
+                        .as_deref()
+                        .map(|a| format!("#{a}"))
+                        .unwrap_or_default();
+                    out.push_str(&format!(
+                        "{conn}[{}] {} ({}{}) — {}\n",
+                        hit.kind, hit.title, hit.filename, anchor, hit.detail
+                    ));
+                }
+            }
+            #[cfg(feature = "docindex-search")]
+            {
+                let art_label = report
+                    .docindex_artifact_path
+                    .as_deref()
+                    .unwrap_or("<none>");
+                out.push_str(&format!(
+                    "\n=== DocIndex Search ({art_label}, hits: {}) ===\n",
+                    report.docindex_hits.len()
+                ));
+                if report.docindex_artifact_path.is_none() {
+                    out.push_str("(no docindex.json found)\n");
+                } else if report.docindex_hits.is_empty() {
+                    out.push_str("(no matches)\n");
+                } else {
+                    for (i, hit) in report.docindex_hits.iter().enumerate() {
+                        let conn = if i + 1 == report.docindex_hits.len() {
+                            "└── "
+                        } else {
+                            "├── "
+                        };
+                        let loc = hit
+                            .source_uri
+                            .as_deref()
+                            .or(hit.url.as_deref())
+                            .unwrap_or(&hit.id);
+                        out.push_str(&format!(
+                            "{conn}[{}] {} ({}) — {}\n",
+                            hit.document_type,
+                            hit.title,
+                            loc,
+                            hit.content_snippet.trim()
+                        ));
+                    }
+                }
+            }
+            Ok(out)
+        }
+    }
+}
+
+pub fn write_outline_search_report(
+    report: &OutlineSearchReport,
+    format: OutlineFormat,
+    path: &Path,
+) -> Result<(), OutlineError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|e| OutlineError::Io {
+            path: parent.display().to_string(),
+            message: e.to_string(),
+        })?;
+    }
+    let formatted = format_outline_search(report, format)?;
+    fs::write(path, formatted).map_err(|e| OutlineError::Io {
+        path: path.display().to_string(),
+        message: e.to_string(),
+    })
+}
+
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
 fn normalize_display_path(path: &Path) -> String {

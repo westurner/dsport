@@ -822,3 +822,288 @@ fn grep_module_and_directive_cover_remaining_edge_branches() {
         std::process::ExitCode::SUCCESS
     );
 }
+
+#[test]
+fn sphinxgrep_searches_sphinx_searchtools_index_and_respects_docindex_feature_gate() {
+    use sphinxdocrs::grep::run_cli_with_args;
+    use sphinxdocrs::search::{discover_searchtools_index, search_searchtools_index};
+
+    let tmp = tempdir().unwrap();
+    let srcdir = tmp.path().join("docs");
+    let outdir = srcdir.join("_build/html");
+    let jsondir = srcdir.join("_build/json");
+    let doctreedir = srcdir.join("_build/doctrees");
+    fs::create_dir_all(&srcdir).unwrap();
+
+    #[cfg(feature = "docindex-search")]
+    let conf_py = "project = 'SearchToolsDemo'\nextensions = ['sphinxdocrs::extensions::docindex']\n";
+    #[cfg(not(feature = "docindex-search"))]
+    let conf_py = "project = 'SearchToolsDemo'\n";
+    fs::write(srcdir.join("conf.py"), conf_py).unwrap();
+
+    fs::write(
+        srcdir.join("index.rst"),
+        "Home\n====\n\n.. toctree::\n\n   widgets\n\nWelcome to the overview.\n",
+    )
+    .unwrap();
+    fs::write(
+        srcdir.join("widgets.rst"),
+        "Widget Guide\n============\n\n.. index:: rendering pipeline\n\n.. py:function:: render_widget(width)\n\n   Renders configurable widgets cleanly.\n\nAdvanced Customization\n----------------------\n\nDetails about customizable layouts.\n",
+    )
+    .unwrap();
+
+    // Before building, auto-discovery returns Ok(None) cleanly ("if there is one").
+    assert_eq!(
+        discover_searchtools_index(None, Some(&srcdir), Some(&doctreedir)).unwrap(),
+        None
+    );
+    assert_eq!(
+        run_cli_with_args(&[
+            "sphinxgrep".into(),
+            "searchindex".into(),
+            "--srcdir".into(),
+            srcdir.to_string_lossy().into_owned(),
+            "render_widget".into(),
+        ]),
+        std::process::ExitCode::from(1)
+    );
+
+    // Build HTML (`searchindex.js` + optional `_static/docindex.json`) and JSON (`searchindex.json`).
+    SphinxApp::new(&srcdir, &outdir, &doctreedir, "html", HashMap::new())
+        .unwrap()
+        .build()
+        .unwrap();
+    SphinxApp::new(&srcdir, &jsondir, &doctreedir, "json", HashMap::new())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    assert!(outdir.join("searchindex.js").is_file());
+    assert!(jsondir.join("searchindex.json").is_file());
+
+    let discovered = discover_searchtools_index(None, Some(&srcdir), Some(&doctreedir))
+        .unwrap()
+        .expect("should auto-discover _build/html/searchindex.js");
+    assert_eq!(discovered, outdir.join("searchindex.js"));
+
+    // Query object, section heading, index entry, and stemmed body term on both JS & JSON.
+    for idx_path in [outdir.join("searchindex.js"), jsondir.join("searchindex.json")] {
+        let obj_hits = search_searchtools_index(&idx_path, "render_widget", "en", None).unwrap();
+        assert!(
+            obj_hits.iter().any(|h| h.kind == "object" && h.docname == "widgets"),
+            "obj_hits: {obj_hits:?}"
+        );
+        let sec_hits = search_searchtools_index(&idx_path, "Advanced Customization", "en", None).unwrap();
+        assert!(
+            sec_hits.iter().any(|h| h.kind == "section" && h.docname == "widgets"),
+            "sec_hits: {sec_hits:?}"
+        );
+        let idx_hits = search_searchtools_index(&idx_path, "rendering pipeline", "en", None).unwrap();
+        assert!(
+            idx_hits.iter().any(|h| h.kind == "index" && h.docname == "widgets"),
+            "idx_hits: {idx_hits:?}"
+        );
+        // Stemmed query (`customizing` -> `custom`) matches `customizable` in `widgets.rst`!
+        let stem_hits = search_searchtools_index(&idx_path, "customizing", "en", Some(5)).unwrap();
+        assert!(
+            stem_hits.iter().any(|h| h.docname == "widgets"),
+            "stem_hits: {stem_hits:?}"
+        );
+    }
+
+    // Explicit missing --index errors with exit code 2.
+    assert_eq!(
+        run_cli_with_args(&[
+            "sphinxgrep".into(),
+            "searchindex".into(),
+            "--index".into(),
+            tmp.path().join("missing.js").to_string_lossy().into_owned(),
+            "render_widget".into(),
+        ]),
+        std::process::ExitCode::from(2)
+    );
+
+    // `sphinxgrep searchindex --save` + `--json` + `rg --search-index`.
+    let saved_idx_rst = tmp.path().join("saved_searchindex.rst");
+    assert_eq!(
+        run_cli_with_args(&[
+            "sphinxgrep".into(),
+            "searchindex".into(),
+            "--srcdir".into(),
+            srcdir.to_string_lossy().into_owned(),
+            "--doctreedir".into(),
+            doctreedir.to_string_lossy().into_owned(),
+            "--save".into(),
+            saved_idx_rst.to_string_lossy().into_owned(),
+            "render_widget".into(),
+        ]),
+        std::process::ExitCode::SUCCESS
+    );
+    let saved_rst_text = fs::read_to_string(&saved_idx_rst).unwrap();
+    assert!(saved_rst_text.contains(".. sphinxgrep:: render_widget"));
+    assert!(saved_rst_text.contains(":tool: searchindex"));
+    assert!(saved_rst_text.contains("searchindex:object"));
+
+    assert_eq!(
+        run_cli_with_args(&[
+            "sphinxgrep".into(),
+            "searchindex".into(),
+            "--index".into(),
+            jsondir.join("searchindex.json").to_string_lossy().into_owned(),
+            "--json".into(),
+            "render_widget".into(),
+        ]),
+        std::process::ExitCode::SUCCESS
+    );
+
+    // `rg --search-index` finds stemmed searchindex hit even when literal `"customizing"` is not in `.rst`.
+    let rg_with_idx = run_grep(&GrepCommandConfig {
+        tool: SearchTool::Ripgrep,
+        srcdir: Some(srcdir.clone()),
+        doctreedir: Some(doctreedir.clone()),
+        search_index: true,
+        passthrough_args: vec!["customizing".into()],
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(rg_with_idx.exit_code, 0);
+    assert!(
+        rg_with_idx
+            .matches
+            .iter()
+            .any(|m| m.text.contains("[searchindex:")),
+        "matches: {:?}",
+        rg_with_idx.matches
+    );
+
+    // `.. sphinxgrep::` directive with `:tool: searchindex` and `:search-index:` expansion.
+    let dir_src = tmp.path().join("dir_idx_src");
+    fs::create_dir_all(&dir_src).unwrap();
+    fs::write(dir_src.join("conf.py"), "project = 'DirIdx'\n").unwrap();
+    fs::write(
+        dir_src.join("index.rst"),
+        format!(
+            "DirIdx\n======\n\n.. sphinxgrep:: render_widget\n   :tool: searchindex\n   :table:\n   :index: {}\n   :language: en\n   :limit: 3\n\n.. sphinxgrep:: customizing\n   :search-index:\n   :index: {}\n",
+            outdir.join("searchindex.js").display(),
+            jsondir.join("searchindex.json").display(),
+        ),
+    )
+    .unwrap();
+    let dir_out = tmp.path().join("dir_idx_out");
+    let dir_dt = tmp.path().join("dir_idx_dt");
+    SphinxApp::new(&dir_src, &dir_out, &dir_dt, "html", HashMap::new())
+        .unwrap()
+        .build()
+        .unwrap();
+    let dir_html = fs::read_to_string(dir_out.join("index.html")).unwrap();
+    assert!(dir_html.contains("searchindex:object"), "{dir_html}");
+    assert!(dir_html.contains("searchindex:term"), "{dir_html}");
+
+    #[cfg(feature = "docindex-search")]
+    {
+        assert!(outdir.join("_static/docindex.json").is_file());
+        assert_eq!(
+            run_cli_with_args(&[
+                "sphinxgrep".into(),
+                "docindex".into(),
+                "--srcdir".into(),
+                srcdir.to_string_lossy().into_owned(),
+                "--doctreedir".into(),
+                doctreedir.to_string_lossy().into_owned(),
+                "--type".into(),
+                "sphinx_html".into(),
+                "--json".into(),
+                "configurable widgets".into(),
+            ]),
+            std::process::ExitCode::SUCCESS
+        );
+        let docidx_save = tmp.path().join("saved_docindex.rst");
+        assert_eq!(
+            run_cli_with_args(&[
+                "sphinxgrep".into(),
+                "docindex".into(),
+                "--index".into(),
+                outdir.join("_static/docindex.json").to_string_lossy().into_owned(),
+                "--save".into(),
+                docidx_save.to_string_lossy().into_owned(),
+                "configurable".into(),
+            ]),
+            std::process::ExitCode::SUCCESS
+        );
+        let docidx_saved_txt = fs::read_to_string(&docidx_save).unwrap();
+        assert!(docidx_saved_txt.contains(":tool: docindex"));
+        assert!(docidx_saved_txt.contains("docindex:sphinx_html"));
+
+        let rg_with_docidx = run_grep(&GrepCommandConfig {
+            tool: SearchTool::Ripgrep,
+            srcdir: Some(srcdir.clone()),
+            doctreedir: Some(doctreedir.clone()),
+            docindex: true,
+            passthrough_args: vec!["configurable".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(rg_with_docidx.exit_code, 0);
+        assert!(
+            rg_with_docidx
+                .matches
+                .iter()
+                .any(|m| m.text.contains("[docindex:")),
+            "matches: {:?}",
+            rg_with_docidx.matches
+        );
+
+        let docidx_dir_src = tmp.path().join("docidx_dir_src");
+        fs::create_dir_all(&docidx_dir_src).unwrap();
+        fs::write(docidx_dir_src.join("conf.py"), "project = 'DocIdxDir'\n").unwrap();
+        fs::write(
+            docidx_dir_src.join("index.rst"),
+            format!(
+                "DocIdxDir\n=========\n\n.. sphinxgrep:: configurable\n   :tool: docindex\n   :table:\n   :docindex-path: {}\n   :docindex-type: sphinx_html\n",
+                outdir.join("_static/docindex.json").display(),
+            ),
+        )
+        .unwrap();
+        let docidx_dir_out = tmp.path().join("docidx_dir_out");
+        SphinxApp::new(
+            &docidx_dir_src,
+            &docidx_dir_out,
+            tmp.path().join("docidx_dir_dt"),
+            "html",
+            HashMap::new(),
+        )
+        .unwrap()
+        .build()
+        .unwrap();
+        let docidx_html = fs::read_to_string(docidx_dir_out.join("index.html")).unwrap();
+        assert!(docidx_html.contains("docindex:sphinx_html"), "{docidx_html}");
+    }
+
+    #[cfg(not(feature = "docindex-search"))]
+    {
+        // Feature-gated out: `docindex` CLI subcommand is rejected, and `:tool: docindex` errors clearly.
+        assert_eq!(
+            run_cli_with_args(&["sphinxgrep".into(), "docindex".into(), "widget".into()]),
+            std::process::ExitCode::from(2)
+        );
+        let gated_src = tmp.path().join("gated_src");
+        fs::create_dir_all(&gated_src).unwrap();
+        fs::write(gated_src.join("conf.py"), "project = 'Gated'\n").unwrap();
+        fs::write(
+            gated_src.join("index.rst"),
+            "Gated\n=====\n\n.. sphinxgrep:: widget\n   :tool: docindex\n",
+        )
+        .unwrap();
+        let err = SphinxApp::new(
+            &gated_src,
+            tmp.path().join("gated_out"),
+            tmp.path().join("gated_dt"),
+            "html",
+            HashMap::new(),
+        )
+        .unwrap()
+        .build()
+        .unwrap_err();
+        assert!(err.to_string().contains("docindex-search"), "{err}");
+    }
+}

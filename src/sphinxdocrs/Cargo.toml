@@ -44,6 +44,10 @@ csl-citeproc = ["dep:citeproc"]
 linked-data-oxigraph = ["dep:oxigraph"]
 linked-data-oxirs = ["dep:oxirs-core"]
 
+# Optional DocIndex artifact search support in `sphinxgrep` and `sphinx-outline-rs`.
+docindex-search = []
+docindexrs = ["docindex-search"]
+
 # Use an in-process `reqwest` HTTP client instead of shelling out to `curl`
 # for `intersphinx` inventory downloads and `linkcheck` URI checks. Off by
 # default — `curl` needs no extra dependencies and is already hardened the

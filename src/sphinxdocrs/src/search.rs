@@ -38,7 +38,7 @@
 //!   does the same, and then term keys differ from Python for inflected words.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use docutilsrs::doctree::{Doctree, NodeId, NodeKind};
 
@@ -863,6 +863,536 @@ impl SearchIndex {
         idx.set_index_entries(env.indexentries.clone().into_iter().collect());
         idx
     }
+}
+
+/// A single search hit returned by querying a Sphinx `searchindex.js` /
+/// `searchindex.json` artifact.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SearchToolsHit {
+    pub docname: String,
+    pub filename: String,
+    pub title: String,
+    pub anchor: Option<String>,
+    pub kind: String,
+    pub detail: String,
+    pub score: u32,
+    pub index_path: String,
+}
+
+/// Parsed representation of a Sphinx `searchindex.js` / `searchindex.json` file.
+#[derive(Debug, Clone)]
+pub struct ParsedSearchToolsIndex {
+    pub index_path: String,
+    pub docnames: Vec<String>,
+    pub filenames: Vec<String>,
+    pub titles: Vec<String>,
+    raw: serde_json::Value,
+}
+
+impl ParsedSearchToolsIndex {
+    /// Parse either raw JSON (`searchindex.json`) or `Search.setIndex(...)`
+    /// JavaScript (`searchindex.js`).
+    pub fn parse_str(raw: &str, index_path: impl Into<String>) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        let json_str = if let Some(rest) = trimmed.strip_prefix("Search.setIndex(") {
+            let no_semi = rest.trim_end().trim_end_matches(';').trim_end();
+            no_semi
+                .strip_suffix(')')
+                .ok_or_else(|| "malformed Search.setIndex(...) wrapper".to_string())?
+        } else {
+            trimmed
+        };
+        let value: serde_json::Value = serde_json::from_str(json_str)
+            .map_err(|e| format!("invalid Sphinx search index JSON: {e}"))?;
+        let docnames = value
+            .get("docnames")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(|v| v.as_str().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let filenames = value
+            .get("filenames")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(|v| v.as_str().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let titles = value
+            .get("titles")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(|v| v.as_str().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Self {
+            index_path: index_path.into(),
+            docnames,
+            filenames,
+            titles,
+            raw: value,
+        })
+    }
+
+    /// Read and parse a `searchindex.js` or `searchindex.json` file from disk.
+    pub fn from_file(path: &Path) -> Result<Self, String> {
+        let content = std::fs::read_to_string(path)
+            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        Self::parse_str(&content, path.to_string_lossy().replace('\\', "/"))
+    }
+
+    fn doc_meta(&self, idx: usize) -> (String, String, String) {
+        let docname = self.docnames.get(idx).cloned().unwrap_or_default();
+        let filename = self
+            .filenames
+            .get(idx)
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .unwrap_or_else(|| format!("{docname}.rst"));
+        let title = self
+            .titles
+            .get(idx)
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .unwrap_or_else(|| docname.clone());
+        (docname, filename, title)
+    }
+
+    fn decode_doc_indices(val: &serde_json::Value) -> Vec<usize> {
+        match val {
+            serde_json::Value::Number(n) => n.as_u64().map(|x| vec![x as usize]).unwrap_or_default(),
+            serde_json::Value::Array(arr) => arr
+                .iter()
+                .filter_map(|v| v.as_u64().map(|x| x as usize))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Query this Sphinx searchtools index across objects, titles, sections,
+    /// index entries, and stemmed body terms.
+    pub fn search(
+        &self,
+        query: &str,
+        language: &str,
+        limit: Option<usize>,
+    ) -> Vec<SearchToolsHit> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let query_lower = trimmed.to_ascii_lowercase();
+        let raw_tokens: Vec<String> = split_words(&query_lower)
+            .into_iter()
+            .map(|t| t.to_ascii_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+        #[cfg(feature = "search-stemming")]
+        let stemmer = crate::stemmer::Stemmer::new(language);
+        #[cfg(not(feature = "search-stemming"))]
+        let _ = language;
+        let query_terms: Vec<(String, String)> = raw_tokens
+            .iter()
+            .map(|tok| {
+                #[cfg(feature = "search-stemming")]
+                let stemmed = stemmer.stem(tok);
+                #[cfg(not(feature = "search-stemming"))]
+                let stemmed = tok.clone();
+                (tok.clone(), stemmed)
+            })
+            .collect();
+
+        // Deduplicate by (docname, anchor, kind, detail) keeping highest score.
+        let mut best: BTreeMap<(String, Option<String>, String, String), SearchToolsHit> =
+            BTreeMap::new();
+        let mut record = |hit: SearchToolsHit| {
+            let key = (
+                hit.docname.clone(),
+                hit.anchor.clone(),
+                hit.kind.clone(),
+                hit.detail.clone(),
+            );
+            match best.get_mut(&key) {
+                Some(existing) if existing.score >= hit.score => {}
+                Some(existing) => *existing = hit,
+                None => {
+                    best.insert(key, hit);
+                }
+            }
+        };
+
+        // 1. Domain objects (`objects`, `objtypes`).
+        let objtypes = self.raw.get("objtypes").and_then(|v| v.as_object());
+        if let Some(objects) = self.raw.get("objects").and_then(|v| v.as_object()) {
+            for (prefix, entries) in objects {
+                let Some(arr) = entries.as_array() else {
+                    continue;
+                };
+                for entry in arr {
+                    let Some(tuple) = entry.as_array() else {
+                        continue;
+                    };
+                    let Some(doc_idx) = tuple.first().and_then(|v| v.as_u64()).map(|n| n as usize)
+                    else {
+                        continue;
+                    };
+                    let type_idx = tuple
+                        .get(1)
+                        .and_then(|v| v.as_u64())
+                        .map(|n| n.to_string())
+                        .unwrap_or_default();
+                    let shortanchor = tuple.get(3).and_then(|v| v.as_str()).unwrap_or_default();
+                    let name = tuple.get(4).and_then(|v| v.as_str()).unwrap_or_default();
+                    let full_name = if prefix.is_empty() {
+                        name.to_string()
+                    } else {
+                        format!("{prefix}.{name}")
+                    };
+                    let full_lower = full_name.to_ascii_lowercase();
+                    if full_lower == query_lower || full_lower.contains(&query_lower) {
+                        let (docname, filename, title) = self.doc_meta(doc_idx);
+                        if docname.is_empty() {
+                            continue;
+                        }
+                        let objtype = objtypes
+                            .and_then(|m| m.get(&type_idx))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("object");
+                        let anchor = if shortanchor == "-" {
+                            None
+                        } else if shortanchor.is_empty() {
+                            Some(full_name.clone())
+                        } else {
+                            Some(shortanchor.to_string())
+                        };
+                        let score = if full_lower == query_lower { 100 } else { 85 };
+                        record(SearchToolsHit {
+                            docname,
+                            filename,
+                            title,
+                            anchor,
+                            kind: "object".to_string(),
+                            detail: format!("{objtype} {full_name}"),
+                            score,
+                            index_path: self.index_path.clone(),
+                        });
+                    }
+                }
+            }
+        }
+
+        // 1b. Optional `sourceobjects` array (from searchindex.json).
+        if let Some(src_objs) = self.raw.get("sourceobjects").and_then(|v| v.as_array()) {
+            for obj in src_objs {
+                let canonical = obj
+                    .get("canonical_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or(canonical);
+                let docname = obj
+                    .get("docname")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                if docname.is_empty() {
+                    continue;
+                }
+                let lower = canonical.to_ascii_lowercase();
+                if lower == query_lower || lower.contains(&query_lower) {
+                    let domain = obj.get("domain").and_then(|v| v.as_str()).unwrap_or("src");
+                    let kind_s = obj.get("kind").and_then(|v| v.as_str()).unwrap_or("symbol");
+                    let anchor = obj
+                        .get("anchor")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let idx = self.docnames.iter().position(|d| d == docname);
+                    let (docname, filename, title) = idx
+                        .map(|i| self.doc_meta(i))
+                        .unwrap_or_else(|| (docname.to_string(), format!("{docname}.rst"), docname.to_string()));
+                    record(SearchToolsHit {
+                        docname,
+                        filename,
+                        title,
+                        anchor,
+                        kind: "object".to_string(),
+                        detail: format!("{domain}:{kind_s} {name}"),
+                        score: if lower == query_lower { 98 } else { 82 },
+                        index_path: self.index_path.clone(),
+                    });
+                }
+            }
+        }
+
+        // 2. Section & page headings (`alltitles`).
+        if let Some(alltitles) = self.raw.get("alltitles").and_then(|v| v.as_object()) {
+            for (heading, entries) in alltitles {
+                let heading_lower = heading.to_ascii_lowercase();
+                let matches = heading_lower.contains(&query_lower)
+                    || (!raw_tokens.is_empty()
+                        && raw_tokens.iter().all(|tok| heading_lower.contains(tok)));
+                if !matches {
+                    continue;
+                }
+                let Some(arr) = entries.as_array() else {
+                    continue;
+                };
+                for entry in arr {
+                    let Some(pair) = entry.as_array() else {
+                        continue;
+                    };
+                    let Some(doc_idx) = pair.first().and_then(|v| v.as_u64()).map(|n| n as usize)
+                    else {
+                        continue;
+                    };
+                    let (docname, filename, title) = self.doc_meta(doc_idx);
+                    if docname.is_empty() {
+                        continue;
+                    }
+                    let anchor = pair
+                        .get(1)
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let score = if heading_lower == query_lower { 92 } else { 76 };
+                    record(SearchToolsHit {
+                        docname,
+                        filename,
+                        title,
+                        anchor,
+                        kind: "section".to_string(),
+                        detail: heading.clone(),
+                        score,
+                        index_path: self.index_path.clone(),
+                    });
+                }
+            }
+        }
+
+        // 3. `indexentries` (`.. index::`).
+        if let Some(indexentries) = self.raw.get("indexentries").and_then(|v| v.as_object()) {
+            for (entry_text, entries) in indexentries {
+                if !entry_text.to_ascii_lowercase().contains(&query_lower) {
+                    continue;
+                }
+                let Some(arr) = entries.as_array() else {
+                    continue;
+                };
+                for item in arr {
+                    let Some(tuple) = item.as_array() else {
+                        continue;
+                    };
+                    let Some(doc_idx) = tuple.first().and_then(|v| v.as_u64()).map(|n| n as usize)
+                    else {
+                        continue;
+                    };
+                    let (docname, filename, title) = self.doc_meta(doc_idx);
+                    if docname.is_empty() {
+                        continue;
+                    }
+                    let anchor = tuple
+                        .get(1)
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    record(SearchToolsHit {
+                        docname,
+                        filename,
+                        title,
+                        anchor,
+                        kind: "index".to_string(),
+                        detail: entry_text.clone(),
+                        score: 72,
+                        index_path: self.index_path.clone(),
+                    });
+                }
+            }
+        }
+
+        // 4. Page `titleterms` and `titles`.
+        for (doc_idx, page_title) in self.titles.iter().enumerate() {
+            if page_title.to_ascii_lowercase().contains(&query_lower) {
+                let (docname, filename, title) = self.doc_meta(doc_idx);
+                if !docname.is_empty() {
+                    record(SearchToolsHit {
+                        docname,
+                        filename,
+                        title: title.clone(),
+                        anchor: None,
+                        kind: "title".to_string(),
+                        detail: title,
+                        score: 78,
+                        index_path: self.index_path.clone(),
+                    });
+                }
+            }
+        }
+
+        // 5. Inverted term lookup (`titleterms` + `terms`) with AND across query tokens.
+        if !query_terms.is_empty() {
+            let terms_map = self.raw.get("terms").and_then(|v| v.as_object());
+            let title_map = self.raw.get("titleterms").and_then(|v| v.as_object());
+
+            let mut doc_term_sets: Vec<(bool, BTreeSet<usize>)> = Vec::new();
+            for (raw_tok, stemmed_tok) in &query_terms {
+                let mut docs_for_tok = BTreeSet::new();
+                let mut in_title = false;
+                for candidate in [stemmed_tok.as_str(), raw_tok.as_str()] {
+                    if let Some(val) = title_map.and_then(|m| m.get(candidate)) {
+                        let idxs = Self::decode_doc_indices(val);
+                        if !idxs.is_empty() {
+                            in_title = true;
+                            docs_for_tok.extend(idxs);
+                        }
+                    }
+                    if let Some(val) = terms_map.and_then(|m| m.get(candidate)) {
+                        docs_for_tok.extend(Self::decode_doc_indices(val));
+                    }
+                }
+                doc_term_sets.push((in_title, docs_for_tok));
+            }
+
+            if let Some((_, first)) = doc_term_sets.first() {
+                let mut intersection = first.clone();
+                let mut any_in_title = doc_term_sets[0].0;
+                for (t_hit, set) in doc_term_sets.iter().skip(1) {
+                    any_in_title |= *t_hit;
+                    intersection.retain(|idx| set.contains(idx));
+                }
+                let matched_label = raw_tokens.join(" ");
+                for doc_idx in intersection {
+                    let (docname, filename, title) = self.doc_meta(doc_idx);
+                    if docname.is_empty() {
+                        continue;
+                    }
+                    record(SearchToolsHit {
+                        docname,
+                        filename,
+                        title,
+                        anchor: None,
+                        kind: if any_in_title { "titleterm" } else { "term" }.to_string(),
+                        detail: matched_label.clone(),
+                        score: if any_in_title { 70 } else { 55 },
+                        index_path: self.index_path.clone(),
+                    });
+                }
+            }
+        }
+
+        let mut hits: Vec<SearchToolsHit> = best.into_values().collect();
+        hits.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then(a.docname.cmp(&b.docname))
+                .then(a.anchor.cmp(&b.anchor))
+                .then(a.detail.cmp(&b.detail))
+        });
+        if let Some(max) = limit {
+            hits.truncate(max);
+        }
+        hits
+    }
+}
+
+/// Discover a Sphinx searchtools index (`searchindex.js` or `searchindex.json`).
+///
+/// When `explicit` is `Some`, errors if the explicit path is missing or does not
+/// contain a search index. When `explicit` is `None`, probes standard Sphinx
+/// build/output locations and returns `Ok(None)` if no index exists yet.
+pub fn discover_searchtools_index(
+    explicit: Option<&Path>,
+    srcdir: Option<&Path>,
+    doctreedir: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    if let Some(p) = explicit {
+        if p.is_file() {
+            return Ok(Some(p.to_path_buf()));
+        }
+        if p.is_dir() {
+            for rel in [
+                "searchindex.js",
+                "searchindex.json",
+                "_build/html/searchindex.js",
+                "_build/dirhtml/searchindex.js",
+                "_build/singlehtml/searchindex.js",
+                "_build/json/searchindex.json",
+                "html/searchindex.js",
+                "json/searchindex.json",
+            ] {
+                let candidate = p.join(rel);
+                if candidate.is_file() {
+                    return Ok(Some(candidate));
+                }
+            }
+            return Err(format!(
+                "no searchindex.js or searchindex.json found in {}",
+                p.display()
+            ));
+        }
+        return Err(format!("search index path not found: {}", p.display()));
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dt) = doctreedir {
+        if let Some(parent) = dt.parent() {
+            for rel in [
+                "html/searchindex.js",
+                "dirhtml/searchindex.js",
+                "singlehtml/searchindex.js",
+                "json/searchindex.json",
+            ] {
+                candidates.push(parent.join(rel));
+            }
+        }
+        candidates.push(dt.join("searchindex.js"));
+        candidates.push(dt.join("searchindex.json"));
+    }
+
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(src) = srcdir {
+        roots.push(src.to_path_buf());
+        if let Some(parent) = src.parent() {
+            roots.push(parent.to_path_buf());
+        }
+    } else if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd.clone());
+        roots.push(cwd.join("docs"));
+    }
+
+    for root in roots {
+        for rel in [
+            "searchindex.js",
+            "searchindex.json",
+            "_build/html/searchindex.js",
+            "_build/dirhtml/searchindex.js",
+            "_build/singlehtml/searchindex.js",
+            "_build/json/searchindex.json",
+            "build/html/searchindex.js",
+            "build/json/searchindex.json",
+            ".build/html/searchindex.js",
+            ".build/json/searchindex.json",
+        ] {
+            candidates.push(root.join(rel));
+        }
+    }
+
+    Ok(candidates.into_iter().find(|p| p.is_file()))
+}
+
+/// Load and query a Sphinx searchtools index file (`searchindex.js` or `searchindex.json`).
+pub fn search_searchtools_index(
+    index_path: &Path,
+    query: &str,
+    language: &str,
+    limit: Option<usize>,
+) -> Result<Vec<SearchToolsHit>, String> {
+    let idx = ParsedSearchToolsIndex::from_file(index_path)?;
+    Ok(idx.search(query, language, limit))
 }
 
 #[cfg(test)]

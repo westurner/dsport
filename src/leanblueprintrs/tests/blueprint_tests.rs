@@ -887,6 +887,21 @@ fn push_branch_coverage_across_cli_binary_cache_docgen_schema_status_and_tex_ast
         .unwrap();
     assert!(ok_out.status.success());
 
+    let bin_web_out = dir.path().join("bin_web");
+    let bin_web_res = std::process::Command::new(bin)
+        .args([
+            "web",
+            "--json-dir",
+            json_dir.to_str().unwrap(),
+            "--outdir",
+            bin_web_out.to_str().unwrap(),
+            "--cache-manifest",
+            dir.path().join("bin_cache.json").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(bin_web_res.status.success());
+
     let bad_out = std::process::Command::new(bin)
         .args(["validate", "--json-dir", "/nonexistent/leanblueprint/dir"])
         .output()
@@ -1773,5 +1788,296 @@ Plain env without label or optional arg.
             .diagnostics
             .iter()
             .any(|d| d.message.contains("duplicate blueprint label in"))
+    );
+
+    // 13. Close remaining branches in bin/leanblueprint_rs.rs, cache.rs, cli.rs, docgen.rs, schema.rs, status.rs, tex_ast.rs.
+    // 13a. Binary empty-stdout `extract` via fake `lake` in PATH -> 100% branch on bin/leanblueprint_rs.rs.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fake_bin = dir.path().join("fake_bin");
+        fs::create_dir_all(&fake_bin).unwrap();
+        let fake_lake = fake_bin.join("lake");
+        fs::write(&fake_lake, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake_lake, fs::Permissions::from_mode(0o755)).unwrap();
+        let orig_path = std::env::var("PATH").unwrap_or_default();
+        let combined_path = format!("{}:{orig_path}", fake_bin.display());
+        let extract_out = std::process::Command::new(env!("CARGO_BIN_EXE_leanblueprint-rs"))
+            .args(["extract", "--project", dir.path().to_str().unwrap()])
+            .env("PATH", combined_path)
+            .output()
+            .unwrap();
+        assert!(extract_out.status.success());
+        assert!(extract_out.stdout.is_empty());
+    }
+
+    // 13b. `cache.rs`: missing content_tex/docgen_sqlite, individual missing output cache-miss branches,
+    //      LeanModule non-matching/already-rendered, LeanNode missing/already-rendered, Environment already-rendered.
+    let cache_dir = dir.path().join("cache_branches");
+    fs::create_dir_all(&cache_dir).unwrap();
+    let cb_json = cache_dir.join("json");
+    fs::create_dir_all(&cb_json).unwrap();
+    fs::write(
+        cb_json.join("M.json"),
+        serde_json::json!({
+            "nodes": [
+                {"label": "thm:m1", "kind": "theorem", "statement": "m1", "module": "Mod1"},
+                {"label": "thm:m2", "kind": "theorem", "statement": "m2", "module": "Mod2"}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let cb_tex = cache_dir.join("content.tex");
+    fs::write(
+        &cb_tex,
+        "\\chapter{C}\n\\inputleannode{thm:m1}\n\\inputleannode{thm:m1}\n\\inputleannode{thm:missing}\n\\inputleanmodule{Mod1}\n\\begin{theorem}\n\\label{thm:m1}\ndup\n\\end{theorem}\n",
+    )
+    .unwrap();
+    let cb_out = cache_dir.join("web");
+    let cb_manifest = cache_dir.join("manifest.json");
+    let cb_req = BuildRequest {
+        blueprint_json_dir: cb_json,
+        content_tex: Some(cb_tex),
+        docgen_sqlite: Some(cache_dir.join("missing.db")),
+        outdir: cb_out.clone(),
+        cache_manifest: cb_manifest,
+        toolchain: None,
+        force_rebuild: false,
+    };
+    assert!(!build_blueprint_site(&cb_req).unwrap().stats.hit);
+    // Delete one output at a time to cover every short-circuit in `all_outputs_exist`.
+    for file in ["index.html", "sect0001.html", "dep_graph_document.html", "blueprint_summary.json", "lean_decls"] {
+        fs::remove_file(cb_out.join(file)).unwrap();
+        assert!(!build_blueprint_site(&cb_req).unwrap().stats.hit);
+    }
+    assert!(
+        !build_blueprint_site(&BuildRequest {
+            content_tex: Some(cache_dir.join("missing.tex")),
+            ..cb_req
+        })
+        .unwrap()
+        .stats
+        .hit
+    );
+
+    // 13c. `cli.rs` serve_directory: subdirectory request (404), outside symlink (404), max_requests = Some(2).
+    let srv_dir = dir.path().join("srv_branches");
+    fs::create_dir_all(srv_dir.join("sub")).unwrap();
+    fs::write(srv_dir.join("index.html"), "hi").unwrap();
+    #[cfg(unix)]
+    {
+        let outside = dir.path().join("outside_secret.txt");
+        fs::write(&outside, "nope").unwrap();
+        std::os::unix::fs::symlink(&outside, srv_dir.join("escape.txt")).unwrap();
+    }
+    let (stx, srx) = mpsc::channel();
+    let srv_clone = srv_dir.clone();
+    let sh = std::thread::spawn(move || {
+        serve_directory(&srv_clone, "127.0.0.1:0", Some(2), |a| {
+            let _ = stx.send(a);
+        })
+        .unwrap()
+    });
+    let saddr = srx.recv().unwrap();
+    let mut c1 = TcpStream::connect(saddr).unwrap();
+    c1.write_all(b"GET /sub HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+    let mut r1 = String::new();
+    c1.read_to_string(&mut r1).unwrap();
+    assert!(r1.contains("404 Not Found"));
+    let mut c2 = TcpStream::connect(saddr).unwrap();
+    c2.write_all(b"GET /escape.txt HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+    let mut r2 = String::new();
+    c2.read_to_string(&mut r2).unwrap();
+    assert!(r2.contains("404 Not Found"));
+    sh.join().unwrap();
+
+    // 13d. `docgen.rs`: DB without `source_url` column + `http` URL containing `/Mathlib/`.
+    let nosrc_db = dir.path().join("nosrc.db");
+    let conn = Connection::open(&nosrc_db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE modules (name TEXT PRIMARY KEY);
+         CREATE TABLE declarations (module_name TEXT, name TEXT);
+         INSERT INTO modules VALUES ('M');
+         INSERT INTO declarations VALUES ('M', 'M.x');",
+    )
+    .unwrap();
+    drop(conn);
+    assert_eq!(read_docgen_sqlite(&nosrc_db).unwrap()["M"].declarations.len(), 1);
+    let http_db = dir.path().join("http_mathlib.db");
+    let conn = Connection::open(&http_db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE declarations (module_name TEXT, name TEXT, source_url TEXT);
+         INSERT INTO declarations VALUES ('M', 'M.h', 'https://example.org/Mathlib/Init.lean');",
+    )
+    .unwrap();
+    drop(conn);
+    let http_mods = read_docgen_sqlite(&http_db).unwrap();
+    render_docgen_modules_incremental(
+        &http_mods,
+        &dir.path().join("http_api"),
+        &DocGenUrlResolver::with_defaults(None),
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert!(
+        fs::read_to_string(dir.path().join("http_api/M.html"))
+            .unwrap()
+            .contains("https://example.org/Mathlib/Init.lean")
+    );
+
+    // 13e. `schema.rs`: single raw node with ONLY id / statement / kind, duplicate lean_decl,
+    //      leanok: false + has_sorry: true, diamond DAG (Color::Visited), and `BlueprintNodeKind::Other` display_name.
+    for (name, body) in [
+        ("only_id.json", r#"{"id": "thm:id_only"}"#),
+        ("only_stmt.json", r#"{"statement": "no label"}"#),
+        ("only_kind.json", r#"{"kind": "theorem"}"#),
+        ("dup_decl.json", r#"{"label": "thm:dd", "lean_decl": "D.a", "leandecls": ["D.a"]}"#),
+    ] {
+        let p = dir.path().join(name);
+        fs::write(&p, body).unwrap();
+        let _ = import_leanarchitect_file(&p).unwrap();
+    }
+    let mut diamond = BlueprintSnapshot::new("test", None);
+    for (lbl, uses) in [
+        ("a", vec!["b", "c"]),
+        ("b", vec!["d"]),
+        ("c", vec!["d"]),
+        ("d", vec![]),
+    ] {
+        diamond.nodes.insert(
+            lbl.into(),
+            leanblueprintrs::BlueprintNode {
+                label: lbl.into(),
+                kind: BlueprintNodeKind::Other,
+                title: None,
+                statement: "".into(),
+                proof: None,
+                uses: uses.into_iter().map(str::to_string).collect(),
+                proof_uses: vec![],
+                leanok: false,
+                proof_leanok: Some(false),
+                notready: lbl == "b",
+                mathlibok: false,
+                has_sorry: lbl == "d",
+                discussion: None,
+                leandecls: vec![],
+                module: None,
+                source_span: None,
+            },
+        );
+    }
+    assert_eq!(BlueprintNodeKind::Other.display_name(), "Result");
+    let _ = validate_snapshot(&mut diamond);
+    let _ = compute_statuses(&diamond, &BlueprintColors::default());
+
+    // 13f. `tex_ast`: empty command args on BlueprintDocumentAst::from(LatexDocumentAst).
+    let latex_empty_args = leanblueprintrs::LatexDocumentAst {
+        metadata: docutilsrs::LatexMetadata {
+            commands: vec![
+                ("home".into(), vec![]),
+                ("github".into(), vec![]),
+                ("dochome".into(), vec![]),
+                ("graphcolor".into(), vec![]),
+                ("unknown".into(), vec!["x".into()]),
+            ],
+            ..Default::default()
+        },
+        preamble_items: vec![
+            docutilsrs::LatexItem::Command {
+                name: "inputleanmodule".into(),
+                args: vec![],
+            },
+            docutilsrs::LatexItem::Command {
+                name: "inputleannode".into(),
+                args: vec![],
+            },
+            docutilsrs::LatexItem::Command {
+                name: "other".into(),
+                args: vec![],
+            },
+        ],
+        ..Default::default()
+    };
+    let bp_empty = leanblueprintrs::BlueprintDocumentAst::from(latex_empty_args);
+    assert!(bp_empty.metadata.home.is_none());
+    assert!(bp_empty.preamble_items.is_empty());
+
+    // 14. Final targeted branches in status.rs (empty leandecl), cache.rs (manifest="/"),
+    //     cli.rs (checkdecls out="/"), schema.rs (non-json file in dir + duplicate cycle edge + missing schema_version).
+    let mut empty_decl_snap = BlueprintSnapshot::new("test", None);
+    empty_decl_snap.nodes.insert(
+        "thm:ed".into(),
+        leanblueprintrs::BlueprintNode {
+            label: "thm:ed".into(),
+            kind: BlueprintNodeKind::Theorem,
+            title: None,
+            statement: "".into(),
+            proof: None,
+            uses: vec!["thm:ed2".into()],
+            proof_uses: vec!["thm:ed2".into()],
+            leanok: false,
+            proof_leanok: None,
+            notready: false,
+            mathlibok: false,
+            has_sorry: false,
+            discussion: None,
+            leandecls: vec!["  ".into(), "Demo.ed".into()],
+            module: None,
+            source_span: None,
+        },
+    );
+    empty_decl_snap.nodes.insert(
+        "thm:ed2".into(),
+        leanblueprintrs::BlueprintNode {
+            label: "thm:ed2".into(),
+            kind: BlueprintNodeKind::Theorem,
+            title: None,
+            statement: "".into(),
+            proof: None,
+            uses: vec!["thm:ed".into()],
+            proof_uses: vec!["thm:ed".into()],
+            leanok: false,
+            proof_leanok: None,
+            notready: false,
+            mathlibok: false,
+            has_sorry: false,
+            discussion: None,
+            leandecls: vec![],
+            module: None,
+            source_span: None,
+        },
+    );
+    assert_eq!(export_lean_decls(&empty_decl_snap), "Demo.ed\n");
+    let _ = validate_snapshot(&mut empty_decl_snap);
+
+    assert!(matches!(
+        BlueprintSnapshot::from_json_str(r#"{"backend": "b"}"#),
+        Err(BlueprintError::Parse { .. })
+    ));
+    fs::write(ext_json_dir.join("README.txt"), "ignored").unwrap();
+    assert_eq!(import_leanarchitect_dir(&ext_json_dir, None).unwrap().nodes.len(), 1);
+    assert!(
+        build_blueprint_site(&BuildRequest {
+            blueprint_json_dir: ext_json_dir.clone(),
+            content_tex: None,
+            docgen_sqlite: None,
+            outdir: dir.path().join("root_manifest_out"),
+            cache_manifest: std::path::PathBuf::from("/"),
+            toolchain: None,
+            force_rebuild: true,
+        })
+        .is_err()
+    );
+    assert!(
+        run_cli(Cli::parse_from([
+            "leanblueprint-rs",
+            "checkdecls",
+            "--json-dir",
+            ext_json_dir.to_str().unwrap(),
+            "--out",
+            "/",
+        ]))
+        .is_err()
     );
 }

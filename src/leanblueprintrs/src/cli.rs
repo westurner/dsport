@@ -319,6 +319,15 @@ pub fn serve_directory<F>(
 where
     F: FnOnce(SocketAddr),
 {
+    serve_directory_boxed(dir, bind_addr, max_requests, Box::new(on_ready))
+}
+
+fn serve_directory_boxed(
+    dir: &Path,
+    bind_addr: &str,
+    max_requests: Option<usize>,
+    on_ready: Box<dyn FnOnce(SocketAddr) + '_>,
+) -> Result<SocketAddr, BlueprintError> {
     let root = dir.canonicalize().map_err(|e| BlueprintError::Io {
         path: dir.display().to_string(),
         message: e.to_string(),

@@ -197,6 +197,8 @@ fn convert_items(items: &[LatexItem], metadata: &mut BlueprintMetadata) -> Vec<S
 
 /// Sanitize raw LeanArchitect / LaTeX strings for HTML output (neutralizing
 /// TeX hazards such as `[0, 1)`, `%`, `&`, and `$876k/yr`).
+/// Sanitize raw LeanArchitect / LaTeX strings for HTML output (neutralizing
+/// TeX hazards such as `[0, 1)`, `%`, `&`, and `$876k/yr`).
 pub fn render_safe_tex_text(raw: &str) -> String {
     crate::status::escape_html(raw.trim())
 }

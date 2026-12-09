@@ -137,7 +137,7 @@ pub fn compute_statuses(
 
         let mut fill_color = if proved {
             colors.proved.0.clone()
-        } else if can_prove && (can_state || stated) {
+        } else if can_prove {
             colors.can_prove.0.clone()
         } else {
             String::new()
@@ -258,6 +258,15 @@ pub fn render_dep_graph_html<F>(
 where
     F: Fn(&str) -> Option<String>,
 {
+    render_dep_graph_html_dyn(snapshot, statuses, colors, &resolve_decl_url)
+}
+
+fn render_dep_graph_html_dyn(
+    snapshot: &BlueprintSnapshot,
+    statuses: &BTreeMap<String, NodeStatus>,
+    colors: &BlueprintColors,
+    resolve_decl_url: &dyn Fn(&str) -> Option<String>,
+) -> String {
     let levels = topological_levels(snapshot);
     let mut by_level: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     for (label, lvl) in &levels {

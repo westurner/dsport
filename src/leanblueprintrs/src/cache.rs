@@ -247,7 +247,9 @@ pub fn build_blueprint_site_with_resolver(
             module_digests,
             docgen_digests,
         };
-        if let Some(parent) = req.cache_manifest.parent() {
+        if let Some(parent) = req.cache_manifest.parent()
+            && !parent.as_os_str().is_empty()
+        {
             fs::create_dir_all(parent).map_err(|e| BlueprintError::Io {
                 path: parent.display().to_string(),
                 message: e.to_string(),
@@ -297,15 +299,12 @@ fn render_index_html(ast: &BlueprintDocumentAst, snapshot: &BlueprintSnapshot) -
     out
 }
 
-fn render_sect_html<F>(
+fn render_sect_html(
     ast: &BlueprintDocumentAst,
     snapshot: &BlueprintSnapshot,
     statuses: &BTreeMap<String, NodeStatus>,
-    resolve_url: &F,
-) -> String
-where
-    F: Fn(&str) -> Option<String>,
-{
+    resolve_url: &dyn Fn(&str) -> Option<String>,
+) -> String {
     let title = ast
         .metadata
         .title
@@ -348,17 +347,15 @@ where
     out
 }
 
-fn render_section_node<F>(
+fn render_section_node(
     section: &SectionNode,
     ast: &BlueprintDocumentAst,
     snapshot: &BlueprintSnapshot,
     statuses: &BTreeMap<String, NodeStatus>,
-    resolve_url: &F,
+    resolve_url: &dyn Fn(&str) -> Option<String>,
     rendered_nodes: &mut BTreeSet<String>,
     out: &mut String,
-) where
-    F: Fn(&str) -> Option<String>,
-{
+) {
     let tag = match section.level {
         1 => "h1",
         2 => "h2",
@@ -375,17 +372,15 @@ fn render_section_node<F>(
     out.push_str("</section>\n");
 }
 
-fn render_section_item<F>(
+fn render_section_item(
     item: &SectionItem,
     ast: &BlueprintDocumentAst,
     snapshot: &BlueprintSnapshot,
     statuses: &BTreeMap<String, NodeStatus>,
-    resolve_url: &F,
+    resolve_url: &dyn Fn(&str) -> Option<String>,
     rendered_nodes: &mut BTreeSet<String>,
     out: &mut String,
-) where
-    F: Fn(&str) -> Option<String>,
-{
+) {
     match item {
         SectionItem::Prose(text) => {
             let _ = writeln!(out, "<p>{}</p>", render_safe_tex_text(text));
@@ -438,15 +433,13 @@ fn render_section_item<F>(
     }
 }
 
-fn render_blueprint_node<F>(
+fn render_blueprint_node(
     node: &BlueprintNode,
     ast: &BlueprintDocumentAst,
     status: Option<&NodeStatus>,
-    resolve_url: &F,
+    resolve_url: &dyn Fn(&str) -> Option<String>,
     out: &mut String,
-) where
-    F: Fn(&str) -> Option<String>,
-{
+) {
     let anchor = sanitize_anchor(&node.label);
     let env_class = format!("{:?}", node.kind).to_ascii_lowercase();
     let _ = writeln!(

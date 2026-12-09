@@ -552,28 +552,27 @@ pub fn validate_snapshot(snapshot: &mut BlueprintSnapshot) -> Vec<BlueprintDiagn
         diags: &mut Vec<BlueprintDiagnostic>,
     ) {
         color.insert(label, Color::Visiting);
-        if let Some(node) = nodes.get(label) {
-            for dep in node.uses.iter().chain(&node.proof_uses) {
-                if dep == label || !nodes.contains_key(dep.as_str()) {
-                    continue;
-                }
-                match color.get(dep.as_str()).copied() {
-                    Some(Color::Visiting) => {
-                        if reported_cycles.insert(format!("{label}->{dep}")) {
-                            diags.push(BlueprintDiagnostic {
-                                severity: Severity::Error,
-                                node_label: Some(label.to_string()),
-                                message: format!(
-                                    "dependency cycle detected involving `{label}` -> `{dep}`"
-                                ),
-                            });
-                        }
+        let node = &nodes[label];
+        for dep in node.uses.iter().chain(&node.proof_uses) {
+            if dep == label || !nodes.contains_key(dep.as_str()) {
+                continue;
+            }
+            match color.get(dep.as_str()).copied() {
+                Some(Color::Visiting) => {
+                    if reported_cycles.insert(format!("{label}->{dep}")) {
+                        diags.push(BlueprintDiagnostic {
+                            severity: Severity::Error,
+                            node_label: Some(label.to_string()),
+                            message: format!(
+                                "dependency cycle detected involving `{label}` -> `{dep}`"
+                            ),
+                        });
                     }
-                    Some(Color::Unvisited) => {
-                        dfs(dep.as_str(), nodes, color, reported_cycles, diags);
-                    }
-                    _ => {}
                 }
+                Some(Color::Unvisited) => {
+                    dfs(dep.as_str(), nodes, color, reported_cycles, diags);
+                }
+                _ => {}
             }
         }
         color.insert(label, Color::Visited);

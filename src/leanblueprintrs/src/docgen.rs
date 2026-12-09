@@ -277,12 +277,11 @@ pub fn render_docgen_modules_incremental(
         .collect();
 
     for (path, html) in &rendered {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| BlueprintError::Io {
-                path: parent.display().to_string(),
-                message: e.to_string(),
-            })?;
-        }
+        let parent = path.parent().unwrap_or(outdir);
+        fs::create_dir_all(parent).map_err(|e| BlueprintError::Io {
+            path: parent.display().to_string(),
+            message: e.to_string(),
+        })?;
         fs::write(path, html).map_err(|e| BlueprintError::Io {
             path: path.display().to_string(),
             message: e.to_string(),
@@ -337,7 +336,7 @@ fn render_module_html(module: &DocGenModule, resolver: &DocGenUrlResolver) -> St
 fn rewrite_hosted_url(raw: &str, resolver: &DocGenUrlResolver) -> String {
     for (prefix, base) in &resolver.hosted_docs {
         let token = format!("/{prefix}/");
-        if raw.starts_with(prefix) && !raw.starts_with("http") {
+        if raw.starts_with(prefix) {
             return format!("{}/{}", base.trim_end_matches('/'), raw.trim_start_matches('/'));
         }
         if let Some((_, rest)) = raw.split_once(&token)

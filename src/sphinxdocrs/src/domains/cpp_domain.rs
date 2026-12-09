@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::signature::{
     declaration_source_line, function_parameter_range, last_top_level_word, matching_delimiter,
-    parameter_name, split_parameters, strip_trailing_cpp_attributes, template_parameter_name,
+    parameter_name, split_parameters, strip_cpp_attributes, template_parameter_name,
 };
 use super::{DeclarationOrigin, Domain, ObjectEntry, XrefTarget, duplicate_declaration_warning};
 use crate::environment::BuildEnvironment;
@@ -58,7 +58,8 @@ fn cpp_function_name_prefix(prefix: &str) -> Option<String> {
 }
 
 fn cpp_function_declaration_name(declaration: &str) -> Option<String> {
-    let (open, _) = function_parameter_range(declaration)?;
+    let declaration = strip_cpp_attributes(declaration);
+    let (open, _) = function_parameter_range(&declaration)?;
     cpp_function_name_prefix(&declaration[..open])
 }
 
@@ -129,14 +130,14 @@ impl CPPDomain {
             let line =
                 declaration_source_line(source, sig_text, *occurrence).or(tree.node(id).line);
             *occurrence += 1;
-            let name_declaration = strip_trailing_cpp_attributes(declaration);
+            let name_declaration = strip_cpp_attributes(declaration);
             let name = if objtype == "function" {
                 cpp_function_declaration_name(declaration)
             } else if name_declaration.trim_start().starts_with("template") {
-                last_top_level_word(name_declaration).map(str::to_string)
+                last_top_level_word(&name_declaration).map(str::to_string)
             } else {
-                parameter_name(name_declaration)
-                    .or_else(|| last_top_level_word(name_declaration))
+                parameter_name(&name_declaration)
+                    .or_else(|| last_top_level_word(&name_declaration))
                     .map(str::to_string)
             };
             let Some(name) = name else {
@@ -649,6 +650,7 @@ struct ParsedCppFunctionSignature {
 }
 
 fn parse_cpp_function_signature(signature: &str) -> Option<ParsedCppFunctionSignature> {
+    let signature = strip_cpp_attributes(signature);
     let signature = signature.trim();
     let (open, close) = function_parameter_range(signature)?;
     let name = cpp_function_name_prefix(&signature[..open])?;

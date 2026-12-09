@@ -76,13 +76,13 @@ pub(crate) fn domain_signature_text(sig_text: &str) -> SignatureDisplay {
 
     let replacement = match directive {
         "cpp:class" => "class ",
-        "cpp:struct" => "struct ",
-        "cpp:union" => "union ",
         "cpp:enum" => "enum ",
         "cpp:enum-class" => "enum class ",
         "cpp:enum-struct" => "enum struct ",
-        "cpp:namespace" => "namespace ",
         "cpp:function" | "cpp:member" | "cpp:var" | "cpp:type" | "cpp:enumerator" => "",
+        "cpp:namespace" => "namespace ",
+        "cpp:struct" => "struct ",
+        "cpp:union" => "union ",
         _ => return unchanged(),
     };
     let displayed_rest = if directive == "cpp:union" && rest == "@data" {

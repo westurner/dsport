@@ -6579,19 +6579,19 @@ fn c_function_declaration_name(declaration: &str) -> Option<&str> {
 
 fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> Option<String> {
     let (template_id, declaration) = cpp_template_prefix(declaration);
+    let declaration = crate::domains::strip_cpp_attributes(declaration);
     let (name, parameters, qualifiers) = if is_function {
         let open = declaration.find('(')?;
-        let close = cpp_matching_paren(declaration, open)?;
+        let close = cpp_matching_paren(&declaration, open)?;
         (
             declaration[..open].split_whitespace().last()?,
             Some(&declaration[open + 1..close]),
             &declaration[close + 1..],
         )
     } else {
-        let declaration = crate::domains::strip_trailing_cpp_attributes(declaration);
         (
-            crate::domains::parameter_name(declaration)
-                .or_else(|| crate::domains::last_top_level_word(declaration))?,
+            crate::domains::parameter_name(&declaration)
+                .or_else(|| crate::domains::last_top_level_word(&declaration))?,
             None,
             "",
         )

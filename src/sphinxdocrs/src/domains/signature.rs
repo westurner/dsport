@@ -291,21 +291,69 @@ pub(crate) fn strip_initializer(parameter: &str) -> &str {
     top_level_declaration_prefix(strip_default_value(parameter))
 }
 
-pub(crate) fn strip_trailing_cpp_attributes(declaration: &str) -> &str {
-    let mut declaration = strip_initializer(declaration).trim_end();
-    loop {
-        let last = declaration.len().checked_sub(1);
-        let attribute_start = declaration.char_indices().find_map(|(start, character)| {
-            (character == '['
-                && declaration[start..].starts_with("[[")
-                && matching_delimiter(declaration, start, '[', ']') == last)
-                .then_some(start)
-        });
-        let Some(attribute_start) = attribute_start else {
-            return declaration;
-        };
-        declaration = declaration[..attribute_start].trim_end();
+pub(crate) fn strip_cpp_attributes(source: &str) -> String {
+    let mut result = String::with_capacity(source.len());
+    let mut cursor = 0;
+    let mut quote = None;
+    let mut escaped = false;
+
+    while cursor < source.len() {
+        let character = source[cursor..].chars().next().unwrap_or_default();
+        let character_len = character.len_utf8();
+
+        if let Some(delimiter) = quote {
+            result.push(character);
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            cursor += character_len;
+            continue;
+        }
+
+        if matches!(character, '"' | '\'') {
+            quote = Some(character);
+            result.push(character);
+            cursor += character_len;
+            continue;
+        }
+
+        if source[cursor..].starts_with("[[")
+            && let Some(end) = matching_delimiter(source, cursor, '[', ']')
+        {
+            cursor = end + 1;
+            continue;
+        }
+
+        if source[cursor..].starts_with("__attribute__")
+            && source[..cursor]
+                .chars()
+                .next_back()
+                .is_none_or(|previous| !previous.is_ascii_alphanumeric() && previous != '_')
+        {
+            let mut opening = cursor + "__attribute__".len();
+            while let Some(character) = source[opening..]
+                .chars()
+                .next()
+                .filter(|character| character.is_whitespace())
+            {
+                opening += character.len_utf8();
+            }
+            if source[opening..].starts_with('(')
+                && let Some(end) = matching_delimiter(source, opening, '(', ')')
+            {
+                cursor = end + 1;
+                continue;
+            }
+        }
+
+        result.push(character);
+        cursor += character_len;
     }
+    result
 }
 
 fn is_assignment_equal(source: &str, index: usize) -> bool {

@@ -1,6 +1,6 @@
 # Lean 4 Support, LeanArchitect, and `leanblueprintrs` Implementation Plan
 
-Status: updated 2026-12-09
+Status: updated 2026-12-09 (Tracks 1–4 implemented and verified; Track 5 optional follow-ons remain deferred)
 Scope: End-to-end Lean 4 documentation support in `dsport` — `lean` roles/domains,
 Lake-aware `sphinx-apidoc-rs`, LeanArchitect / `doc-gen4` integration and
 `leanblueprintrs` reimplementation, and optional Lean 4 source-docs LSP.

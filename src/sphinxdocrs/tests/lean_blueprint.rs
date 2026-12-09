@@ -1,0 +1,135 @@
+use std::collections::HashMap;
+use std::fs;
+
+use tempfile::tempdir;
+
+use sphinxdocrs::application::SphinxApp;
+use sphinxdocrs::domains::XrefResolution;
+
+#[test]
+fn lean_blueprint_extension_registers_std_labels_and_emits_incremental_site() {
+    let dir = tempdir().unwrap();
+    let srcdir = dir.path().join("src");
+    let outdir = dir.path().join("out");
+    let doctreedir = dir.path().join("doctrees");
+    let json_dir = srcdir.join("blueprint_json");
+    fs::create_dir_all(&srcdir).unwrap();
+    fs::create_dir_all(&json_dir).unwrap();
+
+    fs::write(
+        srcdir.join("conf.py"),
+        r#"
+extensions = ["sphinxcontrib.lean_blueprint"]
+lean_blueprint_json_dir = "blueprint_json"
+lean_blueprint_content_tex = "content.tex"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        srcdir.join("content.tex"),
+        "\\title{Test Blueprint}\n\\chapter{Core}\n\\inputleanmodule{Demo.Core}\n",
+    )
+    .unwrap();
+    fs::write(
+        json_dir.join("Core.json"),
+        serde_json::json!({
+            "nodes": [{
+                "label": "thm:demo-add-zero",
+                "kind": "theorem",
+                "title": "Additive identity",
+                "statement": "For all n, n + 0 = n.",
+                "proof": "By rfl.",
+                "leanok": true,
+                "leandecls": ["Demo.Core.add_zero"],
+                "module": "Demo.Core"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        srcdir.join("index.rst"),
+        "Home\n====\n\nSee :ref:`thm:demo-add-zero`.\n",
+    )
+    .unwrap();
+
+    let mut app =
+        SphinxApp::new(srcdir, outdir.clone(), doctreedir, "html", HashMap::new()).unwrap();
+    app.build().unwrap();
+
+    // Blueprint label registered in std:label resolves from index.rst!
+    let env = app.env.borrow();
+    let resolutions = env.resolve_references("index");
+    assert!(matches!(
+        resolutions.as_slice(),
+        [XrefResolution::Resolved { target, .. }]
+            if target.docname == "blueprint/sect0001" && target.anchor == "thm:demo-add-zero"
+    ));
+    drop(env);
+
+    // Generated blueprint HTML, graph, and lean_decls exist in outdir/blueprint.
+    let sect_html = fs::read_to_string(outdir.join("blueprint/sect0001.html")).unwrap();
+    assert!(sect_html.contains("Additive identity"));
+    assert!(outdir.join("blueprint/dep_graph_document.html").is_file());
+    assert_eq!(
+        fs::read_to_string(outdir.join("blueprint/lean_decls")).unwrap(),
+        "Demo.Core.add_zero\n"
+    );
+}
+
+#[test]
+fn lean_blueprint_extension_ignores_missing_or_empty_config_and_coexists_with_lean_domain() {
+    let dir = tempdir().unwrap();
+    let srcdir = dir.path().join("src");
+    let outdir = dir.path().join("out");
+    let doctreedir = dir.path().join("doctrees");
+    fs::create_dir_all(&srcdir).unwrap();
+
+    // No lean_blueprint_json_dir configured (and missing directory fallback).
+    fs::write(
+        srcdir.join("conf.py"),
+        r#"
+extensions = ["sphinxcontrib.lean_blueprint"]
+lean_blueprint_json_dir = "does_not_exist"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        srcdir.join("Demo.lean"),
+        "/-- Add zero -/\ntheorem Demo.add_zero (n : Nat) : n + 0 = n := rfl\n",
+    )
+    .unwrap();
+    fs::write(
+        srcdir.join("api.rst"),
+        ".. lean:module:: Demo\n\n   :source: Demo.lean\n",
+    )
+    .unwrap();
+    fs::write(
+        srcdir.join("index.rst"),
+        "Home\n====\n\nSee :lean:decl:`Demo.add_zero`.\n",
+    )
+    .unwrap();
+
+    let mut app =
+        SphinxApp::new(srcdir.clone(), outdir.clone(), doctreedir.clone(), "html", HashMap::new())
+            .unwrap();
+    app.build().unwrap();
+    let env = app.env.borrow();
+    let resolutions = env.resolve_references("index");
+    assert!(matches!(
+        resolutions.as_slice(),
+        [XrefResolution::Resolved { target, .. }] if target.docname == "api"
+    ));
+    drop(env);
+
+    // Also verify empty lean_blueprint_json_dir is a no-op.
+    fs::write(
+        srcdir.join("conf.py"),
+        "extensions = [\"sphinxcontrib.lean_blueprint\"]\n",
+    )
+    .unwrap();
+    let outdir2 = dir.path().join("out2");
+    let doctreedir2 = dir.path().join("doctrees2");
+    let mut app2 = SphinxApp::new(srcdir, outdir2, doctreedir2, "html", HashMap::new()).unwrap();
+    app2.build().unwrap();
+}

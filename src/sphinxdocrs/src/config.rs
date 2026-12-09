@@ -1013,6 +1013,36 @@ impl SphinxConfig {
             "Source documentation backend: auto, static, lsp, or hybrid",
         );
         add(
+            "lean_blueprint_json_dir",
+            Str(String::new()),
+            Env,
+            "Directory containing LeanArchitect :blueprintJson outputs",
+        );
+        add(
+            "lean_blueprint_content_tex",
+            Str(String::new()),
+            Env,
+            "Optional path to blueprint content.tex",
+        );
+        add(
+            "lean_blueprint_docgen_sqlite",
+            Str(String::new()),
+            Env,
+            "Optional path to doc-gen4 SQLite database",
+        );
+        add(
+            "lean_blueprint_outdir",
+            Str("blueprint".into()),
+            Env,
+            "Output subdirectory inside outdir for rendered blueprint HTML",
+        );
+        add(
+            "lean_blueprint_docname",
+            Str("blueprint/sect0001".into()),
+            Env,
+            "Docname under which blueprint labels are registered in std:label",
+        );
+        add(
             "source_lsp_definition_url_template",
             Str(String::new()),
             Env,

@@ -95,6 +95,7 @@ clap = { workspace = true }
 jinja2rs = { path = "../jinja2rs" }
 markupsafers = { path = "../markupsafers", features = ["minijinja"] }
 docutilsrs = { path = "../docutilsrs" }
+leanblueprintrs = { path = "../leanblueprintrs" }
 docindexrs-native = { path = "../docindexrs-native" }
 diffstat = { path = "../diffstat" }
 nbconvertrs = { path = "../sustainablefactory/src/transform_md" }

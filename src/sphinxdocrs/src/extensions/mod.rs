@@ -11,6 +11,7 @@ pub mod bibtex;
 #[cfg(feature = "csl-citeproc")]
 pub mod csl;
 pub mod docindex;
+pub mod lean_blueprint;
 pub mod linked_data;
 pub mod webmcp;
 
@@ -56,6 +57,10 @@ fn metadata_with_bibtex_enabled(name: &str, bibtex_enabled: bool) -> Option<Buil
         "sphinxdocrs::extensions::webmcp" | "sphinxdocrs.extensions.webmcp" => {
             Some(webmcp::METADATA)
         }
+        "sphinxdocrs::extensions::lean_blueprint"
+        | "sphinxdocrs.extensions.lean_blueprint"
+        | "sphinxcontrib_lean_blueprint_rs"
+        | "sphinxcontrib.lean_blueprint" => Some(lean_blueprint::METADATA),
         _ => None,
     }
 }
@@ -93,6 +98,13 @@ pub fn setup(name: &str, app: &mut SphinxApp) -> Result<bool, AppError> {
         }
         "sphinxdocrs::extensions::webmcp" | "sphinxdocrs.extensions.webmcp" => {
             webmcp::setup(app)?;
+            Ok(true)
+        }
+        "sphinxdocrs::extensions::lean_blueprint"
+        | "sphinxdocrs.extensions.lean_blueprint"
+        | "sphinxcontrib_lean_blueprint_rs"
+        | "sphinxcontrib.lean_blueprint" => {
+            lean_blueprint::setup(app)?;
             Ok(true)
         }
         _ => Ok(false),
@@ -134,6 +146,18 @@ pub fn build_finished(app: &SphinxApp) -> Result<(), AppError> {
         .contains("sphinxdocrs::extensions::webmcp")
     {
         webmcp::build_finished(app)?;
+    }
+    if app
+        .native_extensions
+        .contains("sphinxdocrs::extensions::lean_blueprint")
+        || app
+            .native_extensions
+            .contains("sphinxcontrib_lean_blueprint_rs")
+        || app
+            .native_extensions
+            .contains("sphinxcontrib.lean_blueprint")
+    {
+        lean_blueprint::build_finished(app)?;
     }
     Ok(())
 }

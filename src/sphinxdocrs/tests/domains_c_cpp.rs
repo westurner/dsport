@@ -2256,6 +2256,78 @@ fn cpp_template_class_registration_preserves_template_name_and_parameter() {
 }
 
 #[test]
+fn cpp_template_domain_merge_preserves_parameters_and_resolves_xrefs() {
+    let text1 = ".. cpp:class:: template <typename T> A\n";
+    let text2 = "\
+.. cpp:class:: template <typename T> template <typename U> A<T>::B
+
+References: :cpp:class:`A` and :cpp:class:`A::B`.
+";
+    let (_src1, _doctrees1, mut env1) = make_env_with_file("text1.rst", text1);
+    env1.find_files().unwrap();
+    env1.read_all().unwrap();
+    let (_src2, _doctrees2, mut env2) = make_env_with_file("text2.rst", text2);
+    env2.find_files().unwrap();
+    env2.read_all().unwrap();
+
+    let anchor_a = env1.cpp_domain.objects[&("class".into(), "A".into())]
+        .1
+        .clone();
+    let anchor_b = env2.cpp_domain.objects[&("class".into(), "A<T>::B".into())]
+        .1
+        .clone();
+    env2.cpp_domain
+        .merge_domaindata(&env1.cpp_domain, &["text1".to_string()]);
+
+    for (objtype, name) in [
+        ("class", "A"),
+        ("templateParam", "A::T"),
+        ("class", "A<T>::B"),
+        ("class", "A::B"),
+        ("templateParam", "A<T>::B::T"),
+        ("templateParam", "A<T>::B::U"),
+        ("templateParam", "A::B::T"),
+        ("templateParam", "A::B::U"),
+    ] {
+        assert!(
+            env2.cpp_domain
+                .objects
+                .contains_key(&(objtype.into(), name.into())),
+            "missing merged {objtype} {name}: {:?}",
+            env2.cpp_domain.objects.keys().collect::<Vec<_>>()
+        );
+    }
+
+    assert!(
+        sphinxdocrs::domains::Domain::resolve_xref(&env2.cpp_domain, &env2, "text2", "class", "A")
+            .is_some(),
+        "merged class target missing from direct lookup: {:?}",
+        env2.cpp_domain.objects.keys().collect::<Vec<_>>()
+    );
+    let mut tree = env2.get_doctree("text2").unwrap();
+    env2.resolve_xref_nodes(&mut tree, "text2");
+    let links = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Reference { refuri, .. } => Some(refuri.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for anchor in [&anchor_a, &anchor_b] {
+        assert!(
+            links.iter().any(|uri| uri.ends_with(&format!("#{anchor}"))),
+            "merged class xref did not use {anchor}: links={links:?}, unresolved={:?}\n{}",
+            unresolved_xrefs(&tree),
+            docutilsrs::pseudo_xml(&tree)
+        );
+    }
+    assert!(
+        unresolved_xrefs(&tree).is_empty(),
+        "{}",
+        docutilsrs::pseudo_xml(&tree)
+    );
+}
+
+#[test]
 fn cpp_template_packs_register_only_declared_parameter_names() {
     let source = "\
 .. cpp:class:: template<typename... Ts, int... Ns> Pack<Ts, Ns>

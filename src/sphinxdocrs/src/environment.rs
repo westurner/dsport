@@ -3735,6 +3735,32 @@ impl BuildEnvironment {
                         None,
                     )
                 }
+                NodeKind::Inline { classes }
+                    if classes.split_whitespace().next() == Some("xref") =>
+                {
+                    let mut parts = classes.split_whitespace();
+                    let _ = parts.next();
+                    let (Some(domain), Some(role_class)) = (parts.next(), parts.next()) else {
+                        continue;
+                    };
+                    let Some(reftype) = role_class
+                        .strip_prefix(domain)
+                        .and_then(|name| name.strip_prefix('-'))
+                    else {
+                        continue;
+                    };
+                    let content = flatten_text(tree, id);
+                    let (raw_target, explicit_title) =
+                        crate::domains::scan::split_phrase(&content);
+                    (
+                        false,
+                        domain.to_string(),
+                        reftype.to_string(),
+                        raw_target,
+                        explicit_title,
+                        None,
+                    )
+                }
                 NodeKind::Inline { classes } => match classes.split_once(':') {
                     Some(("rst", rt)) if KNOWN_RST_REFTYPES.contains(&rt) => {
                         let content = flatten_text(tree, id);

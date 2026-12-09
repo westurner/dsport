@@ -97,6 +97,28 @@ impl CPPDomain {
         }
     }
 
+    pub fn merge_domaindata(&mut self, other: &Self, docnames: &[String]) {
+        for (key, value) in &other.objects {
+            if docnames.contains(&value.0) {
+                self.objects
+                    .entry(key.clone())
+                    .or_insert_with(|| value.clone());
+            }
+        }
+        for overload in &other.function_overloads {
+            if docnames.contains(&overload.docname)
+                && !self.function_overloads.contains(overload)
+            {
+                self.function_overloads.push(overload.clone());
+            }
+        }
+        for origin in &other.declaration_origins {
+            if docnames.contains(&origin.docname) && !self.declaration_origins.contains(origin) {
+                self.declaration_origins.push(origin.clone());
+            }
+        }
+    }
+
     /// Register declarations and parameter targets from parsed C++ signatures.
     pub fn note_tree(
         &mut self,
@@ -147,7 +169,13 @@ impl CPPDomain {
             let object_name = cpp_qualified_name(tree, id, &name);
             extend_cpp_scope(&mut scope, &object_name);
             let qualified_name = scope.join("::");
+            let template_parameters = cpp_template_parameter_names(sig_text);
+            let normalized_name =
+                cpp_normalize_unspecialized_template_args(&qualified_name, &template_parameters);
             let mut names = vec![qualified_name.clone()];
+            if normalized_name != qualified_name {
+                names.push(normalized_name.clone());
+            }
             if !name.starts_with('@') {
                 let without_anonymous_scopes = qualified_name
                     .split("::")
@@ -183,7 +211,7 @@ impl CPPDomain {
                 docname: docname.to_string(),
                 line,
             });
-            for parameter in cpp_template_parameter_names(sig_text) {
+            for parameter in &template_parameters {
                 self.note_object(
                     "templateParam",
                     format!("{qualified_name}::{parameter}"),
@@ -191,6 +219,15 @@ impl CPPDomain {
                     ids.clone(),
                     sig_text.clone(),
                 );
+                if normalized_name != qualified_name {
+                    self.note_object(
+                        "templateParam",
+                        format!("{normalized_name}::{parameter}"),
+                        docname,
+                        ids.clone(),
+                        sig_text.clone(),
+                    );
+                }
             }
             if objtype == "function" {
                 let overload = CppFunctionOverload {
@@ -484,25 +521,25 @@ fn alias_signature_parts(
 }
 
 pub(crate) fn cpp_template_parameter_names(signature: &str) -> Vec<String> {
-    let Some(template_start) = signature.find("template") else {
-        return Vec::new();
-    };
-    let Some(open_angle) = signature[template_start..]
-        .find('<')
-        .map(|offset| template_start + offset)
-    else {
-        return Vec::new();
-    };
-    let Some(close_angle) = matching_delimiter(signature, open_angle, '<', '>') else {
-        return Vec::new();
-    };
-
-    let parameters = &signature[open_angle + 1..close_angle];
-    split_parameters(parameters)
-        .into_iter()
-        .filter_map(template_parameter_name)
-        .map(str::to_string)
-        .collect()
+    let mut remaining = signature;
+    let mut names = Vec::new();
+    while let Some(template_start) = remaining.find("template") {
+        let after_template = &remaining[template_start + "template".len()..];
+        let Some(open_offset) = after_template.find('<') else {
+            break;
+        };
+        let open_angle = template_start + "template".len() + open_offset;
+        let Some(close_angle) = matching_delimiter(remaining, open_angle, '<', '>') else {
+            break;
+        };
+        for parameter in split_parameters(&remaining[open_angle + 1..close_angle]) {
+            if let Some(name) = template_parameter_name(parameter) {
+                names.push(name.to_string());
+            }
+        }
+        remaining = &remaining[close_angle + 1..];
+    }
+    names
 }
 
 fn cpp_qualified_name(tree: &docutilsrs::doctree::Doctree, node_id: usize, name: &str) -> String {
@@ -607,6 +644,68 @@ fn extend_cpp_scope(scope: &mut Vec<String>, name: &str) {
     } else {
         scope.extend(parts.into_iter().map(str::to_string));
     }
+}
+
+fn cpp_normalize_unspecialized_template_args(
+    qualified_name: &str,
+    template_parameters: &[String],
+) -> String {
+    let Some((scope, local_name)) = qualified_name.rsplit_once("::") else {
+        return qualified_name.to_string();
+    };
+    if template_parameters.is_empty() {
+        return qualified_name.to_string();
+    }
+
+    let mut scope_parts = Vec::new();
+    let (mut depth, mut start, mut index) = (0usize, 0usize, 0usize);
+    while index < scope.len() {
+        let Some(character) = scope[index..].chars().next() else {
+            break;
+        };
+        if character == ':' && depth == 0 && scope[index..].starts_with("::") {
+            scope_parts.push(&scope[start..index]);
+            index += 2;
+            start = index;
+            continue;
+        }
+        match character {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        index += character.len_utf8();
+    }
+    scope_parts.push(&scope[start..]);
+
+    let normalized_scope = scope_parts
+        .iter()
+        .map(|part| {
+            let Some(open) = part.find('<') else {
+                return (*part).to_string();
+            };
+            let Some(close) = matching_delimiter(part, open, '<', '>') else {
+                return (*part).to_string();
+            };
+            if close + 1 != part.len() {
+                return (*part).to_string();
+            }
+            let arguments = split_parameters(&part[open + 1..close]);
+            if !arguments.is_empty()
+                && arguments.iter().all(|argument| {
+                    template_parameters
+                        .iter()
+                        .any(|parameter| parameter == argument.trim())
+                })
+            {
+                part[..open].to_string()
+            } else {
+                (*part).to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("::");
+    format!("{normalized_scope}::{local_name}")
 }
 
 fn strip_template_parameter_prefixes(target: &str) -> String {

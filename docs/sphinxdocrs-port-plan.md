@@ -939,6 +939,12 @@ matrix. `cpp_template_template_parameter_requires_clause_id_matches_upstream`
 and `cpp_multiple_constrained_template_heads_keep_canonical_id` cover the
 remaining template-template and multi-header cases; together these fixtures
 port all cases in `test_domain_cpp_ast_requires_clauses`.
+`cpp_template_domain_merge_preserves_parameters_and_resolves_xrefs` ports
+filtered C++ domain-data merging from
+`test_domain_cpp_normalize_unspecialized_template_args`; it preserves both
+specialized and unspecialized nested names and template parameters. The Rust
+domain still uses flat maps, so upstream's hierarchical symbol-tree dump is
+not represented.
 
 `cpp_member_arrays_and_bit_fields_register_the_declared_names` ports
 representative `test_domain_cpp_ast_member_definitions` declarators; the
@@ -1140,7 +1146,7 @@ signatures remain valid and are covered by the multi-declaration fixture.
 The persistence schema defaults declaration-origin metadata for existing
 environment snapshots; fresh rereads reconstruct exact source origins.
 
-**Verification (2026-12-09):** all 6 signature-helper unit tests, all 84
+**Verification (2026-12-09):** all 6 signature-helper unit tests, all 85
 `tests/domains_c_cpp.rs` tests, and `cargo test -p sphinxdocrs` (1,251
 library tests plus all default integration/binary targets) pass.
 `cargo test -p docutilsrs` passes all 69 tests.
@@ -1191,10 +1197,11 @@ whole-doc comparator has no C/C++-owned gaps. The new parameter regression
 extends the upstream C `test_domain_c_build_function_param_target` contract
 with nested function-pointer parameters; the call-operator regression
 extends the upstream `test_domain_cpp.py` operator and role fixtures.
-`test_domain_cpp_normalize_unspecialized_template_args` remains pending
-alongside H8b: upstream verifies C++ symbol-tree merges, while the Rust domain
-currently stores flat object and overload maps. The C/C++ signature line-length
-tests also remain pending: `ObjectDescription` stores opaque `sig_text`, so
+The native flat-map equivalent of the merge portion of
+`test_domain_cpp_normalize_unspecialized_template_args` is covered; the
+upstream hierarchical symbol-tree dump and full environment merge lifecycle
+remain pending under H8b. The C/C++ signature line-length tests also remain
+pending: `ObjectDescription` stores opaque `sig_text`, so
 structured parameter lists and HTML/text wrapping behavior must be implemented
 before those upstream cases can be meaningfully ported.
 

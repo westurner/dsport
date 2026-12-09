@@ -1076,12 +1076,13 @@ fn enrich_from_srcdir(
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    let unbuilt_mode = data.disk_doctrees.is_empty() && data.toctree_includes.is_empty();
     for (docname, rel) in discovered {
         let abs = srcdir.join(&rel);
         data.doc_sources
             .entry(docname.clone())
             .or_insert_with(|| normalize_display_path(&abs));
-        if data.disk_doctrees.is_empty() && data.toctree_includes.is_empty() {
+        if unbuilt_mode {
             data.all_docs.insert(docname.clone());
             if let Ok(source) = fs::read_to_string(&abs) {
                 let visible: Vec<String> =

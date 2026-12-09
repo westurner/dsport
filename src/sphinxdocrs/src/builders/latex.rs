@@ -593,4 +593,100 @@ mod tests {
         let contents = std::fs::read_to_string(out).unwrap();
         assert!(contents.contains("\\documentclass") || contents.contains("section"));
     }
+
+    #[test]
+    fn helpers_cover_template_branches_escaping_and_bibliography_rewriting() {
+        use docutilsrs::doctree::{Doctree, NodeKind};
+
+        let tpl = "{% if latex_engine == 'xelatex' %}\nX\n{% elif latex_engine == 'pdflatex' -%}\nP\n{% else %}\nE\n{% endif %}\n";
+        assert_eq!(LatexBuilder::render_support_template(tpl).trim(), "P");
+        let tpl_taken = "{% if latex_engine == 'pdflatex' %}\nP1\n{% elif latex_engine == 'pdflatex' %}\nP2\n{% endif %}\n";
+        assert_eq!(LatexBuilder::render_support_template(tpl_taken).trim(), "P1");
+        let tpl_else = "{% if latex_engine == 'xelatex' %}\nX\n{% else %}\nE\n{% endif %}\n";
+        assert_eq!(LatexBuilder::render_support_template(tpl_else).trim(), "E");
+
+        assert_eq!(
+            escape_latex("\\{} $&%#_^~"),
+            "\\textbackslash{}\\{\\} \\$\\&\\%\\#\\_\\textasciicircum{}\\textasciitilde{}"
+        );
+        assert_eq!(
+            escape_latex_abbreviations("Dr. A.B."),
+            "Dr.\\@{} A.B.\\@{}"
+        );
+        assert!(
+            LatexBuilder::configure_master("body", "T", "A", "")
+                .starts_with("\\documentclass{article}\n")
+        );
+
+        let mut tree = Doctree::new_document("bib.rst");
+        let bib = tree.append(
+            tree.root(),
+            NodeKind::Container {
+                classes: "bibtex-bibliography".into(),
+            },
+        );
+        tree.append(bib, NodeKind::Paragraph); // non-ListItem child ignored cleanly
+        let direct_item = tree.append(bib, NodeKind::ListItem);
+        tree.append(
+            direct_item,
+            NodeKind::Target {
+                ids: "bibtex-direct".into(),
+                names: String::new(),
+                refuri: String::new(),
+                anonymous: false,
+            },
+        );
+        let p = tree.append(direct_item, NodeKind::Paragraph);
+        tree.append(p, NodeKind::Text("Direct entry".into()));
+        let plain_target_item = tree.append(bib, NodeKind::ListItem);
+        tree.append(
+            plain_target_item,
+            NodeKind::Target {
+                ids: "plain-id".into(),
+                names: String::new(),
+                refuri: String::new(),
+                anonymous: false,
+            },
+        );
+        let p2 = tree.append(plain_target_item, NodeKind::Paragraph);
+        tree.append(p2, NodeKind::Text("Fallback entry".into()));
+        let empty_item = tree.append(bib, NodeKind::ListItem);
+        tree.append(empty_item, NodeKind::Paragraph);
+
+        let empty_bib = tree.append(
+            tree.root(),
+            NodeKind::Container {
+                classes: "bibtex-bibliography".into(),
+            },
+        );
+        tree.append(empty_bib, NodeKind::BulletList { bullet: '*' });
+
+        rewrite_bibtex_bibliographies_for_latex(&mut tree, false);
+        let tex = docutilsrs::latex(&tree, &LatexOptions::default(), &CommonOptions::default());
+        assert!(tex.contains(r"\bibitem{direct} Direct entry"));
+        assert!(tex.contains(r"\bibitem{sfref2} Fallback entry"));
+
+        let mut tree2 = Doctree::new_document("bib2.rst");
+        let bib2 = tree2.append(
+            tree2.root(),
+            NodeKind::Container {
+                classes: "bibtex-bibliography".into(),
+            },
+        );
+        let li2 = tree2.append(bib2, NodeKind::ListItem);
+        tree2.append(
+            li2,
+            NodeKind::Target {
+                ids: "bibtex-sphinx_env".into(),
+                names: String::new(),
+                refuri: String::new(),
+                anonymous: false,
+            },
+        );
+        let p3 = tree2.append(li2, NodeKind::Paragraph);
+        tree2.append(p3, NodeKind::Text("Sphinx env entry".into()));
+        rewrite_bibtex_bibliographies_for_latex(&mut tree2, true);
+        let tex2 = docutilsrs::latex(&tree2, &LatexOptions::default(), &CommonOptions::default());
+        assert!(tex2.contains(r"\begin{sphinxthebibliography}{1}"));
+    }
 }

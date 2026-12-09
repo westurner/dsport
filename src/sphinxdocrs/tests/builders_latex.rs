@@ -194,7 +194,7 @@ fn bibtex_supports_sphinxcontrib_alias_howto_custom_class_empty_bib_and_direct_b
     )
     .unwrap();
     let raw = sphinxdocrs::config::raw_config_from_conf_py(&source.join("conf.py")).unwrap();
-    let cfg = SphinxConfig::new(raw, HashMap::new());
+    let cfg = SphinxConfig::new(raw.clone(), HashMap::new());
     let fresh_dt = root.path().join("fresh_dt");
     let fresh_out = root.path().join("fresh_out");
     let env = BuildEnvironment::new(
@@ -211,6 +211,67 @@ fn bibtex_supports_sphinxcontrib_alias_howto_custom_class_empty_bib_and_direct_b
     assert!(art_tex.contains(r"\begin{thebibliography}{1}"));
     assert!(art_tex.contains(r"\bibitem{alpha}"));
     assert!(art_tex.contains("Analytical Engine"));
+
+    // 3. Per-document fallback (non-list `latex_documents` -> configured_documents returns None)
+    //    plus malformed entry in `latex_documents` list.
+    let mut cfg_non_list = SphinxConfig::new(raw.clone(), HashMap::new());
+    cfg_non_list.set("latex_documents", sphinxdocrs::config::ConfigVal::Str("none".into()));
+    let per_doc_out = root.path().join("per_doc_out");
+    let per_doc_dt = root.path().join("per_doc_dt");
+    let env_non_list = BuildEnvironment::new(
+        cfg_non_list,
+        EnvProject::new(&source, &[(".rst", "restructuredtext")]),
+        &source,
+        &per_doc_dt,
+    );
+    LatexBuilder::new()
+        .build_all(&source, &per_doc_out, &env_non_list)
+        .unwrap();
+    assert!(per_doc_out.join("index.tex").is_file());
+
+    let mut cfg_bad_entry = SphinxConfig::new(raw, HashMap::new());
+    cfg_bad_entry.set(
+        "latex_documents",
+        sphinxdocrs::config::ConfigVal::List(vec![sphinxdocrs::config::ConfigVal::Str(
+            "bad".into(),
+        )]),
+    );
+    let env_bad = BuildEnvironment::new(
+        cfg_bad_entry,
+        EnvProject::new(&source, &[(".rst", "restructuredtext")]),
+        &source,
+        &per_doc_dt,
+    );
+    LatexBuilder::new()
+        .build_all(&source, &root.path().join("bad_entry_out"), &env_bad)
+        .unwrap();
+
+    // 4. Plain LaTeX build WITHOUT bibtex extension, with `latex_theme = ''`,
+    //    `project = 'Dr. Plain.'` (covers escape_latex_abbreviations '.' branches),
+    //    and a missing toctree entry (covers `found.contains` false branch).
+    let plain_src = root.path().join("plain_src");
+    std::fs::create_dir_all(&plain_src).unwrap();
+    std::fs::write(
+        plain_src.join("conf.py"),
+        "project = 'Dr. Plain.'\nauthor = 'Dr. B.'\nlatex_theme = ''\n",
+    )
+    .unwrap();
+    std::fs::write(
+        plain_src.join("index.rst"),
+        "Dr. Plain\n=========\n\n.. toctree::\n\n   does_not_exist\n",
+    )
+    .unwrap();
+    let mut plain_app = SphinxApp::new(
+        &plain_src,
+        root.path().join("plain_out"),
+        root.path().join("plain_dt"),
+        "latex",
+        HashMap::new(),
+    )
+    .unwrap();
+    plain_app.build().unwrap();
+    let plain_tex = std::fs::read_to_string(root.path().join("plain_out/drplain.tex")).unwrap();
+    assert!(plain_tex.starts_with("\\documentclass{article}\n"));
 }
 
 #[cfg(not(feature = "csl-citeproc"))]

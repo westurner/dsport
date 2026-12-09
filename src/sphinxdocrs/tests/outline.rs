@@ -424,6 +424,679 @@ fn cli_sphinx_outline_rs_supports_sg_rg_grep_passthrough_and_diff_since_last_bui
     let diff_base_txt = String::from_utf8_lossy(&out_diff_base.stdout);
     assert!(diff_base_txt.contains("+"), "diff:\n{diff_base_txt}");
     assert!(diff_base_txt.contains("new_page"), "diff:\n{diff_base_txt}");
+
+    // 3. Additional CLI edge cases for sphinx-outline-rs:
+    //    `diff --help`, `diff --bad`, `--diff` with identical baseline ("No outline changes"),
+    //    `--diff -q -o <file>`, `--save-baseline` without `--baseline`, invalid `--lsp-sandbox-env`,
+    //    missing baseline error, and `--output "/"` write error.
+    assert!(
+        Command::new(bin)
+            .args(["diff", "--help"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        !Command::new(bin)
+            .args(["diff", "--bad-flag"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        !Command::new(bin)
+            .args(["--lsp-sandbox-env", "NO_EQUALS"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let no_build_dir = tmp.path().join("no_build");
+    fs::create_dir_all(&no_build_dir).unwrap();
+    assert!(
+        !Command::new(bin)
+            .args(["diff"])
+            .arg(&no_build_dir)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    // Save current baseline and immediately diff against it -> zero changes!
+    assert!(
+        Command::new(bin)
+            .arg(&srcdir)
+            .args(["--doctreedir"])
+            .arg(&doctreedir)
+            .args(["--kind", "doctrees", "--save-baseline", "--quiet", "-o"])
+            .arg(tmp.path().join("cur.txt"))
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let diff_out_file = tmp.path().join("diff_dir/out.diff");
+    let diff_clean = Command::new(bin)
+        .arg(&srcdir)
+        .args(["--doctreedir"])
+        .arg(&doctreedir)
+        .args(["--kind", "doctrees", "--diff", "--save-baseline", "--quiet", "-o"])
+        .arg(&diff_out_file)
+        .output()
+        .unwrap();
+    assert!(diff_clean.status.success());
+    assert!(diff_clean.stdout.is_empty());
+    assert!(diff_out_file.is_file());
+
+    // Error writing `--output /`
+    assert!(
+        !Command::new(bin)
+            .arg(&srcdir)
+            .args(["--kind", "doctrees", "-o", "/"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    // 4. Invocation with `srcdir` only (default kind/format), with `doctreedir` as TARGET,
+    //    and `diff --stat` when there are zero patch changes (prints "No outline changes").
+    assert!(
+        Command::new(bin)
+            .arg(&srcdir)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        Command::new(bin)
+            .arg(&doctreedir)
+            .args(["--kind", "doctrees"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    // Build a clean project to test `diff --stat` when there are zero changes.
+    let clean_src = tmp.path().join("clean_src");
+    let clean_out = tmp.path().join("clean_out");
+    let clean_dt = tmp.path().join("clean_dt");
+    fs::create_dir_all(&clean_src).unwrap();
+    fs::write(clean_src.join("conf.py"), "project = 'Clean'\n").unwrap();
+    fs::write(clean_src.join("index.rst"), "Clean\n=====\n").unwrap();
+    let mut clean_app = SphinxApp::new(
+        &clean_src,
+        &clean_out,
+        &clean_dt,
+        "html",
+        HashMap::new(),
+    )
+    .unwrap();
+    clean_app.build().unwrap();
+    let no_change_diff = Command::new(bin)
+        .args(["diff"])
+        .arg(&clean_src)
+        .args(["--doctreedir"])
+        .arg(&clean_dt)
+        .args(["--kind", "doctrees", "--stat"])
+        .output()
+        .unwrap();
+    assert!(no_change_diff.status.success());
+    let no_change_txt = String::from_utf8_lossy(&no_change_diff.stdout);
+    assert!(no_change_txt.contains("No outline changes"), "{no_change_txt}");
+
+    // Additional CLI branches:
+    // - 0-arg `sphinx-outline-rs` in current directory
+    // - unbuilt dir with `index.rst` but NO `conf.py`
+    // - `diff` with edited body text (outdated_sources non-empty, patch empty -> rendered non-empty)
+    //   plus relative `-o diff_rel.txt` (empty parent) and `--quiet` without `-o`
+    assert!(Command::new(bin).current_dir(&clean_src).output().unwrap().status.success());
+    let no_conf_src = tmp.path().join("no_conf_src");
+    fs::create_dir_all(&no_conf_src).unwrap();
+    fs::write(no_conf_src.join("index.rst"), "Only Index\n==========\n").unwrap();
+    assert!(
+        Command::new(bin)
+            .arg(&no_conf_src)
+            .args(["--kind", "doctrees", "--quiet"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(clean_src.join("index.rst"), "Clean\n=====\n\nEdited body.\n").unwrap();
+    let outdated_only = Command::new(bin)
+        .current_dir(tmp.path())
+        .args(["diff"])
+        .arg(&clean_src)
+        .args(["--doctreedir"])
+        .arg(&clean_dt)
+        .args(["--kind", "doctrees", "-o", "diff_rel.txt"])
+        .output()
+        .unwrap();
+    assert!(outdated_only.status.success());
+    assert!(String::from_utf8_lossy(&outdated_only.stdout).contains("Outdated source file(s)"));
+    assert!(tmp.path().join("diff_rel.txt").is_file());
+
+    // Hit all 4 remaining `sphinx_outline.rs` CLI branches:
+    // - explicit `--doctreedir` alongside doctreedir TARGET (`248`)
+    // - explicit `--srcdir` + `--source` alongside srcdir TARGET (`251`, `255`)
+    // - `diff --quiet` without `-o` (`333`)
+    assert!(
+        Command::new(bin)
+            .arg(&clean_dt)
+            .args(["--doctreedir"])
+            .arg(&clean_dt)
+            .args(["--kind", "doctrees"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        Command::new(bin)
+            .arg(&clean_src)
+            .args(["--srcdir"])
+            .arg(&clean_src)
+            .args(["--source-root"])
+            .arg(&clean_src)
+            .args(["--kind", "doctrees"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        Command::new(bin)
+            .args(["diff"])
+            .arg(&clean_src)
+            .args(["--doctreedir"])
+            .arg(&clean_dt)
+            .args(["--kind", "doctrees", "--quiet"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn outline_covers_doctree_cycles_orphans_private_ast_and_directive_edges() {
+    use sphinxdocrs::outline::{
+        OutlineError, OutlineFormat, OutlineKind, OutlineRequest, default_baseline_path,
+        diff_outline_since_last_build, format_outline, generate_outline, write_outline_report,
+    };
+    use sphinxdocrs::source_analysis::SourceLanguage;
+
+    // Enum parsing & error display coverage.
+    assert_eq!(OutlineKind::from_str_lossy("unknown"), None);
+    assert_eq!(OutlineFormat::from_str_lossy("unknown"), None);
+    assert_eq!(
+        OutlineFormat::infer_from_path(Path::new("a.yaml")),
+        Some(OutlineFormat::Yaml)
+    );
+    assert_eq!(
+        OutlineFormat::infer_from_path(Path::new("a.md")),
+        Some(OutlineFormat::Markdown)
+    );
+    assert_eq!(
+        OutlineFormat::infer_from_path(Path::new("a.rst")),
+        Some(OutlineFormat::Rst)
+    );
+    assert_eq!(
+        OutlineFormat::infer_from_path(Path::new("a.rg")),
+        Some(OutlineFormat::Grep)
+    );
+    assert_eq!(OutlineFormat::infer_from_path(Path::new("a.txt")), None);
+    assert!(
+        OutlineError::Io {
+            path: "p".into(),
+            message: "m".into()
+        }
+        .to_string()
+        .contains("p: m")
+    );
+    assert_eq!(OutlineError::Message("msg".into()).to_string(), "msg");
+
+    let tmp = tempdir().unwrap();
+
+    // 1. Unbuilt srcdir with :hidden: toctree, missing entry, cycle (a -> b -> a), orphan, no doctreedir.
+    let unbuilt = tmp.path().join("unbuilt");
+    fs::create_dir_all(&unbuilt).unwrap();
+    fs::write(unbuilt.join("conf.py"), "project = 'Unbuilt'\n").unwrap();
+    fs::write(
+        unbuilt.join("index.rst"),
+        "Root\n====\n\n.. toctree::\n\n   a\n   missing_doc\n\n.. toctree::\n   :hidden:\n\n   hidden_doc\n",
+    )
+    .unwrap();
+    fs::write(
+        unbuilt.join("a.rst"),
+        "Page A\n======\n\n.. toctree::\n\n   b\n",
+    )
+    .unwrap();
+    fs::write(
+        unbuilt.join("b.rst"),
+        "Page B\n======\n\n.. toctree::\n\n   a\n",
+    )
+    .unwrap();
+    fs::write(unbuilt.join("hidden_doc.rst"), "Hidden\n======\n").unwrap();
+    fs::write(unbuilt.join("orphan_doc.rst"), "Orphan\n======\n").unwrap();
+
+    let baseline_default = default_baseline_path(&OutlineRequest {
+        srcdir: Some(unbuilt.clone()),
+        ..Default::default()
+    });
+    assert!(baseline_default.ends_with(".sphinxdocrs-outline.json"));
+
+    let unbuilt_report = generate_outline(&OutlineRequest {
+        kind: OutlineKind::Doctrees,
+        srcdir: Some(unbuilt.clone()),
+        include_hidden: true,
+        max_depth: Some(3),
+        ..Default::default()
+    })
+    .unwrap();
+    let tree_txt = format_outline(&unbuilt_report, OutlineFormat::Tree).unwrap();
+    assert!(tree_txt.contains("cycle"), "tree_txt:\n{tree_txt}");
+    assert!(tree_txt.contains("missing"), "tree_txt:\n{tree_txt}");
+    assert!(tree_txt.contains("orphan_doc"));
+    let grep_txt = format_outline(&unbuilt_report, OutlineFormat::Grep).unwrap();
+    assert!(grep_txt.contains("[doctree:cycle]"), "grep_txt:\n{grep_txt}");
+    assert!(grep_txt.contains("[doctree:missing]"), "grep_txt:\n{grep_txt}");
+    let md_txt = format_outline(&unbuilt_report, OutlineFormat::Markdown).unwrap();
+    assert!(md_txt.contains("Doctree"));
+    let rst_txt = format_outline(&unbuilt_report, OutlineFormat::Rst).unwrap();
+    assert!(rst_txt.contains("Doctree"), "rst_txt:\n{rst_txt}");
+
+    // Filter matching orphan + filter matching nothing (empty roots/orphans).
+    let filtered = generate_outline(&OutlineRequest {
+        kind: OutlineKind::Doctrees,
+        srcdir: Some(unbuilt.clone()),
+        filter: Some("orphan".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(filtered.doctrees.as_ref().unwrap().orphans.len(), 1);
+    let empty_dt = generate_outline(&OutlineRequest {
+        kind: OutlineKind::All,
+        srcdir: Some(unbuilt.clone()),
+        source_root: Some(tmp.path().join("nonexistent_dir")),
+        filter: Some("ZZZ_NO_MATCH_ZZZ".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    for fmt in [
+        OutlineFormat::Tree,
+        OutlineFormat::Markdown,
+        OutlineFormat::Rst,
+        OutlineFormat::Grep,
+    ] {
+        let _ = format_outline(&empty_dt, fmt).unwrap();
+    }
+
+    // Missing root_doc fallback in finalize_doctree_outline.
+    let no_root = tmp.path().join("no_root");
+    fs::create_dir_all(&no_root).unwrap();
+    fs::write(
+        no_root.join("conf.py"),
+        "project = 'NoRoot'\nroot_doc = 'missing_root'\n",
+    )
+    .unwrap();
+    fs::write(no_root.join("chapter.rst"), "Chapter\n=======\n").unwrap();
+    let no_root_report = generate_outline(&OutlineRequest {
+        kind: OutlineKind::Doctrees,
+        srcdir: Some(no_root),
+        include_hidden: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(!no_root_report.doctrees.unwrap().roots.is_empty());
+
+    // 2. Single-file source_root (.py, .rs, .lean) + complex directory with .hidden, _private,
+    //    async def, nested classes, __dunder__, long >125-char docstring, root Cargo.toml & lakefile.lean.
+    let poly = tmp.path().join("poly");
+    fs::create_dir_all(poly.join(".hidden_dir")).unwrap();
+    fs::create_dir_all(poly.join("pkg/_private")).unwrap();
+    fs::create_dir_all(poly.join("src/sub")).unwrap();
+    fs::write(poly.join(".hidden_dir/ignored.py"), "def nope(): pass\n").unwrap();
+    fs::write(poly.join("pkg/__init__.py"), "").unwrap();
+    fs::write(poly.join("pkg/_private/secret.py"), "def hidden_fn(): pass\n").unwrap();
+    let long_doc = "x ".repeat(75);
+    let mod_py = poly.join("pkg/mod.py");
+    fs::write(
+        &mod_py,
+        format!(
+            "class _Hidden:\n    pass\n\nclass Outer:\n    \"\"\"{long_doc}\"\"\"\n    class Inner:\n        pass\n    class _PrivInner:\n        pass\n    def __dunder__(self):\n        self._priv_attr = 1\n        self.pub_attr = 2\n    def _priv_method(self):\n        pass\n\nasync def fetch_async(x: int) -> int:\n    return x\n\ndef _priv_top():\n    pass\n"
+        ),
+    )
+    .unwrap();
+    fs::write(poly.join("Cargo.toml"), "[package]\nname = \"poly\"\nversion = \"0.1.0\"\n").unwrap();
+    let main_rs = poly.join("src/main.rs");
+    fs::write(&main_rs, "pub fn entry() {}\n").unwrap();
+    fs::write(poly.join("src/sub/mod.rs"), "pub struct SubMod;\nimpl SubMod { pub fn m(&self) {} }\nfn priv_helper() {}\n").unwrap();
+    fs::write(poly.join("lakefile.lean"), "import Lake\nopen Lake DSL\npackage poly\n").unwrap();
+    let lean_file = poly.join("Poly.lean");
+    fs::write(&lean_file, "theorem poly_thm : True := trivial\n").unwrap();
+
+    // Single-file probes.
+    for (file, lang) in [
+        (&mod_py, SourceLanguage::Python),
+        (&main_rs, SourceLanguage::Rust),
+        (&lean_file, SourceLanguage::Lean),
+    ] {
+        let single = generate_outline(&OutlineRequest {
+            kind: OutlineKind::All,
+            source_root: Some(file.clone()),
+            language: Some(lang),
+            include_private: false,
+            max_depth: Some(2),
+            ..Default::default()
+        })
+        .unwrap();
+        let _ = format_outline(&single, OutlineFormat::Markdown).unwrap();
+        let _ = format_outline(&single, OutlineFormat::Rst).unwrap();
+    }
+
+    // Full poly workspace with include_private: false then true, plus max_depth: Some(0) and filter.
+    for include_private in [false, true] {
+        let rep = generate_outline(&OutlineRequest {
+            kind: OutlineKind::All,
+            source_root: Some(poly.clone()),
+            include_private,
+            max_depth: Some(1),
+            filter: Some("Outer".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(rep.autodoc.is_some());
+        assert!(rep.lsp.is_some());
+    }
+    let zero_depth = generate_outline(&OutlineRequest {
+        kind: OutlineKind::Lsp,
+        source_root: Some(poly.clone()),
+        max_depth: Some(0),
+        filter: Some("entry".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(zero_depth.lsp.is_some());
+
+    // Invalid JSON baseline error in diff_outline_since_last_build + missing env/baseline error.
+    let bad_base = tmp.path().join("bad_base.json");
+    fs::write(&bad_base, "{not json").unwrap();
+    assert!(
+        diff_outline_since_last_build(
+            &OutlineRequest {
+                srcdir: Some(unbuilt.clone()),
+                ..Default::default()
+            },
+            OutlineFormat::Tree,
+            Some(&bad_base),
+        )
+        .is_err()
+    );
+
+    // write_outline_report without trailing newline (e.g. Grep empty report -> ends_with check).
+    let out_txt = tmp.path().join("empty.txt");
+    write_outline_report(&empty_dt, OutlineFormat::Tree, &out_txt).unwrap();
+    assert!(out_txt.is_file());
+
+    // 3. Directives inside Sphinx build: cover remaining expand_outline_directives branches
+    //    (empty arg, :kind:, :doctrees:, :language: auto/rust/lean, :depth:, :filter:,
+    //     :include-hidden:, :include-private:, :unknown:, absolute :output:, prose "outline::",
+    //     and unknown :kind:/:format:/:language: errors).
+    let dir_src = tmp.path().join("dir_src");
+    fs::create_dir_all(dir_src.join("src")).unwrap();
+    fs::write(dir_src.join("conf.py"), "project = 'DirOutline'\n").unwrap();
+    fs::write(dir_src.join("Cargo.toml"), "[package]\nname = \"d\"\nversion = \"0.1.0\"\n").unwrap();
+    fs::write(dir_src.join("src/lib.rs"), "pub fn dir_fn() {}\n").unwrap();
+    fs::write(dir_src.join("Mod.lean"), "def leanFn : Nat := 1\n").unwrap();
+    fs::write(
+        dir_src.join("prose.rst"),
+        "Prose\n=====\n\nJust talking about outline:: in text.\n",
+    )
+    .unwrap();
+    let abs_out = tmp.path().join("abs_directive_outline.yaml");
+    let dt_dir = tmp.path().join("dir_dt");
+    fs::create_dir_all(&dt_dir).unwrap();
+    fs::write(
+        dir_src.join("index.rst"),
+        format!(
+            "DirOutline\n==========\n\n.. toctree::\n\n   prose\n\n.. outline::\n   :kind: autodoc\n   :source: .\n   :doctrees: {}\n   :language: auto\n   :depth: 2\n   :filter: dir_fn\n   :include-hidden:\n   :include-private:\n   :unknown-opt: ignored\n   :output: {}\n\n.. outline:: lsp\n   :language: rust\n\n.. outline:: lsp\n   :language: lean\n",
+            dt_dir.display(),
+            abs_out.display(),
+        ),
+    )
+    .unwrap();
+    let mut app = SphinxApp::new(
+        &dir_src,
+        tmp.path().join("dir_out"),
+        &dt_dir,
+        "html",
+        HashMap::new(),
+    )
+    .unwrap();
+    app.build().unwrap();
+    assert!(abs_out.is_file());
+
+    // Error paths in expand_outline_directives: unknown :kind:, :format:, :language:.
+    for bad_rst in [
+        ".. outline:: nope\n",
+        ".. outline:: all\n   :format: nope\n",
+        ".. outline:: lsp\n   :language: nope\n",
+    ] {
+        let bad_src = tmp.path().join("bad_outline_src");
+        let _ = fs::remove_dir_all(&bad_src);
+        fs::create_dir_all(&bad_src).unwrap();
+        fs::write(bad_src.join("conf.py"), "project = 'Bad'\n").unwrap();
+        fs::write(bad_src.join("index.rst"), bad_rst).unwrap();
+        let mut bad_app = SphinxApp::new(
+            &bad_src,
+            tmp.path().join("bad_out"),
+            tmp.path().join("bad_dt"),
+            "html",
+            HashMap::new(),
+        )
+        .unwrap();
+        assert!(bad_app.build().is_err(), "expected err for:\n{bad_rst}");
+    }
+
+    // 4. Final outline.rs & expand_outline_directives branches:
+    //    - `default_baseline_path` without doctreedir (with srcdir, and with neither)
+    //    - Python `top_module.py` (pkg_prefix empty), `pkg/.hidden/`, `pkg/_build/`, `pkg/target/`,
+    //      `__mangled` private method, and >125-char wordless token docstring
+    //    - Subprojects: `lake_sub/lakefile.toml` (`[[lean_lib]]` + out-of-src `.lean` + extra `.lean`),
+    //      `rust_sub/Cargo.toml` + `src/sub/leaf.rs`
+    //    - `filter` matching `doctree_path` (".doctree"), `qualified_name`, and `file`
+    //    - `OutlineFormat::Markdown` & `Rst` with >1 doctree root + orphans
+    //    - `.. outline::` with empty arg + no `:kind:`/`:format:` + `:language: python` + no trailing newline
+    assert!(
+        default_baseline_path(&OutlineRequest {
+            srcdir: Some(unbuilt.clone()),
+            ..Default::default()
+        })
+        .starts_with(&unbuilt)
+    );
+    assert!(
+        default_baseline_path(&OutlineRequest {
+            source_root: Some(tmp.path().to_path_buf()),
+            ..Default::default()
+        })
+        .starts_with(tmp.path())
+    );
+
+    let sub_ws = tmp.path().join("sub_ws");
+    fs::create_dir_all(sub_ws.join("pkg/.hidden")).unwrap();
+    fs::create_dir_all(sub_ws.join("pkg/_build")).unwrap();
+    fs::create_dir_all(sub_ws.join("pkg/target")).unwrap();
+    fs::create_dir_all(sub_ws.join("lake_sub/Lib")).unwrap();
+    fs::create_dir_all(sub_ws.join("lake_sub/extra")).unwrap();
+    fs::create_dir_all(sub_ws.join("rust_sub/src/sub")).unwrap();
+
+    fs::write(sub_ws.join("pkg/__init__.py"), "").unwrap();
+    fs::write(sub_ws.join("pkg/.hidden/x.py"), "def x(): pass\n").unwrap();
+    fs::write(sub_ws.join("pkg/_build/y.py"), "def y(): pass\n").unwrap();
+    fs::write(sub_ws.join("pkg/target/z.py"), "def z(): pass\n").unwrap();
+    let long_word = "W".repeat(130);
+    let long_params = (0..25).map(|i| format!("param_{i}")).collect::<Vec<_>>().join(", ");
+    fs::write(
+        sub_ws.join("top_module.py"),
+        format!(
+            "class M:\n    def __mangled(self):\n        pass\n\ndef long_single_token({long_word}):\n    pass\n\ndef multi_word_fn({long_params}):\n    pass\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        sub_ws.join("lake_sub/lakefile.toml"),
+        "name = \"lake_sub\"\n\n[[lean_lib]]\nname = \"Lib\"\nsrcDir = \"Lib\"\nroots = [\"Main\"]\n",
+    )
+    .unwrap();
+    fs::write(sub_ws.join("lake_sub/Lib/Main.lean"), "def mainVal : Nat := 1\n").unwrap();
+    fs::write(sub_ws.join("lake_sub/Lib/Other.lean"), "def otherVal : Nat := 2\n").unwrap();
+    fs::write(sub_ws.join("lake_sub/extra/Out.lean"), "def outVal : Nat := 3\n").unwrap();
+    fs::write(
+        sub_ws.join("rust_sub/Cargo.toml"),
+        "[package]\nname = \"rust_sub\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(sub_ws.join("rust_sub/src/sub/leaf.rs"), "pub fn leaf_fn() {}\n").unwrap();
+
+    let sub_rep = generate_outline(&OutlineRequest {
+        kind: OutlineKind::All,
+        source_root: Some(sub_ws.clone()),
+        filter: Some("top_module.py".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(sub_rep.autodoc.is_some());
+
+    let sub_unfiltered = generate_outline(&OutlineRequest {
+        kind: OutlineKind::All,
+        source_root: Some(sub_ws.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(!sub_unfiltered.autodoc.as_ref().unwrap().roots.is_empty());
+    let sub_tree_txt = format_outline(&sub_unfiltered, OutlineFormat::Tree).unwrap();
+    assert!(sub_tree_txt.contains("..."));
+
+    // Filter matching doctree_path (".doctree") and title.
+    let dt_by_path = generate_outline(&OutlineRequest {
+        kind: OutlineKind::Doctrees,
+        srcdir: Some(unbuilt.clone()),
+        filter: Some(".doctree".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(!dt_by_path.doctrees.unwrap().roots.is_empty());
+
+    // Multi-root doctrees + orphans in Markdown and Rst formats.
+    let multi_root = tmp.path().join("multi_root");
+    fs::create_dir_all(&multi_root).unwrap();
+    fs::write(
+        multi_root.join("conf.py"),
+        "project = 'Multi'\nroot_doc = 'missing'\n",
+    )
+    .unwrap();
+    fs::write(
+        multi_root.join("r1.rst"),
+        "R1\n==\n\n.. toctree::\n\n   c1\n",
+    )
+    .unwrap();
+    fs::write(multi_root.join("r2.rst"), "R2\n==\n").unwrap();
+    fs::write(multi_root.join("c1.rst"), "C1\n==\n").unwrap();
+    let multi_rep = generate_outline(&OutlineRequest {
+        kind: OutlineKind::Doctrees,
+        srcdir: Some(multi_root),
+        ..Default::default()
+    })
+    .unwrap();
+    let _ = format_outline(&multi_rep, OutlineFormat::Markdown).unwrap();
+    let _ = format_outline(&multi_rep, OutlineFormat::Rst).unwrap();
+
+    // `.. outline::` in subdir with empty arg, no :kind:/:format:, :language: python,
+    // :source: resolving via srcdir fallback, and no trailing newline.
+    let rel_src = tmp.path().join("rel_outline_src");
+    fs::create_dir_all(rel_src.join("sub")).unwrap();
+    fs::create_dir_all(rel_src.join("py_only")).unwrap();
+    fs::write(rel_src.join("conf.py"), "project = 'RelOut'\n").unwrap();
+    fs::write(rel_src.join("py_only/a.py"), "def a_fn(): pass\n").unwrap();
+    fs::write(
+        rel_src.join("index.rst"),
+        "Top\n===\n\n.. toctree::\n\n   sub/page\n",
+    )
+    .unwrap();
+    fs::write(
+        rel_src.join("sub/page.rst"),
+        "Sub\n===\n\n.. outline::\n   :source: py_only\n   :language: python",
+    )
+    .unwrap();
+    let mut rel_app = SphinxApp::new(
+        &rel_src,
+        tmp.path().join("rel_out"),
+        tmp.path().join("rel_dt"),
+        "html",
+        HashMap::new(),
+    )
+    .unwrap();
+    rel_app.build().unwrap();
+
+    // Live `BuildEnvironment` `.. outline:: lsp` fallback from `note_source_snapshot`:
+    let live_src = tmp.path().join("live_snap_src");
+    let live_dt = tmp.path().join("live_snap_dt");
+    let live_empty_ws = tmp.path().join("live_empty_ws");
+    fs::create_dir_all(&live_src).unwrap();
+    fs::create_dir_all(&live_dt).unwrap();
+    fs::create_dir_all(&live_empty_ws).unwrap();
+    fs::write(live_src.join("conf.py"), "project = 'LiveSnap'\n").unwrap();
+    let mut live_env = sphinxdocrs::environment::BuildEnvironment::new(
+        sphinxdocrs::config::SphinxConfig::new_defaults(),
+        sphinxdocrs::environment::EnvProject::new(&live_src, &[(".rst", "restructuredtext")]),
+        &live_src,
+        &live_dt,
+    );
+    let live_decl = sphinxdocrs::source_analysis::SourceDeclaration::new(
+        SourceLanguage::Rust,
+        "live-rust",
+        "demo::live_fn",
+        "::",
+        sphinxdocrs::source_analysis::DeclarationKind::Function,
+        Some("pub fn live_fn()".to_string()),
+        None,
+        "Live docs",
+        sphinxdocrs::source_analysis::Visibility::Public,
+        sphinxdocrs::source_analysis::SourceSpan::new(
+            "src/lib.rs",
+            sphinxdocrs::source_analysis::SourcePosition { byte: 0, line: 1, column: 1 },
+            Some(sphinxdocrs::source_analysis::SourcePosition { byte: 8, line: 1, column: 9 }),
+        ),
+    );
+    let live_snap = sphinxdocrs::source_analysis::AnalysisSnapshot::new(
+        SourceLanguage::Rust,
+        "live-rust",
+        "1.0.0",
+        &live_empty_ws,
+        "fp2",
+        vec![live_decl],
+        vec![],
+    );
+    live_env.note_source_snapshot("index", live_snap).unwrap();
+    let live_rep = sphinxdocrs::outline::generate_outline_with_env(
+        &OutlineRequest {
+            kind: OutlineKind::Lsp,
+            srcdir: Some(live_src),
+            doctreedir: Some(live_dt),
+            source_root: Some(live_empty_ws),
+            ..Default::default()
+        },
+        Some(&live_env),
+    )
+    .unwrap();
+    assert_eq!(live_rep.lsp.unwrap().backend, "persisted-snapshot");
 }
 
 #[cfg(all(feature = "lsp-source-analysis", unix))]
@@ -460,4 +1133,74 @@ fn outline_supports_live_lsp_server_trees_and_persisted_snapshot_fallback() {
             .as_deref()
             .is_some_and(|s| s.starts_with("reported-"))
     );
+
+    // Persisted `source_snapshots` fallback in `generate_outline` + `diff_outline_since_last_build`:
+    let snap_src = tmp.path().join("snap_src");
+    let snap_dt = tmp.path().join("snap_dt");
+    let empty_root = tmp.path().join("empty_ws");
+    fs::create_dir_all(&snap_src).unwrap();
+    fs::create_dir_all(&snap_dt).unwrap();
+    fs::create_dir_all(&empty_root).unwrap();
+    fs::write(snap_src.join("conf.py"), "project = 'Snap'\n").unwrap();
+    fs::write(snap_src.join("index.rst"), "Snap\n====\n").unwrap();
+
+    let mut snap_env = sphinxdocrs::environment::BuildEnvironment::new(
+        sphinxdocrs::config::SphinxConfig::new_defaults(),
+        sphinxdocrs::environment::EnvProject::new(&snap_src, &[(".rst", "restructuredtext")]),
+        &snap_src,
+        &snap_dt,
+    );
+    let decl = sphinxdocrs::source_analysis::SourceDeclaration::new(
+        SourceLanguage::Rust,
+        "persisted-rust-test",
+        "demo::saved_fn",
+        "::",
+        sphinxdocrs::source_analysis::DeclarationKind::Function,
+        Some("pub fn saved_fn()".to_string()),
+        None,
+        "Saved docs",
+        sphinxdocrs::source_analysis::Visibility::Public,
+        sphinxdocrs::source_analysis::SourceSpan::new(
+            "src/lib.rs",
+            sphinxdocrs::source_analysis::SourcePosition { byte: 0, line: 1, column: 1 },
+            Some(sphinxdocrs::source_analysis::SourcePosition { byte: 9, line: 1, column: 10 }),
+        ),
+    );
+    let snap = sphinxdocrs::source_analysis::AnalysisSnapshot::new(
+        SourceLanguage::Rust,
+        "persisted-rust-test",
+        "1.0.0",
+        &empty_root,
+        "fp1",
+        vec![decl],
+        vec![],
+    );
+    snap_env.note_source_snapshot("index", snap).unwrap();
+    snap_env.save_persisted().unwrap();
+
+    let fallback_rep = generate_outline(&OutlineRequest {
+        kind: OutlineKind::Lsp,
+        srcdir: Some(snap_src.clone()),
+        doctreedir: Some(snap_dt.clone()),
+        source_root: Some(empty_root.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    let fb_lsp = fallback_rep.lsp.as_ref().unwrap();
+    assert_eq!(fb_lsp.backend, "persisted-snapshot");
+    assert_eq!(fb_lsp.files[0].symbols[0].name, "saved_fn");
+
+    let snap_diff = sphinxdocrs::outline::diff_outline_since_last_build(
+        &OutlineRequest {
+            kind: OutlineKind::All,
+            srcdir: Some(snap_src),
+            doctreedir: Some(snap_dt),
+            source_root: Some(empty_root),
+            ..Default::default()
+        },
+        OutlineFormat::Tree,
+        None,
+    )
+    .unwrap();
+    assert!(snap_diff.baseline_source.ends_with("environment.json"));
 }

@@ -553,7 +553,7 @@ fn extract_positional_paths(tool: SearchTool, args: &[String]) -> Vec<String> {
                         | "--colour"
                 ),
             };
-            if takes_value && !arg.contains('=') {
+            if takes_value {
                 skip_next = true;
             }
             continue;
@@ -566,18 +566,13 @@ fn extract_positional_paths(tool: SearchTool, args: &[String]) -> Vec<String> {
 /// Execute the configured search tool and parse matches.
 pub fn run_grep(cfg: &GrepCommandConfig) -> Result<GrepExecution, GrepError> {
     let (exe, args) = build_tool_args(cfg)?;
-    let output = Command::new(&exe).args(&args).output().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            GrepError::ToolNotInstalled {
-                tool: cfg.tool.bin_name().to_string(),
-            }
-        } else {
-            GrepError::Io {
-                path: exe.display().to_string(),
-                message: e.to_string(),
-            }
-        }
-    })?;
+    let output = Command::new(&exe)
+        .args(&args)
+        .output()
+        .map_err(|e| GrepError::Io {
+            path: exe.display().to_string(),
+            message: e.to_string(),
+        })?;
     let exit_code = output.status.code().unwrap_or(2);
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();

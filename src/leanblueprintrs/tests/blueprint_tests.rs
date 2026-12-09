@@ -1399,12 +1399,15 @@ Plain env without label or optional arg.
     fs::write(fixture_out.join("style.css"), "body {}").unwrap();
     fs::write(fixture_out.join("app.js"), "console.log(1)").unwrap();
     fs::write(fixture_out.join("graph.svg"), "<svg/>").unwrap();
+    fs::write(fixture_out.join("notes.txt"), "hello").unwrap();
+    fs::write(fixture_out.join("script.py"), "print(1)").unwrap();
+    fs::write(fixture_out.join("Demo.lean"), "def x := 1").unwrap();
     fs::write(fixture_out.join("raw.bin"), b"abc").unwrap();
 
     let (tx, rx) = mpsc::channel();
     let serve_dir = fixture_out.clone();
     let handle = std::thread::spawn(move || {
-        serve_directory(&serve_dir, "127.0.0.1:0", Some(8), |addr| {
+        serve_directory(&serve_dir, "127.0.0.1:0", Some(11), |addr| {
             let _ = tx.send(addr);
         })
         .unwrap()
@@ -1425,6 +1428,9 @@ Plain env without label or optional arg.
     assert!(send_http("/style.css").contains("text/css"));
     assert!(send_http("/app.js").contains("application/javascript"));
     assert!(send_http("/graph.svg").contains("image/svg+xml"));
+    assert!(send_http("/notes.txt").contains("text/plain; charset=utf-8"));
+    assert!(send_http("/script.py").contains("text/plain; charset=utf-8"));
+    assert!(send_http("/Demo.lean").contains("text/plain; charset=utf-8"));
     assert!(send_http("/raw.bin").contains("application/octet-stream"));
     assert!(send_http("/../etc/passwd").contains("400 Bad Request"));
     assert!(send_http("/missing.html").contains("404 Not Found"));

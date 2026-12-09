@@ -390,12 +390,21 @@ where
 }
 
 fn content_type_for(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()) {
-        Some("html") => "text/html; charset=utf-8",
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("html" | "htm") => "text/html; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
-        Some("js") => "application/javascript; charset=utf-8",
+        Some("js" | "mjs") => "application/javascript; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         Some("svg") => "image/svg+xml",
+        Some(
+            "txt" | "py" | "lean" | "rs" | "tex" | "rst" | "md" | "toml" | "yaml" | "yml" | "sh"
+            | "c" | "h" | "cpp" | "hpp",
+        ) => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
 }

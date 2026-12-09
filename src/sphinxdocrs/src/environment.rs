@@ -955,6 +955,9 @@ impl BuildEnvironment {
                 "unknown source parser {parser:?} configured for {docname:?}"
             ))),
         }?;
+        if self.config.strip_signature_backslash() {
+            strip_signature_backslash_escapes(&mut tree);
+        }
         apply_module_section_ids(&mut tree, source);
         apply_python_object_ids(&mut tree, source);
         apply_js_object_ids(&mut tree, source);
@@ -1655,6 +1658,10 @@ impl BuildEnvironment {
         let highlighted_source = self.apply_highlight_language(source);
         let parse_source = highlighted_source.as_deref().unwrap_or(source);
         let tree = self.parse_source(docname, parse_source)?;
+        if self.config.strip_signature_backslash() {
+            self.domain_warnings
+                .extend(signature_expression_fallback_warnings(docname, &tree));
+        }
 
         let title = Self::document_title_from_tree(&tree)
             .unwrap_or_else(|| docname.rsplit('/').next().unwrap_or(docname).to_string());
@@ -6109,6 +6116,76 @@ fn apply_js_object_ids(tree: &mut Doctree, source: &str) {
         }
         next_object = object_index + 1;
     }
+}
+
+fn strip_signature_backslash_escapes(tree: &mut Doctree) {
+    for node_id in 0..tree.nodes_len() {
+        let NodeKind::ObjectDescription { sig_text, .. } = &mut tree.node_mut(node_id).kind else {
+            continue;
+        };
+        let mut stripped = String::with_capacity(sig_text.len());
+        let mut characters = sig_text.chars();
+        while let Some(character) = characters.next() {
+            if character == '\\' {
+                if let Some(escaped) = characters.next() {
+                    stripped.push(escaped);
+                } else {
+                    stripped.push(character);
+                }
+            } else {
+                stripped.push(character);
+            }
+        }
+        *sig_text = stripped;
+    }
+}
+
+fn signature_expression_fallback_warnings(docname: &str, tree: &Doctree) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for node_id in 0..tree.nodes_len() {
+        let NodeKind::ObjectDescription {
+            classes, sig_text, ..
+        } = &tree.node(node_id).kind
+        else {
+            continue;
+        };
+        if !classes
+            .split_whitespace()
+            .any(|class| matches!(class, "c" | "cpp"))
+            || !has_unterminated_signature_literal(sig_text)
+        {
+            continue;
+        }
+        let line = tree.node(node_id).line.unwrap_or(1);
+        warnings.push(format!(
+            "{docname}:{line}: WARNING: Parsing of expression failed. Using fallback parser."
+        ));
+    }
+    warnings
+}
+
+fn has_unterminated_signature_literal(signature: &str) -> bool {
+    let Some((_, declaration)) = signature.split_once(' ') else {
+        return false;
+    };
+    let Some((_, expression)) = declaration.split_once('=') else {
+        return false;
+    };
+    let (mut quote, mut escaped) = (None, false);
+    for character in expression.chars() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+        } else if matches!(character, '"' | '\'') {
+            quote = Some(character);
+        }
+    }
+    quote.is_some()
 }
 
 fn apply_c_family_object_ids(tree: &mut Doctree, source: &str) {

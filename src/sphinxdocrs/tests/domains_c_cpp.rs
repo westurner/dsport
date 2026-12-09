@@ -629,6 +629,32 @@ fn cpp_backslash_character_literal_fixture_registers_without_warning() {
 }
 
 #[test]
+fn cpp_strip_signature_backslash_fixture_reports_fallback_warning() {
+    let source = include_str!("../../sphinx/tests/roots/test-domain-cpp/backslash.rst");
+    let src = TempDir::new().unwrap();
+    let doctrees = TempDir::new().unwrap();
+    std::fs::write(src.path().join("backslash.rst"), source).unwrap();
+    let mut config = SphinxConfig::new_defaults();
+    config.set("strip_signature_backslash", ConfigVal::Bool(true));
+    let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+    let mut env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert_eq!(env.domain_warnings.len(), 1, "{:?}", env.domain_warnings);
+    assert!(
+        env.domain_warnings[0].contains("Parsing of expression failed. Using fallback parser."),
+        "{:?}",
+        env.domain_warnings
+    );
+    assert!(
+        env.cpp_domain
+            .objects
+            .contains_key(&("var".into(), "c".into()))
+    );
+}
+
+#[test]
 fn cpp_scope_and_enumerator_attributes_keep_xref_targets() {
     let source = "\
 .. cpp:class:: [[attr1]] [[attr2]] AttributedClass

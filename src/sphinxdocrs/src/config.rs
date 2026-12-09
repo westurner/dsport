@@ -1343,6 +1343,12 @@ impl SphinxConfig {
             "Max signature line length",
         );
         add(
+            "strip_signature_backslash",
+            Bool(false),
+            Env,
+            "Strip backslash escapes from object signatures",
+        );
+        add(
             "math_number_all",
             Bool(false),
             Env,
@@ -1961,6 +1967,14 @@ impl SphinxConfig {
         self.get("smartquotes")
             .and_then(|v| v.as_bool())
             .unwrap_or(true)
+    }
+
+    /// `strip_signature_backslash` — remove backslashes that escape
+    /// characters in object directive signatures.
+    pub fn strip_signature_backslash(&self) -> bool {
+        self.get("strip_signature_backslash")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
     }
 
     /// `rst_prolog` — text prepended to every RST source file.

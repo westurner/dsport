@@ -61,7 +61,7 @@ http-reqwest = ["dep:reqwest"]
 sqlite-error-db = ["dep:rusqlite"]
 
 # Default feature set.
-default = ["syntax-highlighting", "search-stemming"]
+default = ["syntax-highlighting", "search-stemming", "sandbox"]
 
 # Forward subprocess-only Tectonic CLI support without coupling to `src/tectonic`.
 tectonic_cli = ["docutilsrs/tectonic_cli", "leanblueprintrs/tectonic_cli"]
@@ -76,7 +76,11 @@ rust-source-analysis = ["dep:rustdoc-types"]
 lean-source-analysis = ["dep:arborium", "dep:arborium-lean"]
 # OS-native LSP descendant cleanup; Child::kill alone only targets the direct child.
 lsp-source-analysis = ["dep:libc", "dep:windows-sys"]
-source-sandbox = ["lsp-source-analysis", "dep:mxc-sdk", "dep:ai-sandbox"]
+# Optional OS-sandbox execution for external subprocesses (`sphinxgrep` grep/rg).
+grep-sandbox = ["dep:mxc-sdk", "dep:ai-sandbox"]
+source-sandbox = ["lsp-source-analysis", "grep-sandbox"]
+# Optional sandbox support for `sphinxgrep` and `sphinx-outline-rs` (on by default).
+sandbox = ["grep-sandbox", "source-sandbox"]
 rust = ["rust-source-analysis"]
 lean = ["lean-source-analysis"]
 

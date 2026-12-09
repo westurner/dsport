@@ -1236,6 +1236,121 @@ fn cli_sphinx_outline_rs_searches_searchtools_index_and_optional_docindex() {
     }
 }
 
+#[test]
+fn cli_sphinx_outline_rs_sandbox_is_on_by_default_and_configurable() {
+    use sphinxdocrs::outline::default_lsp_sandbox_mode;
+    use sphinxdocrs::source_docs::SourceSandboxMode;
+
+    let tmp = tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join("Demo.lean"), "def demo_val : Nat := 1\n").unwrap();
+    let fake_lsp = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h14/fake_lsp.py");
+    let bin = env!("CARGO_BIN_EXE_sphinx-outline-rs");
+
+    #[cfg(all(feature = "source-sandbox", any(target_os = "linux", target_os = "macos")))]
+    {
+        if !sphinxdocrs::source_docs::config::sandboxing_disabled_by_env() {
+            assert_eq!(default_lsp_sandbox_mode(), SourceSandboxMode::ProtectedLsp);
+        }
+
+        // Default `sphinx-outline-rs --lsp-server ...` (no --lsp-sandbox flag!) runs sandboxed via MXC.
+        let default_sb = Command::new(bin)
+            .arg(&ws)
+            .args([
+                "--kind",
+                "lsp",
+                "--language",
+                "lean",
+                "--lsp-server",
+                "python3",
+                "--lsp-arg",
+                &fake_lsp.to_string_lossy(),
+                "--lsp-arg",
+                "lean-progress",
+                "--lsp-read-only-root",
+                &fake_lsp.parent().unwrap().to_string_lossy(),
+                "--lsp-read-only-root",
+                "/usr",
+                "--lsp-sandbox-env",
+                "PATH=/usr/local/bin:/usr/bin:/bin",
+                "--lsp-sandbox-env",
+                "LANG=C",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            default_sb.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&default_sb.stderr)
+        );
+        let out_txt = String::from_utf8_lossy(&default_sb.stdout);
+        assert!(out_txt.contains("demo_val") || out_txt.contains("add_zero"), "{out_txt}");
+
+        // `--lsp-sandbox-engine ai-sandbox` also succeeds.
+        let ai_sb = Command::new(bin)
+            .arg(&ws)
+            .args([
+                "--kind",
+                "lsp",
+                "--language",
+                "lean",
+                "--lsp-sandbox-engine",
+                "ai-sandbox",
+                "--lsp-server",
+                "python3",
+                "--lsp-arg",
+                &fake_lsp.to_string_lossy(),
+                "--lsp-arg",
+                "lean-progress",
+                "--lsp-read-only-root",
+                &fake_lsp.parent().unwrap().to_string_lossy(),
+                "--lsp-read-only-root",
+                "/usr",
+                "--lsp-sandbox-env",
+                "PATH=/usr/local/bin:/usr/bin:/bin",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            ai_sb.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&ai_sb.stderr)
+        );
+    }
+
+    #[cfg(not(all(feature = "source-sandbox", any(target_os = "linux", target_os = "macos"))))]
+    {
+        assert_eq!(default_lsp_sandbox_mode(), SourceSandboxMode::Off);
+        let err_out = Command::new(bin)
+            .arg(&ws)
+            .args([
+                "--kind",
+                "lsp",
+                "--language",
+                "lean",
+                "--lsp-sandbox",
+                "protected-lsp",
+                "--lsp-server",
+                "python3",
+                "--lsp-arg",
+                &fake_lsp.to_string_lossy(),
+            ])
+            .output()
+            .unwrap();
+        assert!(!err_out.status.success());
+    }
+
+    // `--no-sandbox` disables sandboxing for both LSP and `rg` passthrough.
+    let no_sb_rg = Command::new(bin)
+        .args(["rg", "--no-sandbox", "demo_val"])
+        .arg(&ws)
+        .output()
+        .unwrap();
+    assert!(no_sb_rg.status.success());
+    assert!(String::from_utf8_lossy(&no_sb_rg.stdout).contains("Demo.lean"));
+}
+
 #[cfg(all(feature = "lsp-source-analysis", unix))]
 #[test]
 fn outline_supports_live_lsp_server_trees_and_persisted_snapshot_fallback() {

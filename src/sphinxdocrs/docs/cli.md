@@ -65,7 +65,7 @@ sphinx-outline-rs docindex [ARGS...]   # requires `--features docindex-search`
 | `--diff`, `--stat`, `--baseline <PATH>`, `--save-baseline` | Diff current outline against `.sphinxdocrs-outline.json` or `<doctreedir>/environment.json` |
 | `search <QUERY>` / `--search <QUERY>` | Search Sphinx `searchindex.js`/`searchindex.json` if present (supports `--index`, `--search-language`, `--limit`) |
 | `--docindex`, `--docindex-path <PATH>`, `--docindex-type <TYPE>` | Also search `_static/docindex.json` via `docindexrs` (feature-gated behind `docindex-search` / `docindexrs`) |
-| `--lsp-server`, `--lsp-arg`, `--lsp-sandbox`, `--lsp-timeout`, `--lsp-read-only-root`, `--lsp-sandbox-env` | Query a live external LSP server for `textDocument/documentSymbol` trees |
+| `--lsp-server`, `--lsp-arg`, `--lsp-sandbox`, `--no-sandbox`, `--lsp-sandbox-engine`, `--lsp-sandbox-containment`, `--lsp-timeout`, `--lsp-read-only-root`, `--lsp-sandbox-env` | Query a live external LSP server for `textDocument/documentSymbol` trees (defaults to `protected-lsp` via MXC when the default `sandbox` feature is enabled) |
 | `sg`, `rg`, `grep`, `searchindex`, `docindex` | Pass arguments directly to `sphinxgrep` (`docindex` requires `docindex-search`) |
 
 Sphinx directives: `.. outline::`, `.. sphinx-outline::`, and `.. graph-outline::`
@@ -85,6 +85,8 @@ sg {grep|ripgrep|rg|searchindex|docindex} [OPTIONS] [--] [TOOL_ARGS...]
 | --- | --- | --- |
 | `-c, --conf <PATH>` | auto-detect | Path to Sphinx `conf.py` (reads `exclude_patterns`, `html_static_path`, `html_downloads_path` / `downloads_path` / `download_dir`, `language`, `docindex_artifact_path`) |
 | `--srcdir <DIR>`, `--doctreedir <DIR>` | `.` / `conf.py` dir | Sphinx documentation source and doctree roots |
+| `--sandbox <auto|mxc|ai-sandbox|off>`, `--no-sandbox` | `auto` (on) | Run `grep`/`rg` inside an isolated sandbox (network denied, read-only paths, allowlisted env; disable with `--no-sandbox`, `SPHINXDOCRS_SANDBOXING=off`, or `--no-default-features`) |
+| `--sandbox-containment <process|bubblewrap|seatbelt>`, `--sandbox-read-only-root <PATH>`, `--sandbox-env <KEY=VALUE>`, `--sandbox-timeout <MS>` | `process` / `30000` | Configure sandbox containment, extra read-only paths, allowlisted environment entries, and timeout |
 | `--search-index`, `--index <PATH>`, `--language <LANG>`, `--limit <N>` | off / auto-detect | Search `searchindex.js` / `searchindex.json` if present (or via `searchindex` subcommand) |
 | `--docindex`, `--docindex-path <PATH>`, `--docindex-type <TYPE>` | off / auto-detect | Search `_static/docindex.json` via `docindexrs` (requires `--features docindex-search` / `docindexrs`) |
 | `--json` | off | Emit JSON matches on `searchindex` / `docindex` subcommands |
@@ -98,8 +100,9 @@ Sphinx directives: `.. sphinxgrep:: <pattern>` and `.. sg:: <pattern>` with
 `:tool:` (`grep`, `ripgrep`, `searchindex`, or feature-gated `docindex`),
 `:format: table|text` (or `:table:`), `:conf:`, `:path:`, `:search-index:`,
 `:index:`, `:doctrees:`, `:language:`, `:docindex:`, `:docindex-path:`,
-`:docindex-type:`, `:include-static:`, `:include-build:`, `:include-drafts:`,
-`:include-downloads:`, `:args:`, and `:limit:`.
+`:docindex-type:`, `:sandbox:`, `:no-sandbox:`, `:include-static:`,
+`:include-build:`, `:include-drafts:`, `:include-downloads:`, `:args:`, and
+`:limit:`.
 
 ## `sphinx-quickstart-rs`
 

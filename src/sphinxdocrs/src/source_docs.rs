@@ -1287,7 +1287,10 @@ pub mod apidoc {
     pub use crate::apidoc::settings::SourceMode;
 }
 
-pub use config::{SourceBuildSandboxMode, SourceDocsSettings, SourceSandboxMode};
+pub use config::{
+    MxcLspContainment, SourceBuildSandboxMode, SourceDocsSettings, SourceSandboxEngine,
+    SourceSandboxMode,
+};
 pub use model::{
     AnalysisDiagnostic, AnalysisError, AnalysisSnapshot, BackendPolicy, DeclarationKind,
     DiagnosticSeverity, SOURCE_ANALYSIS_SCHEMA_VERSION, SourceAnalysisRequest, SourceBackendKind,

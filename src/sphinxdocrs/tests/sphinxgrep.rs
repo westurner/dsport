@@ -904,7 +904,12 @@ fn sphinxgrep_searches_sphinx_searchtools_index_and_respects_docindex_feature_ga
             "idx_hits: {idx_hits:?}"
         );
         // Stemmed query (`customizing` -> `custom`) matches `customizable` in `widgets.rst`!
-        let stem_hits = search_searchtools_index(&idx_path, "customizing", "en", Some(5)).unwrap();
+        let query_word = if cfg!(feature = "search-stemming") {
+            "customizing"
+        } else {
+            "customizable"
+        };
+        let stem_hits = search_searchtools_index(&idx_path, query_word, "en", Some(5)).unwrap();
         assert!(
             stem_hits.iter().any(|h| h.docname == "widgets"),
             "stem_hits: {stem_hits:?}"
@@ -957,12 +962,17 @@ fn sphinxgrep_searches_sphinx_searchtools_index_and_respects_docindex_feature_ga
     );
 
     // `rg --search-index` finds stemmed searchindex hit even when literal `"customizing"` is not in `.rst`.
+    let rg_query = if cfg!(feature = "search-stemming") {
+        "customizing"
+    } else {
+        "customizable"
+    };
     let rg_with_idx = run_grep(&GrepCommandConfig {
         tool: SearchTool::Ripgrep,
         srcdir: Some(srcdir.clone()),
         doctreedir: Some(doctreedir.clone()),
         search_index: true,
-        passthrough_args: vec!["customizing".into()],
+        passthrough_args: vec![rg_query.into()],
         ..Default::default()
     })
     .unwrap();
@@ -983,7 +993,7 @@ fn sphinxgrep_searches_sphinx_searchtools_index_and_respects_docindex_feature_ga
     fs::write(
         dir_src.join("index.rst"),
         format!(
-            "DirIdx\n======\n\n.. sphinxgrep:: render_widget\n   :tool: searchindex\n   :table:\n   :index: {}\n   :language: en\n   :limit: 3\n\n.. sphinxgrep:: customizing\n   :search-index:\n   :index: {}\n",
+            "DirIdx\n======\n\n.. sphinxgrep:: render_widget\n   :tool: searchindex\n   :table:\n   :index: {}\n   :language: en\n   :limit: 3\n\n.. sphinxgrep:: {rg_query}\n   :search-index:\n   :index: {}\n",
             outdir.join("searchindex.js").display(),
             jsondir.join("searchindex.json").display(),
         ),
@@ -1105,5 +1115,175 @@ fn sphinxgrep_searches_sphinx_searchtools_index_and_respects_docindex_feature_ga
         .build()
         .unwrap_err();
         assert!(err.to_string().contains("docindex-search"), "{err}");
+    }
+}
+
+#[test]
+fn sphinxgrep_sandbox_is_on_by_default_and_configurable() {
+    use sphinxdocrs::grep::{
+        GrepSandboxContainment, GrepSandboxMode, run_cli_with_args,
+    };
+
+    assert_eq!(GrepCommandConfig::default().sandbox, GrepSandboxMode::Auto);
+    assert_eq!(
+        GrepSandboxMode::from_str_lossy("mxc"),
+        Some(GrepSandboxMode::Mxc)
+    );
+    assert_eq!(
+        GrepSandboxMode::from_str_lossy("ai-sandbox"),
+        Some(GrepSandboxMode::AiSandbox)
+    );
+    assert_eq!(
+        GrepSandboxMode::from_str_lossy("off"),
+        Some(GrepSandboxMode::Off)
+    );
+    assert_eq!(
+        GrepSandboxContainment::from_str_lossy("bubblewrap"),
+        Some(GrepSandboxContainment::Bubblewrap)
+    );
+
+    let tmp = tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("conf.py"), "project = 'SandboxGrep'\n").unwrap();
+    fs::write(docs.join("page.rst"), "SANDBOX_NEEDLE\n").unwrap();
+
+    // Unsandboxed explicit `--no-sandbox` / `--sandbox off` always works.
+    assert_eq!(
+        run_cli_with_args(&[
+            "sphinxgrep".into(),
+            "rg".into(),
+            "--no-sandbox".into(),
+            "--conf".into(),
+            docs.join("conf.py").to_string_lossy().into_owned(),
+            "SANDBOX_NEEDLE".into(),
+            docs.to_string_lossy().into_owned(),
+        ]),
+        std::process::ExitCode::SUCCESS
+    );
+
+    // Invalid `--sandbox-env` fails cleanly with exit 2.
+    assert_eq!(
+        run_cli_with_args(&[
+            "sphinxgrep".into(),
+            "rg".into(),
+            "--sandbox-env".into(),
+            "BAD_ENV".into(),
+            "SANDBOX_NEEDLE".into(),
+            docs.to_string_lossy().into_owned(),
+        ]),
+        std::process::ExitCode::from(2)
+    );
+
+    // Directive `:sandbox: off`, `:no-sandbox:`, and invalid `:sandbox: invalid`.
+    let dir_src = tmp.path().join("dir_sb_src");
+    fs::create_dir_all(&dir_src).unwrap();
+    fs::write(dir_src.join("conf.py"), "project = 'DirSb'\n").unwrap();
+    fs::write(dir_src.join("hit.txt"), "DIRECTIVE_SB_HIT\n").unwrap();
+    fs::write(
+        dir_src.join("index.rst"),
+        "DirSb\n=====\n\n.. sphinxgrep:: DIRECTIVE_SB_HIT\n   :sandbox: off\n   :path: hit.txt\n\n.. sphinxgrep:: DIRECTIVE_SB_HIT\n   :no-sandbox:\n   :path: hit.txt\n",
+    )
+    .unwrap();
+    let dir_out = tmp.path().join("dir_sb_out");
+    SphinxApp::new(
+        &dir_src,
+        &dir_out,
+        tmp.path().join("dir_sb_dt"),
+        "html",
+        HashMap::new(),
+    )
+    .unwrap()
+    .build()
+    .unwrap();
+    assert!(
+        fs::read_to_string(dir_out.join("index.html"))
+            .unwrap()
+            .contains("DIRECTIVE_SB_HIT")
+    );
+
+    let bad_sb_src = tmp.path().join("bad_sb_src");
+    fs::create_dir_all(&bad_sb_src).unwrap();
+    fs::write(bad_sb_src.join("conf.py"), "project = 'BadSb'\n").unwrap();
+    fs::write(
+        bad_sb_src.join("index.rst"),
+        ".. sphinxgrep:: x\n   :sandbox: unknown_sb\n",
+    )
+    .unwrap();
+    assert!(
+        SphinxApp::new(
+            &bad_sb_src,
+            tmp.path().join("bad_sb_out"),
+            tmp.path().join("bad_sb_dt"),
+            "html",
+            HashMap::new(),
+        )
+        .unwrap()
+        .build()
+        .is_err()
+    );
+
+    #[cfg(all(feature = "grep-sandbox", any(target_os = "linux", target_os = "macos")))]
+    {
+        for mode in [GrepSandboxMode::Auto, GrepSandboxMode::Mxc, GrepSandboxMode::AiSandbox] {
+            let res = run_grep(&GrepCommandConfig {
+                tool: SearchTool::Ripgrep,
+                conf: Some(docs.join("conf.py")),
+                sandbox: mode,
+                sandbox_environment: vec![("ALLOWLIST_TEST".into(), "1".into())],
+                passthrough_args: vec![
+                    "SANDBOX_NEEDLE".into(),
+                    docs.to_string_lossy().into_owned(),
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(res.exit_code, 0, "mode={mode:?}");
+            assert_eq!(res.matches.len(), 1);
+        }
+
+        // CLI `--sandbox ai-sandbox` and `--sandbox-read-only-root /nonexistent` error.
+        assert_eq!(
+            run_cli_with_args(&[
+                "sphinxgrep".into(),
+                "grep".into(),
+                "--sandbox".into(),
+                "ai-sandbox".into(),
+                "--conf".into(),
+                docs.join("conf.py").to_string_lossy().into_owned(),
+                "SANDBOX_NEEDLE".into(),
+                docs.to_string_lossy().into_owned(),
+            ]),
+            std::process::ExitCode::SUCCESS
+        );
+        assert_eq!(
+            run_cli_with_args(&[
+                "sphinxgrep".into(),
+                "rg".into(),
+                "--sandbox-read-only-root".into(),
+                tmp.path().join("missing_ro_root").to_string_lossy().into_owned(),
+                "SANDBOX_NEEDLE".into(),
+                docs.to_string_lossy().into_owned(),
+            ]),
+            std::process::ExitCode::from(2)
+        );
+    }
+
+    #[cfg(not(all(feature = "grep-sandbox", any(target_os = "linux", target_os = "macos"))))]
+    {
+        for mode in [GrepSandboxMode::Mxc, GrepSandboxMode::AiSandbox] {
+            let err = run_grep(&GrepCommandConfig {
+                tool: SearchTool::Ripgrep,
+                conf: Some(docs.join("conf.py")),
+                sandbox: mode,
+                passthrough_args: vec![
+                    "SANDBOX_NEEDLE".into(),
+                    docs.to_string_lossy().into_owned(),
+                ],
+                ..Default::default()
+            })
+            .unwrap_err();
+            assert!(matches!(err, GrepError::Sandbox(_)), "{err}");
+        }
     }
 }

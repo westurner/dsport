@@ -8,12 +8,14 @@ use std::process::ExitCode;
 use clap::{Parser, ValueEnum};
 use sphinxdocrs::outline::{
     OutlineFormat, OutlineKind, OutlineRequest, OutlineSearchRequest, default_baseline_path,
-    diff_outline_since_last_build, format_outline, format_outline_search, generate_outline,
-    save_outline_baseline, search_outline_indexes, write_outline_report,
-    write_outline_search_report,
+    default_lsp_sandbox_mode, diff_outline_since_last_build, format_outline,
+    format_outline_search, generate_outline, save_outline_baseline, search_outline_indexes,
+    write_outline_report, write_outline_search_report,
 };
 use sphinxdocrs::source_analysis::SourceLanguage;
-use sphinxdocrs::source_docs::config::SourceSandboxMode;
+use sphinxdocrs::source_docs::config::{
+    MxcLspContainment, SourceSandboxEngine, SourceSandboxMode,
+};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum CliKind {
@@ -68,12 +70,21 @@ enum CliLanguage {
     Lean,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum, Default)]
+#[derive(Debug, Clone, Copy, ValueEnum)]
 enum CliSandbox {
-    #[default]
     Off,
     TrustedLocal,
     ProtectedLsp,
+}
+
+impl Default for CliSandbox {
+    fn default() -> Self {
+        match default_lsp_sandbox_mode() {
+            SourceSandboxMode::Off => Self::Off,
+            SourceSandboxMode::TrustedLocal => Self::TrustedLocal,
+            SourceSandboxMode::ProtectedLsp => Self::ProtectedLsp,
+        }
+    }
 }
 
 impl From<CliSandbox> for SourceSandboxMode {
@@ -82,6 +93,41 @@ impl From<CliSandbox> for SourceSandboxMode {
             CliSandbox::Off => Self::Off,
             CliSandbox::TrustedLocal => Self::TrustedLocal,
             CliSandbox::ProtectedLsp => Self::ProtectedLsp,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, Default)]
+enum CliSandboxEngine {
+    #[default]
+    Mxc,
+    #[value(alias = "ai_sandbox")]
+    AiSandbox,
+}
+
+impl From<CliSandboxEngine> for SourceSandboxEngine {
+    fn from(value: CliSandboxEngine) -> Self {
+        match value {
+            CliSandboxEngine::Mxc => Self::Mxc,
+            CliSandboxEngine::AiSandbox => Self::AiSandbox,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, Default)]
+enum CliSandboxContainment {
+    #[default]
+    Process,
+    Bubblewrap,
+    Seatbelt,
+}
+
+impl From<CliSandboxContainment> for MxcLspContainment {
+    fn from(value: CliSandboxContainment) -> Self {
+        match value {
+            CliSandboxContainment::Process => Self::Process,
+            CliSandboxContainment::Bubblewrap => Self::Bubblewrap,
+            CliSandboxContainment::Seatbelt => Self::Seatbelt,
         }
     }
 }
@@ -174,9 +220,18 @@ struct Args {
     /// Literal argument token passed to --lsp-server; repeat as needed.
     #[arg(long = "lsp-arg", action = clap::ArgAction::Append)]
     lsp_args: Vec<String>,
-    /// Sandbox mode for --lsp-server.
-    #[arg(long = "lsp-sandbox", value_enum, default_value_t = CliSandbox::Off)]
+    /// Sandbox mode for --lsp-server (defaults to protected-lsp when `source-sandbox` is enabled).
+    #[arg(long = "lsp-sandbox", value_enum, default_value_t = CliSandbox::default(), conflicts_with = "no_sandbox")]
     lsp_sandbox: CliSandbox,
+    /// Disable sandboxing for --lsp-server.
+    #[arg(long = "no-sandbox")]
+    no_sandbox: bool,
+    /// Sandbox engine for protected-lsp (`mxc` or `ai-sandbox`).
+    #[arg(long = "lsp-sandbox-engine", value_enum, default_value_t = CliSandboxEngine::Mxc)]
+    lsp_sandbox_engine: CliSandboxEngine,
+    /// Sandbox containment backend for protected-lsp (`process`, `bubblewrap`, or `seatbelt`).
+    #[arg(long = "lsp-sandbox-containment", value_enum, default_value_t = CliSandboxContainment::Process)]
+    lsp_sandbox_containment: CliSandboxContainment,
     /// Timeout in milliseconds for --lsp-server requests.
     #[arg(long = "lsp-timeout", default_value_t = 30_000)]
     lsp_timeout: u64,
@@ -364,7 +419,13 @@ fn run(args: Args) -> Result<(), String> {
         include_private: args.include_private,
         filter: args.filter,
         lsp_server,
-        lsp_sandbox: args.lsp_sandbox.into(),
+        lsp_sandbox: if args.no_sandbox {
+            SourceSandboxMode::Off
+        } else {
+            args.lsp_sandbox.into()
+        },
+        lsp_sandbox_engine: args.lsp_sandbox_engine.into(),
+        lsp_sandbox_containment: args.lsp_sandbox_containment.into(),
         lsp_timeout_ms: args.lsp_timeout,
         lsp_read_only_roots: args.lsp_read_only_roots,
         lsp_sandbox_environment,

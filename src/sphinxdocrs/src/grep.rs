@@ -14,6 +14,7 @@ use crate::config::{SphinxConfig, raw_config_from_conf_py};
 pub enum GrepError {
     ToolNotInstalled { tool: String },
     Io { path: String, message: String },
+    Sandbox(String),
     Message(String),
 }
 
@@ -24,12 +25,60 @@ impl fmt::Display for GrepError {
                 write!(f, "required search tool '{tool}' is not installed or not in PATH")
             }
             GrepError::Io { path, message } => write!(f, "{path}: {message}"),
+            GrepError::Sandbox(msg) => write!(f, "sandbox error: {msg}"),
             GrepError::Message(msg) => f.write_str(msg),
         }
     }
 }
 
 impl std::error::Error for GrepError {}
+
+/// Sandbox mode for external `grep` / `ripgrep` subprocesses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GrepSandboxMode {
+    /// Use the MXC sandbox when compiled with `grep-sandbox` on Linux/macOS
+    /// (and `SPHINXDOCRS_SANDBOXING` is not `off`); otherwise run directly.
+    #[default]
+    Auto,
+    /// Require the MXC sandbox (`mxc-sdk`) unless `SPHINXDOCRS_SANDBOXING=off`.
+    Mxc,
+    /// Require the AI-Sandbox (`ai-sandbox`) backend unless `SPHINXDOCRS_SANDBOXING=off`.
+    AiSandbox,
+    /// Disable sandboxing and run `grep` / `ripgrep` directly.
+    Off,
+}
+
+impl GrepSandboxMode {
+    pub fn from_str_lossy(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "mxc" | "protected" => Some(Self::Mxc),
+            "ai-sandbox" | "aisandbox" | "ai_sandbox" => Some(Self::AiSandbox),
+            "off" | "none" | "disabled" | "false" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
+/// Containment backend for sandboxed `sphinxgrep` subprocesses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GrepSandboxContainment {
+    #[default]
+    Process,
+    Bubblewrap,
+    Seatbelt,
+}
+
+impl GrepSandboxContainment {
+    pub fn from_str_lossy(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "process" => Some(Self::Process),
+            "bubblewrap" | "bwrap" => Some(Self::Bubblewrap),
+            "seatbelt" => Some(Self::Seatbelt),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchTool {
@@ -121,6 +170,16 @@ pub struct GrepCommandConfig {
     /// Optional DocIndex document type filter.
     #[cfg(feature = "docindex-search")]
     pub docindex_type: Option<String>,
+    /// Sandbox mode (`Auto` = enabled by default when compiled with `grep-sandbox`).
+    pub sandbox: GrepSandboxMode,
+    /// Containment backend used when sandboxed.
+    pub sandbox_containment: GrepSandboxContainment,
+    /// Timeout in milliseconds for sandboxed execution.
+    pub sandbox_timeout_ms: u32,
+    /// Additional read-only roots granted inside the sandbox.
+    pub sandbox_read_only_roots: Vec<PathBuf>,
+    /// Extra environment variables allowlisted into the sandbox (`KEY=VALUE`).
+    pub sandbox_environment: Vec<(String, String)>,
 }
 
 impl Default for GrepCommandConfig {
@@ -147,6 +206,11 @@ impl Default for GrepCommandConfig {
             docindex_path: None,
             #[cfg(feature = "docindex-search")]
             docindex_type: None,
+            sandbox: GrepSandboxMode::Auto,
+            sandbox_containment: GrepSandboxContainment::Process,
+            sandbox_timeout_ms: 30_000,
+            sandbox_read_only_roots: Vec::new(),
+            sandbox_environment: Vec::new(),
         }
     }
 }
@@ -836,21 +900,18 @@ pub fn run_grep(cfg: &GrepCommandConfig) -> Result<GrepExecution, GrepError> {
     }
 
     let (exe, args) = build_tool_args(cfg)?;
-    let output = Command::new(&exe)
-        .args(&args)
-        .output()
-        .map_err(|e| GrepError::Io {
+    if !is_executable_file(&exe) {
+        return Err(GrepError::Io {
             path: exe.display().to_string(),
-            message: e.to_string(),
-        })?;
-    let mut exit_code = output.status.code().unwrap_or(2);
-    let mut stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+            message: "permission denied (not executable)".to_string(),
+        });
+    }
+    let ctx = load_conf_context(cfg)?;
+    let (mut exit_code, mut stdout, mut stderr) = execute_tool_with_sandbox(cfg, &ctx, &exe, &args)?;
     let mut matches = parse_grep_output(&stdout);
 
     let searchindex_requested = cfg.search_index || cfg.index_path.is_some();
     if exit_code <= 1 && (searchindex_requested || docindex_requested) {
-        let ctx = load_conf_context(cfg)?;
         let query = extract_search_query(cfg.tool, &cfg.passthrough_args);
         let (idx_matches, idx_stdout, idx_stderr, _found) = run_index_queries(
             cfg,
@@ -882,6 +943,344 @@ pub fn run_grep(cfg: &GrepCommandConfig) -> Result<GrepExecution, GrepError> {
         stderr,
         matches,
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveGrepSandbox {
+    Mxc,
+    AiSandbox,
+}
+
+fn resolve_active_sandbox(mode: GrepSandboxMode) -> Result<Option<ActiveGrepSandbox>, GrepError> {
+    if crate::source_docs::config::sandboxing_disabled_by_env() {
+        return Ok(None);
+    }
+    match mode {
+        GrepSandboxMode::Off => Ok(None),
+        GrepSandboxMode::Auto => {
+            if cfg!(all(
+                feature = "grep-sandbox",
+                any(target_os = "linux", target_os = "macos")
+            )) {
+                Ok(Some(ActiveGrepSandbox::Mxc))
+            } else {
+                Ok(None)
+            }
+        }
+        GrepSandboxMode::Mxc => {
+            if cfg!(all(
+                feature = "grep-sandbox",
+                any(target_os = "linux", target_os = "macos")
+            )) {
+                Ok(Some(ActiveGrepSandbox::Mxc))
+            } else {
+                Err(GrepError::Sandbox(
+                    "sphinxgrep MXC sandbox requires the optional `grep-sandbox` / `sandbox` feature on Linux or macOS"
+                        .to_string(),
+                ))
+            }
+        }
+        GrepSandboxMode::AiSandbox => {
+            if cfg!(all(
+                feature = "grep-sandbox",
+                any(target_os = "linux", target_os = "macos")
+            )) {
+                Ok(Some(ActiveGrepSandbox::AiSandbox))
+            } else {
+                Err(GrepError::Sandbox(
+                    "sphinxgrep ai-sandbox requires the optional `grep-sandbox` / `sandbox` feature on Linux or macOS"
+                        .to_string(),
+                ))
+            }
+        }
+    }
+}
+
+fn execute_tool_with_sandbox(
+    cfg: &GrepCommandConfig,
+    ctx: &ConfContext,
+    exe: &Path,
+    args: &[String],
+) -> Result<(i32, String, String), GrepError> {
+    let Some(engine) = resolve_active_sandbox(cfg.sandbox)? else {
+        let output = Command::new(exe).args(args).output().map_err(|e| GrepError::Io {
+            path: exe.display().to_string(),
+            message: e.to_string(),
+        })?;
+        return Ok((
+            output.status.code().unwrap_or(2),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
+    };
+
+    #[cfg(all(
+        feature = "grep-sandbox",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    {
+        run_sandboxed_unix(cfg, ctx, exe, args, engine)
+    }
+    #[cfg(not(all(
+        feature = "grep-sandbox",
+        any(target_os = "linux", target_os = "macos")
+    )))]
+    {
+        let _ = (ctx, engine);
+        unreachable!("resolve_active_sandbox checked feature and target_os")
+    }
+}
+
+#[cfg(all(
+    feature = "grep-sandbox",
+    any(target_os = "linux", target_os = "macos")
+))]
+fn collect_sandbox_readonly_paths(
+    cfg: &GrepCommandConfig,
+    ctx: &ConfContext,
+    exe: &Path,
+) -> Result<(PathBuf, Vec<PathBuf>), GrepError> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| ctx.srcdir.clone());
+    let cwd_canon = cwd.canonicalize().unwrap_or(cwd);
+
+    let mut roots = vec![cwd_canon.clone()];
+    if ctx.srcdir.exists()
+        && let Ok(c) = ctx.srcdir.canonicalize()
+    {
+        roots.push(c);
+    }
+    if let Some(conf_dir) = ctx.conf_path.as_ref().and_then(|p| p.parent())
+        && conf_dir.exists()
+        && let Ok(c) = conf_dir.canonicalize()
+    {
+        roots.push(c);
+    }
+    if let Some(exe_dir) = exe.parent()
+        && exe_dir.exists()
+        && let Ok(c) = exe_dir.canonicalize()
+    {
+        roots.push(c);
+    }
+    for pos in extract_positional_paths(cfg.tool, &cfg.passthrough_args) {
+        let p = Path::new(&pos);
+        if p.exists()
+            && let Ok(c) = p.canonicalize()
+        {
+            roots.push(c);
+        } else if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty() && d.exists())
+            && let Ok(c) = parent.canonicalize()
+        {
+            roots.push(c);
+        }
+    }
+    for explicit in &cfg.sandbox_read_only_roots {
+        if explicit.as_os_str().is_empty() || !explicit.exists() {
+            return Err(GrepError::Sandbox(format!(
+                "sandbox read-only root does not exist: {}",
+                explicit.display()
+            )));
+        }
+        let c = explicit.canonicalize().map_err(|e| {
+            GrepError::Sandbox(format!(
+                "failed to canonicalize sandbox read-only root {}: {e}",
+                explicit.display()
+            ))
+        })?;
+        roots.push(c);
+    }
+    roots.sort();
+    roots.dedup();
+    Ok((cwd_canon, roots))
+}
+
+#[cfg(all(
+    feature = "grep-sandbox",
+    any(target_os = "linux", target_os = "macos")
+))]
+fn collect_sandbox_environment(
+    cfg: &GrepCommandConfig,
+) -> Result<std::collections::BTreeMap<String, String>, GrepError> {
+    let mut env = std::collections::BTreeMap::new();
+    for key in ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM"] {
+        if let Ok(val) = std::env::var(key) {
+            env.insert(key.to_string(), val);
+        }
+    }
+    for (k, v) in &cfg.sandbox_environment {
+        if k.is_empty() || k.contains('=') {
+            return Err(GrepError::Sandbox(format!(
+                "invalid sandbox environment key {k:?}"
+            )));
+        }
+        env.insert(k.clone(), v.clone());
+    }
+    Ok(env)
+}
+
+#[cfg(all(
+    feature = "grep-sandbox",
+    any(target_os = "linux", target_os = "macos")
+))]
+fn run_sandboxed_unix(
+    cfg: &GrepCommandConfig,
+    ctx: &ConfContext,
+    exe: &Path,
+    args: &[String],
+    engine: ActiveGrepSandbox,
+) -> Result<(i32, String, String), GrepError> {
+    let (cwd, readonly_paths) = collect_sandbox_readonly_paths(cfg, ctx, exe)?;
+    let child_env = collect_sandbox_environment(cfg)?;
+    let timeout_ms = cfg.sandbox_timeout_ms.clamp(1, 5 * 60 * 1000);
+
+    match engine {
+        ActiveGrepSandbox::Mxc => {
+            use mxc_sdk::v1::policy::{
+                FilesystemPolicy, NetworkEgressPolicy, NetworkIngressPolicy, NetworkPolicy,
+            };
+            use mxc_sdk::v1::{Containment, NetworkAction, ProcfsPolicy, RunOptions, UiPolicy};
+
+            let containment = match cfg.sandbox_containment {
+                GrepSandboxContainment::Process => Containment::Process,
+                GrepSandboxContainment::Bubblewrap if cfg!(target_os = "linux") => {
+                    Containment::Bubblewrap
+                }
+                GrepSandboxContainment::Seatbelt if cfg!(target_os = "macos") => {
+                    Containment::Seatbelt(Default::default())
+                }
+                GrepSandboxContainment::Bubblewrap => {
+                    return Err(GrepError::Sandbox(
+                        "bubblewrap containment is only available on Linux".to_string(),
+                    ));
+                }
+                GrepSandboxContainment::Seatbelt => {
+                    return Err(GrepError::Sandbox(
+                        "seatbelt containment is only available on macOS".to_string(),
+                    ));
+                }
+            };
+            let backend = match cfg.sandbox_containment {
+                GrepSandboxContainment::Process if cfg!(target_os = "linux") => {
+                    mxc_sdk::mxc_common::models::ContainmentBackend::Bubblewrap
+                }
+                GrepSandboxContainment::Process => {
+                    mxc_sdk::mxc_common::models::ContainmentBackend::Seatbelt
+                }
+                GrepSandboxContainment::Bubblewrap => {
+                    mxc_sdk::mxc_common::models::ContainmentBackend::Bubblewrap
+                }
+                GrepSandboxContainment::Seatbelt => {
+                    mxc_sdk::mxc_common::models::ContainmentBackend::Seatbelt
+                }
+            };
+            let argv = std::iter::once(exe.to_string_lossy().into_owned())
+                .chain(args.iter().cloned())
+                .collect::<Vec<_>>();
+            let command = mxc_sdk::mxc_common::cmdline::cmdline_from_argv_for_context(
+                &argv,
+                mxc_sdk::mxc_common::cmdline::CommandLineContext::for_backend(&backend),
+            )
+            .map_err(|e| GrepError::Sandbox(e.to_string()))?;
+
+            let request = mxc_sdk::v1::ContainerRequest {
+                command,
+                containment,
+                filesystem: Some(FilesystemPolicy {
+                    readwrite_paths: Vec::new(),
+                    readonly_paths: readonly_paths
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect(),
+                    denied_paths: Vec::new(),
+                    clear_policy_on_exit: Some(true),
+                }),
+                network: Some(NetworkPolicy {
+                    egress: Some(NetworkEgressPolicy {
+                        default: Some(NetworkAction::Deny),
+                        ..Default::default()
+                    }),
+                    ingress: Some(NetworkIngressPolicy {
+                        default: Some(NetworkAction::Deny),
+                        host_loopback: Some(NetworkAction::Deny),
+                    }),
+                    runtime_config: None,
+                }),
+                ui: Some(UiPolicy::default()),
+                timeout_ms: Some(timeout_ms),
+                working_directory: Some(cwd.to_string_lossy().into_owned()),
+                environment: Some(child_env.into_iter().collect()),
+                inherit_default_environment: Some(false),
+                ..mxc_sdk::v1::ContainerRequest::new(String::new())
+            };
+            let res = mxc_sdk::v1::run_with_procfs_policy(
+                request,
+                ProcfsPolicy::Omit,
+                RunOptions::default(),
+            )
+            .map_err(|e| GrepError::Sandbox(e.to_string()))?;
+            let exit_code = match res.outcome {
+                mxc_sdk::v1::WaitResult::Exited(code) => code,
+                mxc_sdk::v1::WaitResult::TimedOut => {
+                    return Err(GrepError::Sandbox(
+                        "sandboxed search command timed out".to_string(),
+                    ));
+                }
+            };
+            Ok((
+                exit_code,
+                String::from_utf8_lossy(&res.stdout).into_owned(),
+                String::from_utf8_lossy(&res.stderr).into_owned(),
+            ))
+        }
+        ActiveGrepSandbox::AiSandbox => {
+            let containment = match cfg.sandbox_containment {
+                GrepSandboxContainment::Process => "process",
+                GrepSandboxContainment::Bubblewrap => "bubblewrap",
+                GrepSandboxContainment::Seatbelt => "seatbelt",
+            };
+            let policy_json = serde_json::json!({
+                "containment": containment,
+                "filesystem": {
+                    "mount_procfs": false,
+                    "readonly_paths": readonly_paths
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect::<Vec<_>>(),
+                    "readwrite_paths": [],
+                    "denied_paths": [],
+                },
+                "network": {
+                    "egress": { "default": "deny" },
+                    "ingress": { "default": "deny", "host_loopback": "deny" },
+                },
+                "timeout_ms": timeout_ms,
+            })
+            .to_string();
+            let command = ai_sandbox::SandboxCommand {
+                program: exe.as_os_str().to_os_string(),
+                args: args.to_vec(),
+                cwd,
+                env: child_env.into_iter().collect(),
+            };
+            let req = ai_sandbox::SandboxManager::new()
+                .create_exec_request_from_mxc_json(command, &policy_json)
+                .map_err(|e| GrepError::Sandbox(e.to_string()))?;
+            let mut child = req
+                .spawn_with_stdio_in_process_group()
+                .map_err(|e| GrepError::Sandbox(e.to_string()))?;
+            drop(child.stdin.take());
+            let output = child
+                .wait_with_output()
+                .map_err(|e| GrepError::Io {
+                    path: exe.display().to_string(),
+                    message: e.to_string(),
+                })?;
+            Ok((
+                output.status.code().unwrap_or(2),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ))
+        }
+    }
 }
 
 pub fn parse_grep_output(stdout: &str) -> Vec<GrepMatch> {
@@ -1188,6 +1587,24 @@ struct ToolArgs {
     /// Exclude _downloads (and conf.py downloads path) directories (default).
     #[arg(long = "exclude-downloads")]
     exclude_downloads: bool,
+    /// Sandbox mode for external grep/ripgrep execution (auto = on by default via MXC).
+    #[arg(long = "sandbox", value_enum, default_value_t = CliGrepSandbox::Auto, conflicts_with = "no_sandbox")]
+    sandbox: CliGrepSandbox,
+    /// Disable sandboxing for external grep/ripgrep execution.
+    #[arg(long = "no-sandbox")]
+    no_sandbox: bool,
+    /// Sandbox containment backend (`process`, `bubblewrap`, or `seatbelt`).
+    #[arg(long = "sandbox-containment", value_enum, default_value_t = CliGrepContainment::Process)]
+    sandbox_containment: CliGrepContainment,
+    /// Timeout in milliseconds for sandboxed execution.
+    #[arg(long = "sandbox-timeout", default_value_t = 30_000)]
+    sandbox_timeout: u32,
+    /// Additional read-only root allowed inside the sandbox; repeatable.
+    #[arg(long = "sandbox-read-only-root", action = clap::ArgAction::Append)]
+    sandbox_read_only_roots: Vec<PathBuf>,
+    /// Extra environment variable allowlisted into the sandbox (`KEY=VALUE`); repeatable.
+    #[arg(long = "sandbox-env", action = clap::ArgAction::Append)]
+    sandbox_env: Vec<String>,
     /// Save a `.. sphinxgrep::` directive block with table header + N rows + continuation row to FILE.
     #[arg(long = "save", value_name = "RST_FILE")]
     save: Option<PathBuf>,
@@ -1289,6 +1706,45 @@ struct DocIndexArgs {
     query: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum, Default)]
+enum CliGrepSandbox {
+    #[default]
+    Auto,
+    Mxc,
+    #[value(alias = "ai_sandbox")]
+    AiSandbox,
+    Off,
+}
+
+impl From<CliGrepSandbox> for GrepSandboxMode {
+    fn from(value: CliGrepSandbox) -> Self {
+        match value {
+            CliGrepSandbox::Auto => Self::Auto,
+            CliGrepSandbox::Mxc => Self::Mxc,
+            CliGrepSandbox::AiSandbox => Self::AiSandbox,
+            CliGrepSandbox::Off => Self::Off,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum, Default)]
+enum CliGrepContainment {
+    #[default]
+    Process,
+    Bubblewrap,
+    Seatbelt,
+}
+
+impl From<CliGrepContainment> for GrepSandboxContainment {
+    fn from(value: CliGrepContainment) -> Self {
+        match value {
+            CliGrepContainment::Process => Self::Process,
+            CliGrepContainment::Bubblewrap => Self::Bubblewrap,
+            CliGrepContainment::Seatbelt => Self::Seatbelt,
+        }
+    }
+}
+
 pub fn run_cli_from_env() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
     run_cli_with_args(&argv)
@@ -1323,6 +1779,14 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
         cfg,
     ) = match cli.command {
         CliSubcommand::Grep(a) => {
+            let mut sandbox_env = Vec::new();
+            for entry in &a.sandbox_env {
+                let Some((k, v)) = entry.split_once('=') else {
+                    eprintln!("sphinxgrep: invalid --sandbox-env {entry:?}; expected KEY=VALUE");
+                    return ExitCode::from(2);
+                };
+                sandbox_env.push((k.to_string(), v.to_string()));
+            }
             let save_mode = a.save.is_some();
             let cfg = GrepCommandConfig {
                 tool: SearchTool::Grep,
@@ -1346,6 +1810,15 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
                 docindex_path: a.docindex_path.clone(),
                 #[cfg(feature = "docindex-search")]
                 docindex_type: a.docindex_type.clone(),
+                sandbox: if a.no_sandbox {
+                    GrepSandboxMode::Off
+                } else {
+                    a.sandbox.into()
+                },
+                sandbox_containment: a.sandbox_containment.into(),
+                sandbox_timeout_ms: a.sandbox_timeout,
+                sandbox_read_only_roots: a.sandbox_read_only_roots.clone(),
+                sandbox_environment: sandbox_env,
             };
             (
                 SearchTool::Grep,
@@ -1360,6 +1833,14 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
             )
         }
         CliSubcommand::Ripgrep(a) => {
+            let mut sandbox_env = Vec::new();
+            for entry in &a.sandbox_env {
+                let Some((k, v)) = entry.split_once('=') else {
+                    eprintln!("sphinxgrep: invalid --sandbox-env {entry:?}; expected KEY=VALUE");
+                    return ExitCode::from(2);
+                };
+                sandbox_env.push((k.to_string(), v.to_string()));
+            }
             let save_mode = a.save.is_some();
             let cfg = GrepCommandConfig {
                 tool: SearchTool::Ripgrep,
@@ -1383,6 +1864,15 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
                 docindex_path: a.docindex_path.clone(),
                 #[cfg(feature = "docindex-search")]
                 docindex_type: a.docindex_type.clone(),
+                sandbox: if a.no_sandbox {
+                    GrepSandboxMode::Off
+                } else {
+                    a.sandbox.into()
+                },
+                sandbox_containment: a.sandbox_containment.into(),
+                sandbox_timeout_ms: a.sandbox_timeout,
+                sandbox_read_only_roots: a.sandbox_read_only_roots.clone(),
+                sandbox_environment: sandbox_env,
             };
             (
                 SearchTool::Ripgrep,

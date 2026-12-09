@@ -2893,6 +2893,7 @@ impl BuildEnvironment {
                 let mut docindex = false;
                 let mut docindex_path_opt: Option<String> = None;
                 let mut docindex_type_opt: Option<String> = None;
+                let mut sandbox_mode = crate::grep::GrepSandboxMode::Auto;
                 let mut extra_args: Vec<String> = Vec::new();
                 let mut limit_opt: Option<usize> = None;
                 let mut body_has_table = false;
@@ -2943,6 +2944,18 @@ impl BuildEnvironment {
                             docindex_path_opt = Some(rest.trim().to_string());
                         } else if let Some(rest) = opt_line.strip_prefix(":docindex-type:") {
                             docindex_type_opt = Some(rest.trim().to_string());
+                        } else if let Some(rest) = opt_line.strip_prefix(":sandbox:") {
+                            let raw_sb = rest.trim();
+                            sandbox_mode =
+                                crate::grep::GrepSandboxMode::from_str_lossy(raw_sb).ok_or_else(
+                                    || {
+                                        BuildError::Other(format!(
+                                            "unknown sphinxgrep :sandbox: {raw_sb:?}"
+                                        ))
+                                    },
+                                )?;
+                        } else if opt_line == ":no-sandbox:" {
+                            sandbox_mode = crate::grep::GrepSandboxMode::Off;
                         } else if opt_line == ":include-build:" {
                             include_build = true;
                         } else if opt_line == ":exclude-build:" {
@@ -3072,6 +3085,8 @@ impl BuildEnvironment {
                     docindex_path,
                     #[cfg(feature = "docindex-search")]
                     docindex_type: docindex_type_opt.filter(|s| !s.is_empty()),
+                    sandbox: sandbox_mode,
+                    ..Default::default()
                 };
                 let exec = crate::grep::run_grep(&cfg)
                     .map_err(|e| BuildError::Other(format!("sphinxgrep failed: {e}")))?;

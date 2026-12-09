@@ -23,7 +23,7 @@ use crate::environment::{BuildEnvironment, EnvPersisted, scan_toctree_entries_wi
 use crate::source_analysis::{
     AnalysisSnapshot, SourceAnalysisRequest, SourceAnalyzer, SourceDeclaration, SourceLanguage,
 };
-use crate::source_docs::config::SourceSandboxMode;
+use crate::source_docs::config::{MxcLspContainment, SourceSandboxEngine, SourceSandboxMode};
 use crate::source_docs::embedded_lsp::{
     declarations_to_document_symbols, lean_document_symbols, python_document_symbols,
     rust_document_symbols,
@@ -112,6 +112,21 @@ impl OutlineFormat {
     }
 }
 
+/// Default LSP sandbox mode for `sphinx-outline-rs` (`ProtectedLsp` when
+/// compiled with `source-sandbox` on Linux/macOS and `SPHINXDOCRS_SANDBOXING`
+/// is not `off`; otherwise `Off`).
+pub fn default_lsp_sandbox_mode() -> SourceSandboxMode {
+    if cfg!(all(
+        feature = "source-sandbox",
+        any(target_os = "linux", target_os = "macos")
+    )) && !crate::source_docs::config::sandboxing_disabled_by_env()
+    {
+        SourceSandboxMode::ProtectedLsp
+    } else {
+        SourceSandboxMode::Off
+    }
+}
+
 /// Configuration for generating a combined doctree + autodoc/apidoc + LSP graph outline.
 #[derive(Debug, Clone)]
 pub struct OutlineRequest {
@@ -126,6 +141,8 @@ pub struct OutlineRequest {
     pub filter: Option<String>,
     pub lsp_server: Option<Vec<String>>,
     pub lsp_sandbox: SourceSandboxMode,
+    pub lsp_sandbox_engine: SourceSandboxEngine,
+    pub lsp_sandbox_containment: MxcLspContainment,
     pub lsp_timeout_ms: u64,
     pub lsp_read_only_roots: Vec<PathBuf>,
     pub lsp_sandbox_environment: Vec<(String, String)>,
@@ -144,7 +161,9 @@ impl Default for OutlineRequest {
             include_private: false,
             filter: None,
             lsp_server: None,
-            lsp_sandbox: SourceSandboxMode::Off,
+            lsp_sandbox: default_lsp_sandbox_mode(),
+            lsp_sandbox_engine: SourceSandboxEngine::Mxc,
+            lsp_sandbox_containment: MxcLspContainment::Process,
             lsp_timeout_ms: 30_000,
             lsp_read_only_roots: Vec::new(),
             lsp_sandbox_environment: Vec::new(),
@@ -2037,6 +2056,13 @@ fn build_lsp_outline(
     if let Some(outline) = try_live_lsp_outline(request, resolved, &languages)? {
         return Ok(outline);
     }
+    #[cfg(not(feature = "lsp-source-analysis"))]
+    if request.lsp_server.is_some() || request.lsp_sandbox == SourceSandboxMode::ProtectedLsp {
+        return Err(OutlineError::Message(
+            "live --lsp-server / protected-lsp requires the optional `lsp-source-analysis` and `source-sandbox` features"
+                .to_string(),
+        ));
+    }
 
     // 2. Embedded LSP trees reusing the single-pass workspace file discovery and source cache.
     let mut files = Vec::new();
@@ -2159,29 +2185,34 @@ fn try_live_lsp_outline(
             let mut settings = SourceDocsSettings::default();
             settings.lsp_servers.insert(lang.to_string(), cmd.clone());
             settings.lsp_sandbox = request.lsp_sandbox;
+            settings.lsp_sandbox_engine = request.lsp_sandbox_engine;
+            settings.lsp_mxc_config.containment = request.lsp_sandbox_containment;
             settings.lsp_timeout_ms = request.lsp_timeout_ms;
             settings.lsp_read_only_roots = request.lsp_read_only_roots.clone();
             for (k, v) in &request.lsp_sandbox_environment {
                 settings.lsp_sandbox_environment.insert(k.clone(), v.clone());
             }
-            LspSnapshotProvider::from_settings(&settings, lang, &workspace_root)
-                .ok()
-                .or_else(|| {
-                    (request.lsp_sandbox == SourceSandboxMode::TrustedLocal).then(|| {
-                        LspSnapshotProvider::new_trusted_local(LspServerConfig {
-                            command: cmd.clone(),
-                            workspace_root,
-                            language: lang,
-                            request_timeout: std::time::Duration::from_millis(
-                                request.lsp_timeout_ms,
-                            ),
-                            allow_fallback: true,
-                            environment: Vec::new(),
-                            server_environment: Vec::new(),
-                            max_message_bytes: 8 * 1024 * 1024,
-                        })
-                    })
-                })
+            match LspSnapshotProvider::from_settings(&settings, lang, &workspace_root) {
+                Ok(p) => Some(p),
+                Err(_) if request.lsp_sandbox == SourceSandboxMode::TrustedLocal => {
+                    Some(LspSnapshotProvider::new_trusted_local(LspServerConfig {
+                        command: cmd.clone(),
+                        workspace_root,
+                        language: lang,
+                        request_timeout: std::time::Duration::from_millis(
+                            request.lsp_timeout_ms,
+                        ),
+                        allow_fallback: true,
+                        environment: Vec::new(),
+                        server_environment: Vec::new(),
+                        max_message_bytes: 8 * 1024 * 1024,
+                    }))
+                }
+                Err(_) if request.lsp_sandbox == SourceSandboxMode::Off => None,
+                Err(err) => {
+                    return Err(OutlineError::Message(format!("LSP sandbox setup failed: {err}")));
+                }
+            }
         } else if let Some(cfg) = resolved.sphinx_config.as_ref()
             && let Ok(settings) = SourceDocsSettings::from_sphinx_config(cfg)
             && settings.lsp_servers.contains_key(&lang.to_string())

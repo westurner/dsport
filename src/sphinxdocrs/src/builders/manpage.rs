@@ -11,6 +11,38 @@ use super::{BuildError, BuildResult, Builder};
 use crate::config::ConfigVal;
 use crate::environment::BuildEnvironment;
 
+use crate::config::SphinxConfig;
+
+/// Compute the default `man_pages` tuple for `config`, mirroring
+/// `sphinx.builders.manpage.default_man_pages`.
+pub fn default_man_pages(config: &SphinxConfig) -> Vec<(String, String, String, Vec<String>, i64)> {
+    let project = config.project();
+    let release = config.release();
+    let author = config.author();
+    let filename = crate::util_osutil::make_filename_from_project(&project);
+    let description = if release.is_empty() {
+        project
+    } else if project.is_empty() {
+        release
+    } else {
+        format!("{project} {release}")
+    };
+    let authors = if author.is_empty() {
+        Vec::new()
+    } else {
+        vec![author]
+    };
+    vec![(config.root_doc(), filename, description, authors, 1)]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ManPageEntry {
+    docname: String,
+    name: String,
+    description: Option<String>,
+    section: String,
+}
+
 /// Minimal man-page builder.
 #[derive(Debug, Default)]
 pub struct ManpageBuilder {
@@ -23,15 +55,22 @@ impl ManpageBuilder {
         Self::default()
     }
 
-    fn configured_pages(
-        env: &BuildEnvironment,
-    ) -> Result<Option<Vec<(String, String, String)>>, BuildError> {
+    fn configured_pages(env: &BuildEnvironment) -> Result<Option<Vec<ManPageEntry>>, BuildError> {
         let Some(ConfigVal::List(entries)) = env.config.get("man_pages") else {
             return Ok(None);
         };
         if entries.is_empty() && !env.config.raw_config().contains_key("man_pages") {
-            let name = crate::util_osutil::make_filename_from_project(&env.config.project());
-            return Ok(Some(vec![(env.config.root_doc(), name, "1".into())]));
+            return Ok(Some(
+                default_man_pages(&env.config)
+                    .into_iter()
+                    .map(|(docname, name, description, _authors, section)| ManPageEntry {
+                        docname,
+                        name,
+                        description: (!description.is_empty()).then_some(description),
+                        section: section.to_string(),
+                    })
+                    .collect(),
+            ));
         }
         let mut pages = Vec::with_capacity(entries.len());
         let mut outputs = HashSet::new();
@@ -48,6 +87,12 @@ impl ManpageBuilder {
                 .get(1)
                 .and_then(ConfigVal::as_str)
                 .ok_or_else(|| BuildError::Other("man_pages entry has no command name".into()))?;
+            let description = fields
+                .get(2)
+                .and_then(ConfigVal::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             let section = match fields.get(4) {
                 Some(ConfigVal::Str(s)) if !s.is_empty() => s.clone(),
                 Some(ConfigVal::Int(n)) => n.to_string(),
@@ -62,7 +107,12 @@ impl ManpageBuilder {
                     "duplicate man page output: {name}.{section}"
                 )));
             }
-            pages.push((docname.to_owned(), name.to_owned(), section));
+            pages.push(ManPageEntry {
+                docname: docname.to_owned(),
+                name: name.to_owned(),
+                description,
+                section,
+            });
         }
         Ok(Some(pages))
     }
@@ -73,6 +123,7 @@ impl ManpageBuilder {
         env: &BuildEnvironment,
         docname: &str,
         title: Option<&str>,
+        description: Option<&str>,
         section: Option<&str>,
     ) -> Result<String, BuildError> {
         let tree = match env.get_and_resolve_doctree(docname) {
@@ -95,8 +146,36 @@ impl ManpageBuilder {
         if let Some(s) = section {
             opts.section = Some(s.to_string());
         }
-        Ok(manpage(&tree, &opts, &self.common))
+        let rendered = manpage(&tree, &opts, &self.common);
+        let Some(name) = title.filter(|s| !s.is_empty()) else {
+            return Ok(rendered);
+        };
+        let name_block = match description.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(desc) => format!(".SH NAME\n{} \\- {}\n", escape_man(name), escape_man(desc)),
+            None => format!(".SH NAME\n{}\n", escape_man(name)),
+        };
+        Ok(insert_name_section(&rendered, &name_block))
     }
+}
+
+fn escape_man(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('-', "\\-")
+}
+
+fn insert_name_section(rendered: &str, name_block: &str) -> String {
+    let mut lines = rendered.split_inclusive('\n');
+    let mut out = String::with_capacity(rendered.len() + name_block.len());
+    for line in &mut lines {
+        out.push_str(line);
+        if line.starts_with(".TH ") {
+            out.push_str(name_block);
+            break;
+        }
+    }
+    for rest in lines {
+        out.push_str(rest);
+    }
+    out
 }
 
 impl Builder for ManpageBuilder {
@@ -139,11 +218,30 @@ impl Builder for ManpageBuilder {
         std::fs::create_dir_all(outdir)?;
 
         if let Some(configured) = Self::configured_pages(env)? {
+            let make_section_dir = env
+                .config
+                .get("man_make_section_directory")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let mut result = BuildResult::default();
-            for (docname, name, section) in configured {
-                let output =
-                    self.render_document(srcdir, env, &docname, Some(&name), Some(&section))?;
-                let rel: PathBuf = format!("{name}.{section}").split('/').collect();
+            for entry in configured {
+                let output = self.render_document(
+                    srcdir,
+                    env,
+                    &entry.docname,
+                    Some(&entry.name),
+                    entry.description.as_deref(),
+                    Some(&entry.section),
+                )?;
+                let rel: PathBuf = if make_section_dir {
+                    format!("man{}/{}.{}", entry.section, entry.name, entry.section)
+                        .split('/')
+                        .collect()
+                } else {
+                    format!("{}.{}", entry.name, entry.section)
+                        .split('/')
+                        .collect()
+                };
                 let out_path = outdir.join(rel);
                 if let Some(parent) = out_path.parent() {
                     std::fs::create_dir_all(parent)?;
@@ -232,7 +330,12 @@ mod tests {
         );
         assert_eq!(
             ManpageBuilder::configured_pages(&env_int).unwrap().unwrap(),
-            vec![("cli".into(), "tool-int".into(), "1".into())]
+            vec![ManPageEntry {
+                docname: "cli".into(),
+                name: "tool-int".into(),
+                description: Some("A command".into()),
+                section: "1".into(),
+            }]
         );
 
         let duplicate = crate::environment::BuildEnvironment::new(

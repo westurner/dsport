@@ -162,11 +162,16 @@ fn emit_enter(
         }
         NodeKind::Abbreviation { .. }
         | NodeKind::Keyboard
-        | NodeKind::PendingXref { .. } 
-        | NodeKind::Rubric
+        | NodeKind::PendingXref { .. }
         | NodeKind::Subscript
         | NodeKind::Superscript
         | NodeKind::VersionModified { .. } => schedule_children(node, section_depth, tasks),
+        NodeKind::Rubric => {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            schedule(node, section_depth, "\n", tasks);
+        }
         NodeKind::Admonition { kind } => {
             let _ = writeln!(out, ".PP\n\\fB{}\\fR", kind);
             schedule_children(node, section_depth, tasks);
@@ -279,14 +284,23 @@ fn emit_enter(
         NodeKind::Inline { .. } => schedule_children(node, section_depth, tasks),
         NodeKind::Legend => schedule_children(node, section_depth, tasks),
         NodeKind::ListItem => schedule_children(node, section_depth, tasks),
-        NodeKind::LiteralBlock { .. } => {
-            out.push_str(".nf\n");
-            for &c in &node.children {
-                if let NodeKind::Text(s) = &tree.node(c).kind {
-                    out.push_str(s);
+        NodeKind::LiteralBlock { caption, .. } => {
+            if let Some(cap) = caption.as_deref().filter(|s| !s.trim().is_empty()) {
+                if !out.ends_with('\n') {
+                    out.push('\n');
                 }
+                let _ = writeln!(out, ".sp\n{}", escape(cap.trim()));
             }
-            out.push_str("\n.fi\n");
+            out.push_str(".nf\n");
+            let mut code = String::new();
+            for &c in &node.children {
+                collect_plain_text(tree, c, &mut code);
+            }
+            out.push_str(&code);
+            if !code.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(".fi\n");
         }
         NodeKind::Math { latex } => {
             // Manpages have no math typesetting; render the LaTeX

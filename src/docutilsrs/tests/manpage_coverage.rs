@@ -91,4 +91,25 @@ fn test_manpage_renders_tbl_tables_with_preprocessor_header_and_custom_th() {
     assert!(rendered.contains("T{\n.na\n\\&.odt extension handling\nT}"));
     assert!(rendered.contains("\n.TE\n"));
     assert!(!rendered.contains("\\fC"));
+
+    // Highlighted / nested Inline children inside LiteralBlock preserve code text.
+    let mut lit_tree = Doctree::new_document("code.rst");
+    let block = lit_tree.append(
+        lit_tree.root(),
+        NodeKind::LiteralBlock {
+            ids: None,
+            classes: "code ruby".into(),
+            caption: Some("ruby sample".into()),
+            source: None,
+        },
+    );
+    let span = lit_tree.append(
+        block,
+        NodeKind::Inline {
+            classes: "k".into(),
+        },
+    );
+    lit_tree.append(span, NodeKind::Text("def ruby?".into()));
+    let lit_man = manpage(&lit_tree, &ManOptions::default(), &common::coverage_common_options());
+    assert!(lit_man.contains(".sp\nruby sample\n.nf\ndef ruby?\n.fi\n"), "{lit_man}");
 }

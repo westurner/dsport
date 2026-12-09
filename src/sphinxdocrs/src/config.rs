@@ -1354,6 +1354,18 @@ impl SphinxConfig {
             "Texinfo output documents",
         );
         add("man_pages", List(vec![]), Env, "Man page output documents");
+        add(
+            "man_make_section_directory",
+            Bool(false),
+            Env,
+            "Place man pages inside man<section>/ subdirectories",
+        );
+        add(
+            "man_show_urls",
+            Bool(false),
+            Env,
+            "Show hyperlink URLs after link text in man pages",
+        );
         add("manpages_url", Null, Env, "Manpages URL template");
         add("nitpicky", Bool(false), None, "Nitpicky mode");
         add("nitpick_ignore", List(vec![]), None, "Nitpick ignore list");

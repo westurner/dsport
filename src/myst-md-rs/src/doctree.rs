@@ -203,6 +203,7 @@ fn parse_to_doctree_inner(
     let mut frames = Vec::new();
     let mut sections: Vec<(usize, NodeId)> = Vec::new();
     let mut pending_role: Option<(String, u32)> = None;
+    let mut current_program: Option<String> = None;
     let mut previous_heading_level = None;
     let mut heading_warnings = Vec::new();
     let mut missing_footnote_references = Vec::new();
@@ -265,6 +266,7 @@ fn parse_to_doctree_inner(
                 source_root,
                 include_stack,
                 registered_roles,
+                &mut current_program,
             ),
             Event::Text(text) => {
                 if !frames
@@ -775,6 +777,7 @@ fn start_tag(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn end_tag(
     tree: &mut Doctree,
     frames: &mut Vec<Frame>,
@@ -785,6 +788,7 @@ fn end_tag(
     source_root: &Path,
     include_stack: &mut Vec<PathBuf>,
     registered_roles: &[String],
+    current_program: &mut Option<String>,
 ) {
     match end {
         TagEnd::Heading(level) => {
@@ -835,6 +839,33 @@ fn end_tag(
                     include_stack,
                     registered_roles,
                 ),
+                CodeKind::Directive { name, .. } if name == "toctree" => {
+                    let source_line = tree.node(id).line.unwrap_or(0);
+                    tree.detach(id);
+                    let mut rst = String::from(".. toctree::\n");
+                    for body_line in body.lines() {
+                        if body_line.trim().is_empty() {
+                            rst.push('\n');
+                        } else {
+                            rst.push_str("   ");
+                            rst.push_str(body_line);
+                            rst.push('\n');
+                        }
+                    }
+                    let included = docutilsrs::parse_rst_for_sphinx(
+                        &rst,
+                        "<toctree>",
+                        docutilsrs::TitlePromotion::Preserve,
+                        true,
+                    );
+                    clone_children_with_line_offset(
+                        &included,
+                        included.root(),
+                        tree,
+                        parent,
+                        source_line,
+                    );
+                }
                 CodeKind::Directive { name, .. } if name == "eval-rst" => {
                     let source_line = tree.node(id).line.unwrap_or(0);
                     tree.detach(id);
@@ -897,8 +928,9 @@ fn end_tag(
                     let line = tree.node(id).line.unwrap_or(1);
                     let parsed = directives::parse_directive_text(&spec, &argument, &body_lines);
                     let mut parse_failed = false;
-                    let (directive_body, class, warnings) = match parsed {
+                    let (parsed_args, directive_body, class, warnings) = match parsed {
                         Ok(parsed) => (
+                            parsed.arguments,
                             parsed.body.join("\n"),
                             parsed.coerced_options.get("class").and_then(|value| {
                                 if let directives::OptionValue::Classes(classes) = value {
@@ -926,7 +958,7 @@ fn end_tag(
                                 paragraph,
                                 NodeKind::Text(format!("Directive '{name}': {error}")),
                             );
-                            (String::new(), None, Vec::new())
+                            (Vec::new(), String::new(), None, Vec::new())
                         }
                         Err(_) => {
                             tree.set_kind(
@@ -939,7 +971,7 @@ fn end_tag(
                                     backrefs: String::new(),
                                 },
                             );
-                            (body.clone(), None, Vec::new())
+                            (Vec::new(), body.clone(), None, Vec::new())
                         }
                     };
                     for warning in warnings {
@@ -950,7 +982,19 @@ fn end_tag(
                             format!("'{name}': {warning} [myst.directive_option]"),
                         );
                     }
-                    if !parse_failed && spec.has_content && directive_body.trim().is_empty() {
+                    let content_optional = matches!(
+                        name.as_str(),
+                        "versionadded"
+                            | "versionchanged"
+                            | "versiondeprecated"
+                            | "versionremoved"
+                            | "deprecated"
+                    );
+                    if !parse_failed
+                        && spec.has_content
+                        && !content_optional
+                        && directive_body.trim().is_empty()
+                    {
                         append_include_message(
                             tree,
                             parent,
@@ -972,33 +1016,139 @@ fn end_tag(
                             _ => {}
                         }
                     }
-                    let paragraph = tree.append(id, NodeKind::Paragraph);
-                    if !directive_body.is_empty() {
-                        let first_body_line = directive_body
-                            .lines()
-                            .find(|body_line| !body_line.trim().is_empty())
-                            .unwrap_or_default()
-                            .trim();
-                        let body_line_offset = body
-                            .lines()
-                            .position(|body_line| body_line.trim() == first_body_line)
-                            .unwrap_or(0) as u32;
-                        for (line_offset, body_line) in directive_body.split('\n').enumerate() {
-                            if line_offset > 0 {
-                                tree.append(paragraph, NodeKind::Text("\n".into()));
-                            }
+                    if !parse_failed && name == "program" {
+                        let prog = parsed_args.first().map(|s| s.trim()).unwrap_or("");
+                        *current_program = (!prog.is_empty() && prog != "None").then(|| prog.to_string());
+                        tree.detach(id);
+                    } else if !parse_failed && name == "rubric" {
+                        tree.set_kind(id, NodeKind::Rubric);
+                        let title_arg = parsed_args.first().map(String::as_str).unwrap_or("");
+                        if !title_arg.is_empty() {
                             append_inline_text(
                                 tree,
-                                paragraph,
-                                body_line,
-                                line + 1 + body_line_offset + line_offset as u32,
-                                if include_stack.len() > 1 {
-                                    source_path
-                                } else {
-                                    ""
-                                },
+                                id,
+                                title_arg,
+                                line,
+                                source_path,
                                 registered_roles,
                             );
+                        }
+                    } else if !parse_failed
+                        && matches!(
+                            name.as_str(),
+                            "versionadded"
+                                | "versionchanged"
+                                | "versiondeprecated"
+                                | "versionremoved"
+                                | "deprecated"
+                        )
+                    {
+                        let kind_str: &'static str = match name.as_str() {
+                            "versionadded" => "added",
+                            "versionchanged" => "changed",
+                            "versiondeprecated" | "deprecated" => "deprecated",
+                            "versionremoved" => "removed",
+                            _ => "changed",
+                        };
+                        let version = parsed_args.first().cloned().unwrap_or_default();
+                        tree.set_kind(
+                            id,
+                            NodeKind::VersionModified {
+                                kind: kind_str,
+                                version,
+                            },
+                        );
+                        if !directive_body.trim().is_empty() {
+                            let nested = parse_to_doctree_with_registered_roles(
+                                &directive_body,
+                                source_path,
+                                options,
+                                registered_roles,
+                            );
+                            clone_children_with_line_offset(
+                                &nested,
+                                nested.root(),
+                                tree,
+                                id,
+                                line,
+                            );
+                        }
+                    } else if !parse_failed
+                        && matches!(name.as_str(), "option" | "confval" | "describe")
+                    {
+                        let sig_text = parsed_args.first().cloned().unwrap_or_default();
+                        let (classes, ids) = match name.as_str() {
+                            "option" => {
+                                let primary = sig_text.split(',').next().unwrap_or(&sig_text).trim();
+                                (
+                                    "std std-option".to_string(),
+                                    docutilsrs::command_option_id(
+                                        current_program.as_deref(),
+                                        primary,
+                                    ),
+                                )
+                            }
+                            "confval" => (
+                                "std std-confval".to_string(),
+                                format!("confval-{}", normalize_myst_confval_id(&sig_text)),
+                            ),
+                            _ => ("describe".to_string(), String::new()),
+                        };
+                        tree.set_kind(
+                            id,
+                            NodeKind::ObjectDescription {
+                                classes,
+                                ids,
+                                sig_text,
+                                signature_references: Vec::new(),
+                                source_link: None,
+                                no_contents_entry: false,
+                            },
+                        );
+                        if !directive_body.trim().is_empty() {
+                            let nested = parse_to_doctree_with_registered_roles(
+                                &directive_body,
+                                source_path,
+                                options,
+                                registered_roles,
+                            );
+                            clone_children_with_line_offset(
+                                &nested,
+                                nested.root(),
+                                tree,
+                                id,
+                                line,
+                            );
+                        }
+                    } else {
+                        let paragraph = tree.append(id, NodeKind::Paragraph);
+                        if !directive_body.is_empty() {
+                            let first_body_line = directive_body
+                                .lines()
+                                .find(|body_line| !body_line.trim().is_empty())
+                                .unwrap_or_default()
+                                .trim();
+                            let body_line_offset = body
+                                .lines()
+                                .position(|body_line| body_line.trim() == first_body_line)
+                                .unwrap_or(0) as u32;
+                            for (line_offset, body_line) in directive_body.split('\n').enumerate() {
+                                if line_offset > 0 {
+                                    tree.append(paragraph, NodeKind::Text("\n".into()));
+                                }
+                                append_inline_text(
+                                    tree,
+                                    paragraph,
+                                    body_line,
+                                    line + 1 + body_line_offset + line_offset as u32,
+                                    if include_stack.len() > 1 {
+                                        source_path
+                                    } else {
+                                        ""
+                                    },
+                                    registered_roles,
+                                );
+                            }
                         }
                     }
                 }
@@ -2174,6 +2324,24 @@ fn is_admonition(name: &str) -> bool {
     )
 }
 
+fn normalize_myst_confval_id(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut last_dash = true;
+    for c in name.to_ascii_lowercase().chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            out.push(c);
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
 fn known_directive(name: &str) -> bool {
     matches!(
         name,
@@ -2186,19 +2354,40 @@ fn known_directive(name: &str) -> bool {
             | "math"
             | "include"
             | "eval-rst"
+            | "toctree"
+            | "program"
+            | "option"
+            | "confval"
+            | "describe"
+            | "rubric"
+            | "versionadded"
+            | "versionchanged"
+            | "versiondeprecated"
+            | "versionremoved"
+            | "deprecated"
     ) || is_admonition(name)
 }
 
 fn directive_spec(name: &str) -> directives::DirectiveSpec {
     let mut spec = directives::DirectiveSpec {
-        has_content: true,
+        has_content: !matches!(name, "program" | "rubric"),
         ..directives::DirectiveSpec::default()
     };
-    if name == "admonition" {
-        spec.required_arguments = 1;
-        spec.optional_arguments = 0;
-        spec.final_argument_whitespace = true;
-    } else if name == "class" {
+    if matches!(
+        name,
+        "admonition"
+            | "class"
+            | "program"
+            | "option"
+            | "confval"
+            | "describe"
+            | "rubric"
+            | "versionadded"
+            | "versionchanged"
+            | "versiondeprecated"
+            | "versionremoved"
+            | "deprecated"
+    ) {
         spec.required_arguments = 1;
         spec.optional_arguments = 0;
         spec.final_argument_whitespace = true;
@@ -2533,6 +2722,30 @@ mod tests {
         let xml = docutilsrs::to_xml(&tree);
         assert!(xml.contains("<strong>"));
         assert!(!xml.contains("eval-rst"));
+    }
+
+    #[test]
+    fn lowers_sphinx_cli_and_toctree_directives_and_roles() {
+        let md = concat!(
+            "# CLI\n\n",
+            "```{program} mytool\n```\n\n",
+            "````{option} -f <file>, --file <file>\n",
+            "Read {file}`<file>` for {program}`mytool`.\n\n",
+            "```{versionadded} 1.0\n```\n",
+            "````\n\n",
+            "```{confval} my_setting\nDefault value.\n```\n\n",
+            "```{describe} subcmd\nRun subcommand.\n```\n\n",
+            "```{rubric} Extra\n```\n\n",
+            "```{toctree}\n:maxdepth: 1\n\nchild\n```\n\n",
+            "See {option}`-f`, {confval}`my_setting`, {manpage}`mytool(1)`, {doc}`child`.\n",
+        );
+        let tree = parse_to_doctree(md, "cli.md", &DoctreeOptions::default());
+        assert!(!(0..tree.nodes_len()).any(|id| matches!(tree.node(id).kind, NodeKind::SystemMessage { .. })));
+        let xml = docutilsrs::to_xml(&tree);
+        assert!(xml.contains("cmdoption-mytool-f"), "{xml}");
+        assert!(xml.contains("confval-my_setting"), "{xml}");
+        assert!(xml.contains("<rubric>"), "{xml}");
+        assert!(xml.contains("<toctree"), "{xml}");
     }
 
     #[test]

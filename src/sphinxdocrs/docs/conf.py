@@ -40,10 +40,16 @@ html_static_path = ['_static']
 
 man_pages = [
     ('cli', 'sphinxdocrs-cli', 'Sphinxdocrs command-line tools', [author], 1),
-    ('cli', 'sphinx-build-rs', 'Sphinx documentation builder', [author], 1),
-    ('cli', 'sphinx-outline-rs', 'Sphinx graph outline and index search tool', [author], 1),
-    ('cli', 'sphinxgrep', 'Conf-aware Sphinx search runner', [author], 1),
-    ('cli', 'sg', 'Short alias for sphinxgrep', [author], '1rs'),
+    ('sphinx-build-rs', 'sphinx-build-rs', 'Sphinx documentation builder', [author], 1),
+    ('sphinx-outline-rs', 'sphinx-outline-rs', 'Sphinx graph outline and index search tool', [author], 1),
+    ('sphinxgrep', 'sphinxgrep', 'Conf-aware Sphinx search runner', [author], 1),
+    ('sg', 'sg', 'Short alias for sphinxgrep', [author], '1rs'),
+    ('sphinx-quickstart-rs', 'sphinx-quickstart-rs', 'Sphinx project quickstart scaffolder', [author], 1),
+    ('sphinx-apidoc-rs', 'sphinx-apidoc-rs', 'Sphinx API stub generator', [author], 1),
+    ('sphinx-autodoc-rs', 'sphinx-autodoc-rs', 'Rust and Lean 4 source autodoc renderer', [author], 1),
+    ('sphinx-autogen-rs', 'sphinx-autogen-rs', 'Sphinx autosummary stub generator', [author], 1),
+    ('sphinx-errors-rs', 'sphinx-errors-rs', 'Sphinx SQLite diagnostics reviewer', [author], 1),
+    ('sphinx-source-status', 'sphinx-source-status', 'Source-documentation parity and LSP tool', [author], 1),
 ]
 
 

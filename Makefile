@@ -839,6 +839,58 @@ MANPAGE_DOCS_DIRS := \
 	src/rdfhdt/docs \
 	src/sustainablefactory/src/transform_md/docs
 
+MANPAGE_PROGRAMS_SPHINXDOCRS := \
+	sphinx-build-rs \
+	sphinx-outline-rs \
+	sphinxgrep \
+	sg \
+	sphinx-quickstart-rs \
+	sphinx-apidoc-rs \
+	sphinx-autodoc-rs \
+	sphinx-autogen-rs \
+	sphinx-errors-rs \
+	sphinx-source-status
+
+MANPAGE_PROGRAMS_DOCUTILSRS := \
+	rst2html5-rs \
+	rst2latex-rs \
+	rst2man-rs \
+	rst2odt-rs \
+	rst2pseudoxml-rs \
+	docutils-rs \
+	rst2html-rs \
+	rst2html4-rs \
+	rst2s5-rs \
+	rst2xetex-rs
+
+MANPAGE_PROGRAMS_LEANBLUEPRINTRS := leanblueprint-rs
+MANPAGE_PROGRAMS_PYGMENTSRS := pygmentize-rs
+MANPAGE_PROGRAMS_JINJA2RS := jinja2-rs j2substrs
+MANPAGE_PROGRAMS_DOCINDEXRS := docindex
+MANPAGE_PROGRAMS_RDFHDT := rdfhdt
+MANPAGE_PROGRAMS_NBCONVERTRS := nbconvertrs
+
+MANPAGE_PROGRAM_SRCS := \
+	$(patsubst %,src/sphinxdocrs/docs/%.md,$(MANPAGE_PROGRAMS_SPHINXDOCRS)) \
+	$(patsubst %,src/docutilsrs/docs/%.md,$(MANPAGE_PROGRAMS_DOCUTILSRS)) \
+	$(patsubst %,src/leanblueprintrs/docs/%.md,$(MANPAGE_PROGRAMS_LEANBLUEPRINTRS)) \
+	$(patsubst %,src/pygmentsrs/docs/%.md,$(MANPAGE_PROGRAMS_PYGMENTSRS)) \
+	$(patsubst %,src/jinja2rs/docs/%.md,$(MANPAGE_PROGRAMS_JINJA2RS)) \
+	$(patsubst %,src/docindexrs-cli/docs/%.md,$(MANPAGE_PROGRAMS_DOCINDEXRS)) \
+	$(patsubst %,src/rdfhdt/docs/%.md,$(MANPAGE_PROGRAMS_RDFHDT)) \
+	$(patsubst %,src/sustainablefactory/src/transform_md/docs/%.md,$(MANPAGE_PROGRAMS_NBCONVERTRS))
+
+MANPAGE_PROGRAM_OUTS := \
+	$(patsubst %,src/sphinxdocrs/docs/_build/man/%.1,$(filter-out sg,$(MANPAGE_PROGRAMS_SPHINXDOCRS))) \
+	src/sphinxdocrs/docs/_build/man/sg.1rs \
+	$(patsubst %,src/docutilsrs/docs/_build/man/%.1,$(MANPAGE_PROGRAMS_DOCUTILSRS)) \
+	$(patsubst %,src/leanblueprintrs/docs/_build/man/%.1,$(MANPAGE_PROGRAMS_LEANBLUEPRINTRS)) \
+	$(patsubst %,src/pygmentsrs/docs/_build/man/%.1,$(MANPAGE_PROGRAMS_PYGMENTSRS)) \
+	$(patsubst %,src/jinja2rs/docs/_build/man/%.1,$(MANPAGE_PROGRAMS_JINJA2RS)) \
+	$(patsubst %,src/docindexrs-cli/docs/_build/man/%.1,$(MANPAGE_PROGRAMS_DOCINDEXRS)) \
+	$(patsubst %,src/rdfhdt/docs/_build/man/%.1,$(MANPAGE_PROGRAMS_RDFHDT)) \
+	$(patsubst %,src/sustainablefactory/src/transform_md/docs/_build/man/%.1,$(MANPAGE_PROGRAMS_NBCONVERTRS))
+
 .PHONY: manpages
 manpages:
 	@for dir in $(MANPAGE_DOCS_DIRS); do \
@@ -848,13 +900,14 @@ manpages:
 
 .PHONY: manpages-ls
 manpages-ls:
-	ls -ld $(addsuffix /_build/man/*,$(MANPAGE_DOCS_DIRS))
+	ls -ld $(MANPAGE_PROGRAM_OUTS) $(addsuffix /_build/man/*-cli.1,$(MANPAGE_DOCS_DIRS))
 
 .PHONY: manpages-ls-with-src
 manpages-ls-with-src:
 	ls -ld \
 		$(addsuffix /cli.md,$(MANPAGE_DOCS_DIRS)) \
-		$(addsuffix /_build/man/*,$(MANPAGE_DOCS_DIRS))
+		$(MANPAGE_PROGRAM_SRCS) \
+		$(MANPAGE_PROGRAM_OUTS)
 
 .PHONY: manpages-open-all
 manpages-open-all:

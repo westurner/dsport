@@ -8,5 +8,6 @@ source_suffix = {'.md': 'myst'}
 html_theme = 'alabaster'
 
 man_pages = [
-    ('cli', 'docindex', 'Index and search documentation artifacts', [author], 1),
+    ('cli', 'docindexrs-cli', 'Docindexrs CLI reference', [author], 1),
+    ('docindex', 'docindex', 'Index and search documentation artifacts', [author], 1),
 ]

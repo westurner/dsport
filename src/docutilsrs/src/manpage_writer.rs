@@ -164,8 +164,37 @@ fn emit_enter(
         | NodeKind::Keyboard
         | NodeKind::PendingXref { .. }
         | NodeKind::Subscript
-        | NodeKind::Superscript
-        | NodeKind::VersionModified { .. } => schedule_children(node, section_depth, tasks),
+        | NodeKind::Superscript => schedule_children(node, section_depth, tasks),
+        NodeKind::VersionModified { kind, version } => {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            let prefix = match *kind {
+                "added" => "Added in version",
+                "changed" => "Changed in version",
+                "deprecated" => "Deprecated since version",
+                "removed" => "Removed in version",
+                _ => "Modified in version",
+            };
+            out.push_str(".PP\n\\fI");
+            out.push_str(prefix);
+            out.push(' ');
+            out.push_str(&escape(version));
+            if node.children.is_empty() {
+                out.push_str(".\\fR\n");
+            } else {
+                out.push_str(":\\fR ");
+                let mut sub = Vec::new();
+                for (i, &c) in node.children.iter().enumerate() {
+                    if i == 0 {
+                        sub.push(Task::EnterListItemChild(c, section_depth));
+                    } else {
+                        sub.push(Task::Enter(c, section_depth));
+                    }
+                }
+                push_all(tasks, sub);
+            }
+        }
         NodeKind::Rubric => {
             if !out.ends_with('\n') {
                 out.push('\n');
@@ -281,7 +310,24 @@ fn emit_enter(
         NodeKind::Image { uri, .. } => {
             let _ = writeln!(out, "[image: {}]", uri);
         }
-        NodeKind::Inline { .. } => schedule_children(node, section_depth, tasks),
+        NodeKind::Inline { classes } => {
+            let role_name = classes
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .windows(2)
+                .find_map(|pair| (pair[0] == "myst-role").then_some(pair[1]));
+            match role_name {
+                Some("program" | "command" | "cmd" | "option" | "confval" | "strong") => {
+                    out.push_str("\\fB");
+                    schedule(node, section_depth, "\\fR", tasks);
+                }
+                Some("file" | "manpage" | "doc" | "emphasis" | "title-reference") => {
+                    out.push_str("\\fI");
+                    schedule(node, section_depth, "\\fR", tasks);
+                }
+                _ => schedule_children(node, section_depth, tasks),
+            }
+        }
         NodeKind::Legend => schedule_children(node, section_depth, tasks),
         NodeKind::ListItem => schedule_children(node, section_depth, tasks),
         NodeKind::LiteralBlock { caption, .. } => {
@@ -319,9 +365,19 @@ fn emit_enter(
             out.push_str(".fi\n");
         }
         NodeKind::ObjectDescription { sig_text, .. } => {
-            out.push_str(sig_text);
-            out.push('\n');
-            schedule_children(node, section_depth, tasks);
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            let _ = writeln!(out, ".TP\n\\fB{}\\fR", escape(sig_text));
+            let mut sub = Vec::new();
+            for (i, &c) in node.children.iter().enumerate() {
+                if i == 0 {
+                    sub.push(Task::EnterListItemChild(c, section_depth));
+                } else {
+                    sub.push(Task::Enter(c, section_depth));
+                }
+            }
+            push_all(tasks, sub);
         }
         NodeKind::Paragraph => {
             out.push_str(".PP\n");

@@ -112,4 +112,47 @@ fn test_manpage_renders_tbl_tables_with_preprocessor_header_and_custom_th() {
     lit_tree.append(span, NodeKind::Text("def ruby?".into()));
     let lit_man = manpage(&lit_tree, &ManOptions::default(), &common::coverage_common_options());
     assert!(lit_man.contains(".sp\nruby sample\n.nf\ndef ruby?\n.fi\n"), "{lit_man}");
+
+    // ObjectDescription (.TP + \fBsig\fR), VersionModified, and myst-role inline formatting.
+    let mut obj_tree = Doctree::new_document("cli.md");
+    let obj = obj_tree.append(
+        obj_tree.root(),
+        NodeKind::ObjectDescription {
+            classes: "std std-option".into(),
+            ids: "cmdoption-tool-f".into(),
+            sig_text: "-f <file>".into(),
+            signature_references: Vec::new(),
+            source_link: None,
+            no_contents_entry: false,
+        },
+    );
+    let op = obj_tree.append(obj, NodeKind::Paragraph);
+    let prog = obj_tree.append(
+        op,
+        NodeKind::Inline {
+            classes: "myst-role program".into(),
+        },
+    );
+    obj_tree.append(prog, NodeKind::Text("tool".into()));
+    obj_tree.append(op, NodeKind::Text(" reads ".into()));
+    let file_role = obj_tree.append(
+        op,
+        NodeKind::Inline {
+            classes: "myst-role file".into(),
+        },
+    );
+    obj_tree.append(file_role, NodeKind::Text("conf.py".into()));
+    let va = obj_tree.append(
+        obj,
+        NodeKind::VersionModified {
+            kind: "added",
+            version: "0.1.0".into(),
+        },
+    );
+    let vp = obj_tree.append(va, NodeKind::Paragraph);
+    obj_tree.append(vp, NodeKind::Text("Initial release.".into()));
+
+    let obj_man = manpage(&obj_tree, &ManOptions::default(), &common::coverage_common_options());
+    assert!(obj_man.contains(".TP\n\\fB\\-f <file>\\fR\n\\fBtool\\fR reads \\fIconf.py\\fR\n"), "{obj_man}");
+    assert!(obj_man.contains("\\fIAdded in version 0.1.0:\\fR Initial release.\n"), "{obj_man}");
 }

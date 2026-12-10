@@ -146,7 +146,10 @@ pub fn scan_confval_names(source: &str) -> Vec<String> {
     while index < lines.len() {
         let line = lines[index];
         let trimmed = line.trim_start();
-        let Some(argument) = trimmed.strip_prefix(".. confval::") else {
+        let Some(argument) = trimmed
+            .strip_prefix(".. confval::")
+            .or_else(|| strip_myst_directive(trimmed, "confval"))
+        else {
             index += 1;
             continue;
         };
@@ -424,11 +427,18 @@ pub fn scan_program_options(source: &str) -> Vec<(Option<String>, String, String
 
     for line in source.lines() {
         let trimmed = line.trim_start();
-        if let Some(program) = trimmed.strip_prefix(".. program::") {
-            current_program = Some(program.trim().to_string());
+        if let Some(program) = trimmed
+            .strip_prefix(".. program::")
+            .or_else(|| strip_myst_directive(trimmed, "program"))
+        {
+            let clean = program.trim();
+            current_program = (!clean.is_empty() && clean != "None").then(|| clean.to_string());
             continue;
         }
-        let Some(signature) = trimmed.strip_prefix(".. option::") else {
+        let Some(signature) = trimmed
+            .strip_prefix(".. option::")
+            .or_else(|| strip_myst_directive(trimmed, "option"))
+        else {
             continue;
         };
         let spellings = signature
@@ -458,8 +468,18 @@ pub fn scan_program_options(source: &str) -> Vec<(Option<String>, String, String
             }
         }
     }
-
     options
+}
+
+fn strip_myst_directive<'a>(trimmed: &'a str, name: &str) -> Option<&'a str> {
+    let rest = trimmed.trim_start_matches('`');
+    if rest.len() == trimmed.len() {
+        return None;
+    }
+    let after_brace = rest.strip_prefix('{')?;
+    let after_name = after_brace.strip_prefix(name)?;
+    let arg = after_name.strip_prefix('}')?;
+    Some(arg.trim())
 }
 
 /// Scan for inline cross-reference roles (`` :ref:`target` ``,

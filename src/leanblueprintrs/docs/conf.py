@@ -8,5 +8,6 @@ source_suffix = {'.md': 'myst'}
 html_theme = 'alabaster'
 
 man_pages = [
-    ('cli', 'leanblueprint-rs', 'Lean 4 blueprint builder in Rust', [author], 1),
+    ('cli', 'leanblueprintrs-cli', 'Leanblueprint-rs CLI reference', [author], 1),
+    ('leanblueprint-rs', 'leanblueprint-rs', 'Lean 4 blueprint builder in Rust', [author], 1),
 ]

@@ -1,28 +1,18 @@
 # `rdfhdt` CLI
 
-`rdfhdt` converts between RDF serializations and compressed RDF-HDT / RDF-HDTQ
-artifacts.
+Build HTML or manpages with the `sphinxdocrs` Makefile builder:
 
-```text
-rdfhdt <export|import> [OPTIONS] <INPUT> <OUTPUT>
+```console
+make -C src/rdfhdt/docs html
+make -C src/rdfhdt/docs man
 ```
 
-## Subcommands
+```{toctree}
+:maxdepth: 1
 
-### `export`
+rdfhdt
+```
 
-Convert an RDF input (`jsonld`, `n3`, `nq`, `nt`, `rdf`, `trig`, `ttl`, or `-`
-for stdin) into HDT or HDTQ:
-
-- `--input-format <FORMAT>` (default `nt`)
-- `--output-format <hdt|hdtq>` (default `hdt`)
-- `--base-iri <IRI>` (default `https://example.invalid/rdfhdt-dataset`)
-- `--graph-policy <reject|flatten>` (for `hdt`, default `reject`)
-- `--annotation-mode <ag|at>` (for `hdtq`, default `ag`)
-
-### `import`
-
-Convert an HDT or HDTQ file back to an RDF serialization (`-` for stdout):
-
-- `--input-format <hdt|hdtq>` (default `hdt`)
-- `--output-format <FORMAT>` (default `nt`)
+{program}`rdfhdt` ({manpage}`rdfhdt(1)`) converts between RDF serializations
+and compressed RDF-HDT / RDF-HDTQ artifacts. See {doc}`rdfhdt` for complete
+`export` and `import` command and option reference.

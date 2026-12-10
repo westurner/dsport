@@ -6371,6 +6371,56 @@ pub(crate) fn scan_toctree_entries_with_visibility(
                 }
                 continue;
             }
+        } else if let Some(fence_len) = trimmed
+            .bytes()
+            .take_while(|&b| b == b'`')
+            .count()
+            .checked_sub(3)
+            .map(|extra| extra + 3)
+        {
+            let after_fence = trimmed[fence_len..].trim_start();
+            if after_fence.starts_with("{toctree}") {
+                let mut directive_entries = Vec::new();
+                let mut hidden = false;
+                i += 1;
+                while i < lines.len() {
+                    let line = lines[i];
+                    let body = line.trim();
+                    if body.len() >= fence_len && body.bytes().all(|b| b == b'`') {
+                        i += 1;
+                        break;
+                    }
+                    if body.is_empty() {
+                        i += 1;
+                        continue;
+                    }
+                    if body == ":hidden:" {
+                        hidden = true;
+                    } else if !body.starts_with(':') {
+                        let (target, title) = body
+                            .strip_suffix('>')
+                            .and_then(|b| {
+                                b.rsplit_once(" <")
+                                    .map(|(title, target)| (target, Some(title.to_string())))
+                            })
+                            .unwrap_or((body, None));
+                        let target = if strip_source_suffixes {
+                            [".ipynb", ".rst", ".md", ".txt"]
+                                .iter()
+                                .find_map(|suffix| target.strip_suffix(suffix))
+                                .unwrap_or(target)
+                        } else {
+                            target
+                        };
+                        directive_entries.push((target.to_string(), title));
+                    }
+                    i += 1;
+                }
+                if hidden == hidden_only {
+                    entries.extend(directive_entries);
+                }
+                continue;
+            }
         }
         i += 1;
     }

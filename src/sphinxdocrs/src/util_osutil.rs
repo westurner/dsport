@@ -22,8 +22,10 @@
 //! | `relpath(path, start)` | [`relpath`] | OS-relative path (cross-drive safe) |
 //! | `rmtree(path, ignore_errors)` | [`rmtree`] | `rm -rf` wrapper |
 //!
-//! **Deferred** (internal helpers not needed outside this module):
-//! `_last_modified_time`, `_copy_times`, `_relative_path`.
+//! **Not exposed** (internal/superseded helpers not needed outside this
+//! module): `_last_modified_time` (mtime tracking lives in
+//! `crate::environment`); `copy_times` and `relpath`'s `relative` are
+//! implemented privately inside this module.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

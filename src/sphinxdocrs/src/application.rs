@@ -1,23 +1,31 @@
 //! `sphinxdocrs::application` — Rust port of `sphinx.application.Sphinx`.
 //!
-//! Minimal `SphinxApp` that wires `SphinxConfig`, `EventManager`,
-//! `SphinxComponentRegistry`, `BuildEnvironment`, and a native `Builder`
-//! together into a runnable build.
+//! `SphinxApp` wires `SphinxConfig`, `AppEventManager`,
+//! `SphinxComponentRegistry`, `BuildEnvironment`, Python extension loading
+//! (`load_extension` / `PyAppFacade`), incremental reads/persistence, and
+//! native `Builder` dispatch together into a runnable build.
 //!
 //! ## What is ported
 //!
 //! | upstream symbol | Rust target | notes |
 //! | --- | --- | --- |
-//! | `Sphinx.__init__` | [`SphinxApp::new`] | path validation, config read, env init, builder selection |
-//! | `Sphinx.build` | [`SphinxApp::build`] | delegates to the native `Builder::build_all` |
+//! | `Sphinx.__init__` | [`SphinxApp::new`] | path validation, config read, extension loading, `config-inited`/`builder-inited`, env init |
+//! | `Sphinx.build` | [`SphinxApp::build`] | two-phase `read()` + native `Builder::build_all` dispatch + `build-finished` |
+//! | `Sphinx.setup_extension` | [`SphinxApp::load_extension`] | ADR-0005 Rust equivalent resolution + Python `setup(app)` + `needs_extensions` check |
 //! | `Sphinx.srcdir` | `SphinxApp::srcdir` | resolved absolute path |
 //! | `Sphinx.outdir` | `SphinxApp::outdir` | resolved absolute path |
 //! | `Sphinx.doctreedir` | `SphinxApp::doctreedir` | resolved absolute path |
 //! | `Sphinx.config` | `SphinxApp::config` | `SphinxConfig` read from `conf.py` or defaults |
 //! | `Sphinx.registry` | `SphinxApp::registry` | `SphinxComponentRegistry` |
 //!
-//! **Deferred** (needs full pipeline): event emission, extension loading,
-//! parallel builds, i18n, incremental rebuild, Jinja2 theming.
+//! **Deferred**: parallel read/write (`-j`, **H8d**); full Sphinx i18n
+//! document translation lifecycle; app-facing Python extension registration
+//! in [`crate::app_facade::PyAppFacade`] (`add_directive`, `add_role`,
+//! `add_domain`, `add_builder`, `add_node`, `add_post_transform`,
+//! `add_autodocumenter` remain no-op stubs); doctree UID versioning (**H8e**);
+//! and native help-project builders (`qthelp`, `devhelp`, `htmlhelp`,
+//! `applehelp`, **H7f**). `doctest` and `coverage` remain **keep-python**
+//! (**H7e**).
 
 use std::cell::RefCell;
 use std::collections::HashMap;

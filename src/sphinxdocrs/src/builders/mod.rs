@@ -1,16 +1,24 @@
 //! `sphinxdocrs::builders` — Rust port of `sphinx.builders`.
 //!
-//! Builder trait + concrete builders.
+//! Builder trait + concrete native builders.
 //!
 //! ## What is ported
 //!
 //! | upstream class | Rust type | notes |
 //! | --- | --- | --- |
-//! | `Builder` (ABC) | [`Builder`] | trait with `name`, `format`, `out_suffix`, `get_target_uri`, `build_doc`, `build_all` |
-//! | `StandaloneHTMLBuilder` | [`html::HtmlBuilder`] | minimal RST → HTML5 file writer via `docutilsrs` |
+//! | `Builder` (ABC) | [`Builder`] | trait with `name`, `format`, `out_suffix`, `get_target_uri`, `build_doc`, `write_doc`, `build_all` |
+//! | `StandaloneHTMLBuilder` | [`html::HtmlBuilder`] | real/embedded Jinja2 theming, static assets, search index, `genindex`/`py-modindex`, `objects.inv`, viewcode |
+//! | `DirectoryHTMLBuilder` / `SingleFileHTMLBuilder` | [`dirhtml::DirhtmlBuilder`], [`singlehtml::SinglehtmlBuilder`] | directory and single-page HTML layouts |
+//! | `JSONHTMLBuilder` | [`json::JsonBuilder`] | `.fjson` pages, `globalcontext.json`, `searchindex.json`, `objects.inv` |
+//! | `LaTeXBuilder` / `ManualPageBuilder` / `TexinfoBuilder` / `EpubBuilder` | [`latex::LatexBuilder`], [`manpage::ManpageBuilder`], [`texinfo::TexinfoBuilder`], [`epub::EpubBuilder`] | project-oriented document builders |
+//! | `TextBuilder` / `XMLBuilder` / `PseudoXMLBuilder` / `MessageCatalogBuilder` / `ChangesBuilder` / `LinkcheckBuilder` | [`text::TextBuilder`], [`xml::XmlBuilder`], [`pseudoxml::PseudoxmlBuilder`], [`gettext::GettextBuilder`], [`changes::ChangesBuilder`], [`linkcheck::LinkcheckBuilder`] | text, XML, `.pot`, changes, and linkcheck builders |
 //!
-//! **Deferred** (requires full Sphinx app): theming, Jinja2 templates, CSS/JS
-//! asset copying, search index, domain indices.
+//! **Deferred**: native help-project metadata builders (`qthelp`, `devhelp`,
+//! `htmlhelp`, `applehelp` — **H7f**); full Texinfo body/menu/xref parity and
+//! remaining EPUB/changes parity (**H7d**); remaining HTML/text/XML/LaTeX/manpage
+//! semantic parity (**H11**); parallel write (`-j`, **H8d**); and document-level
+//! i18n translation transforms. `doctest` and `coverage` remain **keep-python**
+//! (**H7e**).
 
 pub mod changes;
 pub mod dirhtml;

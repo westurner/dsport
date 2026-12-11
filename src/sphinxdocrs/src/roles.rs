@@ -1,8 +1,11 @@
 //! `sphinxdocrs::roles` — Rust port of `sphinx.roles`.
 //!
-//! Pure-algorithm and registry portions of Sphinx's role system.
-//! Parts that require the live docutils pipeline (inliner, document,
-//! environment) are deferred to when the full parser is wired.
+//! Role registries and pure-algorithm helpers for Sphinx's role system.
+//! Built-in roles are registered with `docutilsrs` via
+//! [`register_builtin_roles`]; structural `PendingXref`, `:cve:`, `:cwe:`,
+//! `:abbr:`, `:kbd:`, `:code:`, `:pep:`, and `:rfc:` roles are lowered and
+//! resolved across `docutilsrs::parser` and
+//! [`crate::environment::BuildEnvironment::resolve_xref_nodes_with_builder`].
 //!
 //! ## What is ported
 //!
@@ -15,9 +18,13 @@
 //! | `XRefRole` config | [`XRefRoleConfig`] | options for cross-ref roles |
 //! | `default_role` | [`DefaultRoleConfig`] | encapsulate the default-role name |
 //!
-//! **Deferred** (needs docutils pipeline): `XRefRole.run`, `CVE.run`,
-//! `PEP.run`, `RFC.run`, `GUILabel.run`, `MenuSelection.run`,
-//! `Abbreviation.run`, `Keyboard.run`, `Manpage.run`, `code_role`.
+//! **Deferred** (**H5b**): `GUILabel.run` (`&` accelerator parsing),
+//! `MenuSelection.run` (`‣` / `accelerator` splitting), `Manpage.run`
+//! (`manpages_url` linking), wiring [`parse_emphasized_literal`] (`:samp:` /
+//! `:file:`) into doctree/HTML5 `<var>` nodes, structural `PendingXref`
+//! lowering for `:numref:` / `:keyword:` / `:any:` (currently resolved from
+//! `Inline` nodes), and app-facing Python extension registration
+//! (`PyAppFacade.add_role` remains a no-op stub).
 
 // use crate::addnodes::{DownloadReference, LiteralEmphasis, LiteralStrong, PendingXref};
 
@@ -297,9 +304,9 @@ impl XRefRoleConfig {
 
 /// Configuration for the RST default role.
 ///
-/// Mirrors `sphinx.util.rst.default_role` (the `name` argument).
-/// The actual role function lookup is deferred until the role registry
-/// is wired (G5 completion); this struct captures the configuration.
+/// Mirrors `sphinx.util.rst.default_role` (the `name` argument); runtime
+/// role-registry updates are handled separately by
+/// [`crate::util_rst::default_role`] and `docutilsrs::roles::set_default_role`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DefaultRoleConfig {
     /// The role name to use as the default (e.g. `"any"`, `"py:obj"`).

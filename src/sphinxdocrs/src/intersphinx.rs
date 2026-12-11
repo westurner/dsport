@@ -17,8 +17,12 @@
 //! | cache dir `__intersphinx_cache__` | same path | matches Python sphinx |
 //! | cache file `{name}_objects.inv` | same name | matches Python sphinx |
 //!
-//! **Deferred**: wiring [`Inventory`] into cross-reference resolution, so
-//! `:ref:` to external projects still does not resolve.
+//! **Deferred**: `intersphinx_cache_limit` expiry / stale-cache refresh,
+//! `intersphinx_disabled_reftypes` filtering, `missing-reference` event
+//! callback parity (**H5c**), and full upstream domain/warning parity;
+//! cached [`Inventory`] lookups for supported roles (`:ref:`, `:doc:`,
+//! `:keyword:`, `:option:`, `:any:`, `py:*`, `c:*`, `cpp:*`, and
+//! `project:target`) are wired into [`crate::environment::BuildEnvironment`].
 
 use std::collections::BTreeMap;
 use std::io::Read;

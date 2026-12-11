@@ -16,7 +16,7 @@
 //! | `get_ratio(old, new)` | [`get_ratio`] | distance / (len(old)/100) |
 //! | `add_uids(doctree, condition)` | [`add_uids`] | operates on `&mut [N: VersionableNode]` |
 //! | `merge_doctrees(old, new, condition)` | [`merge_doctrees`] | returns Vec of changed indices |
-//! | `UIDTransform` | **deferred** | requires P3 Sphinx environment |
+//! | `UIDTransform` | **deferred (H8e)** | `apply_uid_transform` exists here; `BuildEnvironment` read/merge integration and `VersionableNode` on `docutilsrs::doctree::Node` remain open |
 //!
 //! ## Adaptation note
 //!

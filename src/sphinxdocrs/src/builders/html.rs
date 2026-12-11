@@ -1,11 +1,14 @@
 //! `sphinxdocrs::builders::html` — Rust port of
-//! `sphinx.builders.html.StandaloneHTMLBuilder` (minimal path).
+//! `sphinx.builders.html.StandaloneHTMLBuilder`.
 //!
-//! Reads RST source files, parses them with `docutilsrs::parse_rst_with_source`,
-//! renders to HTML5 fragments via `docutilsrs::html5`, wraps in a minimal
-//! HTML5 page, and writes `.html` output files.
+//! Consumes stored/resolved doctrees from [`BuildEnvironment`] (or falls back
+//! to parsing source files), resolves cross-references, toctrees, substitutions,
+//! viewcode/view-source, images, and diagrams, renders pages through real or
+//! embedded Jinja2 themes via [`crate::theme_render::ThemeRenderer`], copies
+//! static/theme assets, and writes `search.html`, `searchindex.js`,
+//! `objects.inv`, `genindex.html`, and `py-modindex.html`.
 //!
-//! ## What is ported (minimal path)
+//! ## What is ported
 //!
 //! | upstream symbol | Rust target | notes |
 //! | --- | --- | --- |
@@ -13,11 +16,15 @@
 //! | `StandaloneHTMLBuilder.format` | `"html"` | constant |
 //! | `StandaloneHTMLBuilder.out_suffix` | `".html"` | constant |
 //! | `StandaloneHTMLBuilder.get_target_uri` | [`HtmlBuilder::get_target_uri`] | `docname + link_suffix` |
-//! | `StandaloneHTMLBuilder.write_doc` | [`HtmlBuilder::build_doc`] | parse RST → HTML5 → write file |
-//! | `Builder.build_all` | [`HtmlBuilder::build_all`] | iterate env docs, call `build_doc` |
+//! | `StandaloneHTMLBuilder.write_doc` | [`HtmlBuilder::write_doc`] / [`HtmlBuilder::build_doc`] | doctree or RST → HTML5 → write file |
+//! | `Builder.build_all` | [`HtmlBuilder::build_all`] | themed pages, assets, searchindex, `objects.inv`, `genindex`/`py-modindex` |
 //!
-//! **Deferred**: theming, Jinja2 page templates, search index, CSS/JS assets,
-//! image handling, domain indices, i18n.
+//! **Deferred**: document-level i18n translation transforms; native local theme
+//! metadata parsing without the Python discovery bootstrap (**H6d**); additional
+//! domain-specific indices beyond `genindex` and `py-modindex`; and remaining
+//! whole-document HTML/theme/search-index semantic parity gaps (**H11.2**).
+//! Standalone single-file `build_doc`/`write_doc` calls continue to use the
+//! embedded fallback theme rather than full `BuildEnvironment` theme context.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;

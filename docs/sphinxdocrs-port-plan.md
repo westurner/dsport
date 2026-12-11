@@ -459,7 +459,7 @@ in the notes column of the relevant row.
 | `project.py` | `project` | P1 | **mirrored** | `path2doc` / `doc2path` / `discover`; `discover()` uses `util_matching` for glob exclusion (`EXCLUDE_PATHS` parity) |
 | `addnodes.py` | `addnodes` | P1 | **mirrored** | all 50+ node structs; `toctree` (Translatable), `desc*` family, 9 `desc_sig_*` leaves + `SIG_ELEMENTS`, `pending_xref`(`_condition`), `index`, `only`, `hlist`, `glossary`, `productionlist`, `number_reference`, `download_reference`, `manpage`, … |
 | `extension.py` | `extension` | P2 | **mirrored** | `Extension` wrapper + `verify_needs_extensions`. `load_extension` landed on `SphinxApp` (**H4b**, done) |
-| `registry.py` | `registry` | P2 | **done** | source-suffix/parser, transforms/post-transforms, CSS/JS/static assets, LaTeX packages, HTML themes, `add_builder`/`add_domain`/`add_translator`/`add_html_math_renderer` |
+| `registry.py` | `registry` | P2 | **done** | source-suffix/parser, transforms/post-transforms, CSS/JS/static assets, LaTeX packages, HTML themes, `add_builder`/`add_domain`/`add_translator`/`add_html_math_renderer` (bookkeeping maps for `directives`/`roles`/`object_types`; `translation_handlers`/`enumerable_nodes`, dynamic factories, and `PyAppFacade` registration stubs remain open under H4c/H5a) |
 | `versioning.py` | `versioning` | P2 | **partial** | `VERSIONING_RATIO`, `levenshtein_distance`, `get_ratio`, `add_uids`, `merge_doctrees`, `VersionableNode`, and `apply_uid_transform` are unit-tested. **Gap:** not invoked from a read phase; `docutilsrs::doctree::Node` has no `uid`/`VersionableNode` impl. Track integration separately as **H8e**; algorithm tests are not a substitute for BuildEnvironment reread tests |
 | `config.py` | `config` | P2 | **mirrored** | `SphinxConfig`, 50+ built-in option registry, `ConfigVal`, `RebuildKind`, `ConfigOpt`, `convert_overrides`, alias sync (`master_doc`↔`root_doc`, `copyright`↔`project_copyright`), typed accessors, `py_read_conf_py` |
 | `util/*` | `util_*` | P2 | **mirrored** | `util_matching`, `util_console` (22 ANSI codes), `util_rst` (incl. `default_role`, **H1d**), `util_osutil`, `util_uri`, `util_lines`, `util_docstrings`. **Accepted deviation:** native `rst_escape` is the hardened sanitizer from `util_strypes` (all ASCII punctuation, controls, and indentation), rather than Sphinx's narrower symbol-only escape. |
@@ -490,7 +490,7 @@ in the notes column of the relevant row.
 | upstream script | Rust binary | upstream module | milestone | status |
 | --- | --- | --- | --- | --- |
 | `sphinx-quickstart` | `sphinx-quickstart-rs` | `sphinx.cmd.quickstart` | **C1** | **done** — fully native |
-| `sphinx-build` | `sphinx-build-rs` | `sphinx.cmd.build` + `sphinx.cmd.make_mode` | **C2** | **partial** — `-M` make-mode native; `-b` native for `html`/`latex`/`man`/`linkcheck`; other builders delegate to Python |
+| `sphinx-build` | `sphinx-build-rs` | `sphinx.cmd.build` + `sphinx.cmd.make_mode` | **C2** | **partial** — `-M` make-mode native; `-b` native for `NATIVE_BUILDERS` (14 builders incl. `html`, `dirhtml`, `singlehtml`, `text`, `gettext`, `changes`, `epub`, `texinfo`, `xml`, `pseudoxml`, `json`, `latex`, `man`, `linkcheck`); other builders delegate to Python |
 | `sphinx-apidoc` | `sphinx-apidoc-rs` | `sphinx.ext.apidoc` | **C3** | **done** — Python module/package/TOC generation + `--full` remain compatible; native Rust/Lean source discovery and generated module directives are implemented under **H14** |
 | `sphinx-autogen` | `sphinx-autogen-rs` | `sphinx.ext.autosummary.generate` | **C4** | **done** — RST scan, arg-parse, native stub generation |
 
@@ -499,8 +499,8 @@ Every binary honours `--use-python-impl` and `SPHINXDOCRS_PY_FALLBACK=1`.
 ```rust
 // src/sphinxdocrs/src/application.rs
 pub const NATIVE_BUILDERS: &[&str] = &[
-    "html", "json", "latex", "man", "linkcheck", "text", "xml", "pseudoxml",
-    "dirhtml", "singlehtml", "gettext", "changes",
+    "html", "singlehtml", "dirhtml", "text", "gettext", "changes", "epub",
+    "texinfo", "xml", "pseudoxml", "json", "latex", "man", "linkcheck",
 ];
 ```
 
@@ -564,11 +564,11 @@ manually because minijinja lacks it.
 | `src/application.rs` | `sphinx.application.Sphinx` | `SphinxApp`, `AppError`, `NATIVE_BUILDERS`, `is_native_builder`, `SphinxApp::load_extension`/`verify_needs_extensions` (**H4b** — `new` auto-loads `conf.py`'s `extensions` list, consulting the `docutilsrs_plugins` ADR 0005 resolver before falling back to plain Python `setup()`; the resolver module itself isn't part of the installed `docutilsrs` wheel yet, see the `python-source` note below) |
 | `src/app_events.rs` | `sphinx.events.EventManager` (native subset) | `AppEventManager`, `EventArg`, `SharedEvents` (`Rc<RefCell<_>>`) \u2014 PyO3-free event bus wired into `SphinxApp`/`BuildEnvironment` (**H4a**) |
 | `src/app_facade.rs` | \u2014 (no direct upstream analogue; bridges to `Sphinx`) | `PyAppFacade`, the `app`-shaped object passed to a loaded extension's `setup(app)` (**H4c**) |
-| `src/environment.rs` | `sphinx.environment.BuildEnvironment` | state skeleton (`all_docs`, `dependencies`, `included`, `reread_always`, `metadata`, `titles`/`longtitles`, `toc_num_entries`/`toc_secnumbers`, `toctree_includes`, `files_to_rebuild`, `glob_toctrees`, `numbered_toctrees`, `domaindata`, `temp_data`, `ref_context`, config-status constants) + `EnvProject` + `default_settings()`; `read_all_with_events` (**H4a**) |
+| `src/environment.rs` | `sphinx.environment.BuildEnvironment` | central build state (`all_docs`, `dependencies`, `included`, `metadata`, `titles`, toctree/index fields, `std`/`rst`/`py`/`js`/`c`/`cpp`/`rust`/`lean` domains), `find_files`, two-phase `read_docs`/`get_doctree`/`EnvPersisted` persistence, `resolve_xref_nodes`/`resolve_toctree_nodes`/cached intersphinx fallback, and `check_consistency` |
 | `src/registry.rs` | `sphinx.registry.SphinxComponentRegistry` | full P2 + P3 registration surface; `RegistryError` |
 | `src/config.rs` | `sphinx.config.Config` | `SphinxConfig`, `ConfigVal`, `MathRenderer`, `py_read_conf_py`; `SphinxConfig::needs_extensions()` (**H4b**) parses `conf.py`'s `needs_extensions = {...}` dict |
 | `src/versioning.rs` | `sphinx.versioning` | + `apply_uid_transform`, `UID_TRANSFORM_PRIORITY` |
-| `src/roles.rs` | `sphinx.roles` | tables + pure helpers |
+| `src/roles.rs` | `sphinx.roles` | role registries (`register_builtin_roles`), `format_rfc_target`, `parse_emphasized_literal`, `XRefRoleConfig`, `DefaultRoleConfig`; runtime lowering/resolution split across `docutilsrs::parser` and `environment.rs` |
 | `src/locale.rs` | `sphinx.locale` | `.po` parser, `TRANSLATORS` registry, `CATALOG_LOOKUP_ORDER` chain, `tr!` / `tr_c!`; `locale/` symlink → `../../sphinx/sphinx/locale` |
 | `src/intl.rs` | `sphinx.util.i18n` | catalogs, `write_mo` / MO codec, `docname_to_domain`, strftime→babel mapping, `format_date` |
 | `src/util_rst.rs` | `sphinx.util.rst` | `SECTIONING_CHARS`, `WIDECHARS_*`, `escape`, `textwidth`, `heading`, `prepend_prologue`, `append_epilogue` |
@@ -853,14 +853,14 @@ types, directives, roles, and index.
 
 | id | domain | notes |
 | --- | --- | --- |
-| **H3a** | ✅ `std` | labels/anonlabels (`:ref:`/`:numref:`/`:keyword:`), `:doc:`, glossary terms (`:term:`) — the three virtual `genindex`/`modindex`/`search` labels are seeded but their pages aren't generated yet. **Deferred**: `:option:`/`progoptions` (needs `.. program::` context), `:token:`/`productionlist`, citations, `numfig`-aware `:numref:` titles (→ **H5d**) |
-| **H3b** | ✅ `py` | `py:module`/`currentmodule`/`currentclass`/`function`/`class`/`method`/`classmethod`/`staticmethod`/`attribute`/`property`/`data`/`exception` object registration with indentation-tracked module/class nesting; `:py:func:`/`class`/`meth`/`classmethod`/`staticmethod`/`attr`/`data`/`exc`/`mod`/`obj` xref resolution incl. `~`-shortening and a leading-`.` relative-suffix lookup. Signatures are parsed with `ruff_python_parser` (`domains/py_sig.rs`), not hand-rolled paren splitting. Selected canonical type aliases and typed parameter docfields resolve through inventories (**H11.2e**); broader type-hint cross-linking, overload sets, and multi-module index merge semantics remain deferred |
+| **H3a** | ✅ `std` | labels/anonlabels (`:ref:`/`:numref:`/`:keyword:`), `:doc:`, `.. program::` / `:option:` (`progoptions`), glossary terms (`:term:`), and generated `genindex`/`py-modindex`/`search` pages (**H5e**/**H6**). **Deferred**: `:token:`/`.. productionlist::` resolution and `numfig`-aware `:numref:` title formatting (→ **H5d**) |
+| **H3b** | ✅ `py` | `py:module`/`currentmodule`/`currentclass`/`function`/`class`/`method`/`classmethod`/`staticmethod`/`attribute`/`property`/`data`/`exception` object registration with indentation-tracked module/class nesting; `:py:func:`/`class`/`meth`/`classmethod`/`staticmethod`/`attr`/`data`/`exc`/`mod`/`obj` xref resolution incl. `~`-shortening and a leading-`.` relative-suffix lookup. Signatures are parsed with `ruff_python_parser` (`domains/py_sig.rs`), not hand-rolled paren splitting. Selected canonical type aliases and typed parameter docfields resolve through inventories (**H11.2e**); overload sets in `PyDomain::objects`, broader AST type-hint cross-linking, and multi-module index merge semantics (`modindex_common_prefix`/`merge_domaindata`) remain deferred |
 | **H3c** | ✅ `rst` | `rst:directive` / `rst:directive:option` / `rst:role` object descriptions + xref resolution; nested directive-option aliases register under qualified owner names and resolve through `:rst:dir:` |
 | **H3d** | ✅ search objects | `BuildEnvironment::domain_objects()` aggregates every domain's `get_objects()`; `search.rs`'s `objects`/`objtypes`/`objnames` now mirror `IndexBuilder.get_objects`'s schema (prefix-grouped `[docindex, typeindex, priority, shortanchor, name]` tuples), and `indexentries` is populated from a new `.. index::` scanner (`domains/scan.rs::scan_index_entries`, `env.indexentries`). **Accepted deviation**: every object is treated as default priority (`0`) since `ObjectEntry` doesn't carry per-object priority, and `objnames`' human-readable type name is just the raw `objtype` string rather than a localized display name |
-| **H3e** | ✅ `js` | `js:module`/`function`/`class`/`method`/`attribute`/`data`, reusing the same nesting scanner as `py` but with a manual (non-`ruff`) paren-balance signature splitter (`domains/js_domain.rs`) since JS isn't Python; `:js:func:`/`class`/`meth`/`attr`/`data`/`mod` xref resolution. No `currentclass`-equivalent directive, matching upstream's smaller `js` domain surface |
+| **H3e** | ✅ `js` | `js:module`/`function`/`class`/`method`/`attribute`/`data`, reusing the same nesting scanner as `py` but with a manual (non-`ruff`) paren-balance signature splitter (`domains/js_domain.rs`) since JS isn't Python; `:js:func:`/`class`/`meth`/`attr`/`data`/`mod` xref resolution. No `currentclass`-equivalent directive, matching upstream's smaller `js` domain surface. **Deferred**: destructured/default-value parameter rendering beyond raw text passthrough and JSDoc `@param` annotations |
 | **H3f** | ⚠ **partial; native port active** | `c_domain.rs`, `cpp_domain.rs`, and environment alias/xref paths cover selected objects and references. The C/C++ reference pages now have 100% visible-text, link, and anchor overlap, but the upstream grammar/test matrices remain incomplete; no Python-domain fallback counts as native H3f completion |
-| **H3g** | deferred → **H14** `rust` | Rust declarations, `::` paths, reexports, impl members, rustdoc links, and rendered documentation require semantic source data; do not extend the generic text scanner as the primary analyzer |
-| **H3h** | deferred → **H14** `lean` | Lean namespaces, theorem/type declarations, notation, and declaration comments require a tree-sitter parse; use Arborium rather than line-oriented matching |
+| **H3g** | ✅ (**H14**) `rust` | `RustDomain` implemented in `domains/source_domain.rs` backed by `RustdocJsonAnalyzer` (**H14c/H14f**). **Boundary**: rustdoc JSON must match the pinned `rustdoc-types` schema, and generated `rust:*` entry points are the supported automatic integration path |
+| **H3h** | ✅ (**H14**) `lean` | `LeanDomain` implemented in `domains/source_domain.rs` backed by `ArboriumLeanAnalyzer` (**H14d/H14f**). **Boundary**: extraction is syntax-level; elaboration-only semantics and Lake/LeanArchitect/`doc-gen4` follow-ups live in `lean-blueprint-rust-port-plan.md` |
 
 #### H3f native C/C++ domain port
 
@@ -3651,6 +3651,46 @@ must remain green throughout.
   Pinned upstream 2.7.0 differential coverage and H15g.1-H15g.6 behavior
   mapping remain; optional H15g.7 integrations must not alter citation
   results.
+
+**Remaining module-level `**Deferred**` inventory (audited 2026-12-11):**
+
+- **Registry & extension bridge (`registry.rs`, `app_facade.rs`):**
+  `translation_handlers` and `enumerable_nodes` maps; dynamic factory methods
+  (`create_source_parser`, `create_builder`, `create_domains`); and wiring
+  `PyAppFacade` no-op stubs (`add_directive`, `add_role`, `add_domain`,
+  `add_builder`, `add_node`, `add_post_transform`, `add_autodocumenter`).
+- **Environment & roles (`environment.rs`, `roles.rs`, `intersphinx.rs`):**
+  dynamic `DomainsContainer` for extension-registered domains;
+  `missing-reference` / `warn-missing-reference` event callbacks and a universal
+  `doctree-resolved` hook; `intersphinx_cache_limit` expiry/refresh and
+  `intersphinx_disabled_reftypes` filtering; `GUILabel.run` (`&` accelerator),
+  `MenuSelection.run` (`‣`/accelerator), `Manpage.run` (`manpages_url`),
+  wiring `parse_emphasized_literal` (`:samp:`/`:file:`) into `<var>` nodes,
+  and structural `PendingXref` lowering for `:numref:`/`:keyword:`/`:any:`.
+- **Domains (`domains/std_domain.rs`, `domains/py_domain.rs`,
+  `domains/js_domain.rs`, `domains/c_domain.rs`, `domains/cpp_domain.rs`):**
+  `:token:` / `.. productionlist::` resolution; `numfig`-aware `:numref:`
+  title formatting and per-section `toc_secnumbers`; `:glob:` /
+  `:includehidden:` toctree filtering (**H5d**); `PyDomain::objects` overload-set
+  storage, broader Python AST type-hint cross-linking, and multi-module merge
+  semantics (`modindex_common_prefix` / `merge_domaindata`); JS
+  destructured/default-value parameter rendering and JSDoc `@param`
+  annotations; and remaining C/C++ declaration grammars / AST expression parity
+  (**H3f**).
+- **Builders & theming (`builders/mod.rs`, `builders/html.rs`,
+  `builders/json.rs`):** native help-project metadata builders (`qthelp`,
+  `devhelp`, `htmlhelp`, `applehelp` — **H7f**); full Texinfo body/menu/xref
+  parity and remaining EPUB/changes parity (**H7d**); remaining HTML
+  semantic/theme/search-index parity (**H11.2**); native local theme metadata
+  parsing (**H6d**); additional domain indices beyond `genindex`/`py-modindex`;
+  `JsonBuilder` consuming resolved `env` doctrees, hierarchical `toc`, `_images`,
+  domain/general `.fjson` indices, and `_sources` copy; and **keep-python**
+  builders `doctest`/`coverage` (**H7e**).
+- **Application, versioning, & i18n (`application.rs`, `versioning.rs`):**
+  parallel read/write (`-j`, **H8d**), doctree UID versioning integration
+  (`VersionableNode` on `docutilsrs::doctree::Node` + `apply_uid_transform`
+  during reads, **H8e**), and document-level Sphinx i18n translation
+  transforms.
 
 Suggested order if resuming:
 

@@ -14,10 +14,14 @@
 //! [`super::py_sig`] rather than hand-rolled paren splitting — see that
 //! module's doc comment.
 //!
-//! **Deferred**: overload sets, type-hint cross-linking, and
-//! multi-module merge semantics (`py_modindex`'s cross-module grouping)
-//! stay unported; only the common single-signature-per-object case is
-//! handled.
+//! **Deferred**: overload sets in [`PyDomain::objects`] (unlike
+//! [`super::cpp_domain::CPPDomain`], `PyDomain` still keys by
+//! `(objtype, fullname)` rather than preserving multiple signatures per
+//! callable, while `autodoc` renders `@overload` sets via `:no-index:`),
+//! broader AST-level type-hint cross-linking beyond canonical type aliases
+//! and typed parameter docfields in `environment.rs`, and multi-module merge
+//! semantics (`modindex_common_prefix` / `merge_domaindata` across parallel
+//! domain shards).
 
 use std::collections::HashMap;
 

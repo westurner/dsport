@@ -2,14 +2,15 @@
 //! `sphinx.domains.std.StandardDomain` (Tier **H3a**).
 //!
 //! Ported: labels/anonlabels (`:ref:`/`:numref:`/`:keyword:`), documents
-//! (`:doc:`), glossary terms (`:term:`), and the generic `objects` table
-//! backing them (mirrors `StandardDomain.objects`/`.note_object`).
+//! (`:doc:`), glossary terms (`:term:`), `.. program::` / `:option:`
+//! (`progoptions`), virtual `genindex`/`modindex`/`search` labels, and the
+//! generic `objects` table backing them (mirrors
+//! `StandardDomain.objects`/`.note_object`).
 //!
-//! **Deferred**: `:option:`/`progoptions` (needs a `.. program::`
-//! directive context, not modelled yet), `:token:`/`productionlist`,
-//! `numfig`-aware `:numref:` title formatting (**H5d**), the three
-//! virtual `genindex`/`modindex`/`search` document labels are seeded but
-//! the pages themselves aren't generated yet (**H5e**/**H3d**).
+//! **Deferred**: `:token:` / `.. productionlist::` registration and
+//! resolution, and `numfig`-aware `:numref:` title formatting (**H5d**;
+//! `:numref:` currently resolves targets like `:ref:` without `numfig_format`
+//! numbering).
 
 use std::collections::HashMap;
 

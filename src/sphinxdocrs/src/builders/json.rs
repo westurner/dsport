@@ -20,9 +20,13 @@
 //! | `SerializingHTMLBuilder.handle_finish` | [`JsonBuilder::build_all`] | write `globalcontext.json` after all pages |
 //! | `conf.py` `source_suffix` (list/dict) | [`JsonBuilder::source_suffixes`] | multiple extensions; mirrors Sphinx multi-suffix discovery |
 //!
-//! **Deferred**: full Jinja2 page templates, resolved hierarchical TOC tree,
-//! image handling, domain indices, i18n, and `_sources` copy. Search/index
-//! artifacts, CSS/JS assets, and auxiliary JSON files are emitted by
+//! **Deferred**: consuming stored/resolved doctrees from
+//! [`BuildEnvironment`] (currently re-parses RST source without MyST
+//! dispatch, xref resolution, or toctree expansion), full Jinja2 page
+//! templates, resolved hierarchical TOC tree, image handling (`_images`),
+//! domain/general indices (`genindex.fjson`/`py-modindex.fjson`), i18n, and
+//! `_sources` copy. `searchindex.json`, `objects.inv`, `search.fjson`,
+//! `last_build`, CSS/JS assets, and theme context options are emitted by
 //! [`JsonBuilder::build_all`].
 //!
 //! ## Multi-format projects

@@ -10,27 +10,28 @@
 //! | upstream | Rust target | notes |
 //! | --- | --- | --- |
 //! | `sphinx.domains.Domain` (shape) | [`Domain`] trait | documents the contract; `BuildEnvironment` holds concrete fields rather than a `dyn Domain` registry |
-//! | `sphinx.domains.c.CDomain` | [`c_domain::CDomain`] | Basic object and parameter xref registries; anchors come from parsed doctrees |
-//! | `sphinx.domains.cpp.CPPDomain` | [`cpp_domain::CPPDomain`] | Basic object and parameter xref registries; anchors come from parsed doctrees |
+//! | `sphinx.domains.c.CDomain` | [`c_domain::CDomain`] | **H3f** — native C declaration/parameter registry, attributes, and xref resolution (active port) |
+//! | `sphinx.domains.cpp.CPPDomain` | [`cpp_domain::CPPDomain`] | **H3f** — native C++ declaration/overload/template/namespace registry and xref resolution (active port) |
 //! | `sphinx.domains.javascript.JavaScriptDomain` | [`js_domain::JsDomain`] | **H3e** — `js:function`/`class`/`method`/`data`/`module` |
 //! | `sphinx.domains.python.PythonDomain` | [`py_domain::PyDomain`] | **H3b** — `py:module`/`function`/`class`/`method`/`attribute`/`data` |
 //! | `sphinx.domains.rst.ReSTDomain` | [`RstDomain`] | **H3c** — `rst:directive` / `rst:role` object descriptions |
-//! | `sphinx.domains.std.StandardDomain` | [`StdDomain`] | **H3a** — labels, `:ref:`/`:doc:`/`:term:`/`:numref:`/`:keyword:`, glossary |
+//! | `sphinx.domains.std.StandardDomain` | [`StdDomain`] | **H3a** — labels, `:ref:`/`:doc:`/`:term:`/`:numref:`/`:keyword:`, `:option:`/`progoptions`, glossary |
 //! | `sphinx.util.nodes.docname_join` | [`docname_join`] | resolve a `:doc:` target relative to the referring document |
 //! | `sphinx.util.nodes.process_index_entry` | [`scan::scan_index_entries`] | `.. index::` entry splitting (**H3d**/**H5e** input) |
 //!
 //! ## Accepted deviation (H5b)
 //!
 //! `docutilsrs` emits structural `PendingXref` nodes for registered roles;
-//! the text-level scan ([`scan::scan_xref_roles`]) remains the source of the
-//! environment's read-phase xref inventory and also collects roles not yet
+//! the text-level scan ([`scan::scan_xref_roles`]) remains compatibility
+//! metadata for the read-phase xref inventory and also collects roles not yet
 //! emitted structurally, including `:numref:`, `:confval:`, `:keyword:`,
 //! `:any:`, `:py:classmethod:`, `:py:staticmethod:`, `:py:obj:`, and
 //! `:js:func:`.
 //!
-//! **Deferred** (not yet ported): full C/C++ declaration parsing and
-//! namespace-aware C++ object lookup; `:option:`/`:token:`/`:productionlist:`
-//! resolution; `numfig`-aware `:numref:` title formatting.
+//! **Deferred**: remaining C/C++ declaration grammar and AST/expression parity
+//! (**H3f**); `:token:` / `:productionlist:` resolution; `numfig`-aware
+//! `:numref:` title formatting (**H5d**); and app-facing Python domain
+//! registration (`PyAppFacade.add_domain`).
 
 mod py_sig;
 mod signature;

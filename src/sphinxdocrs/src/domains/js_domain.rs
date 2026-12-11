@@ -9,9 +9,10 @@
 //! only understands Python — JS signatures are parsed with a simple
 //! paren-balance scan instead.
 //!
-//! **Deferred**: destructured/default-value parameter rendering beyond
-//! raw text passthrough, JS-specific type annotations (JSDoc `@param`
-//! comments aren't consulted — only the directive's own argument line).
+//! **Deferred** (**H3e**): destructured/default-value parameter rendering
+//! beyond raw text passthrough, and JS-specific type annotations (JSDoc
+//! `@param` comments aren't consulted — only the directive's own argument
+//! line).
 
 use std::collections::HashMap;
 

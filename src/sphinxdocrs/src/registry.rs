@@ -1,7 +1,7 @@
 //! `sphinxdocrs::registry` — Rust port of `sphinx.registry.SphinxComponentRegistry`.
 //!
-//! **P2 subset**: pure data-structure operations that carry no builder,
-//! domain, or environment dependency:
+//! Covers the pure data-structure and P3 introspection/asset registration
+//! maps:
 //!
 //! * Source suffix / parser registration (`add_source_suffix`,
 //!   `add_source_parser`, `get_source_parser`, `get_source_parsers`).
@@ -9,16 +9,25 @@
 //! * Asset registration: CSS files, JS files, static directories.
 //! * LaTeX package management.
 //! * HTML theme registration.
+//! * Builder, domain, directive, role, object-type, node (`add_node`),
+//!   translator, and HTML math-renderer maps.
 //!
-//! **Deferred to P3** (requires builders / domains / translators): the
-//! `builders`, `domains`, `translators`, `translation_handlers`,
-//! `enumerable_nodes`, `html_math_renderers` maps; `load_extension`;
-//! `create_source_parser`; `create_builder`; `create_domains`.
+//! **Deferred**: `translation_handlers` and `enumerable_nodes` maps;
+//! dynamic factory methods (`create_source_parser`, `create_builder`,
+//! `create_domains`) — `SphinxApp` currently constructs native builders,
+//! domains, and parsers directly rather than instantiating Python classes from
+//! registry maps; and app-facing Python extension registration in
+//! [`crate::app_facade::PyAppFacade`] (`add_directive`, `add_role`,
+//! `add_domain`, `add_builder`, `add_node`, `add_post_transform`, and
+//! `add_autodocumenter` remain no-op stubs). Note that [`SphinxComponentRegistry::directives`],
+//! [`SphinxComponentRegistry::roles`], and
+//! [`SphinxComponentRegistry::object_types`] are bookkeeping-only maps, while
+//! runtime extension loading lives in [`crate::application::SphinxApp::load_extension`].
 //!
 //! The Rust `source_parsers` map stores **parser class names** (`String`)
-//! rather than Python class objects, because we don't have Python class
-//! types at this level. The PyO3 bridge (P3) will resolve class names to
-//! actual Python types when constructing a parser instance.
+//! rather than Python class objects; native parser dispatch maps configured
+//! filetypes such as `"restructuredtext"` and `"myst"` in
+//! [`crate::environment::BuildEnvironment`].
 
 use std::cell::RefCell;
 use std::collections::HashMap;

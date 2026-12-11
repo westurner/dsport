@@ -1,12 +1,12 @@
 //! `sphinxdocrs::environment` — Rust port of `sphinx.environment`.
 //!
-//! `BuildEnvironment` skeleton: the global state accumulator that tracks
-//! all parsed documents and their metadata. This is the structural port
-//! of `sphinx.environment.BuildEnvironment.__init__`.
+//! `BuildEnvironment` is the global state accumulator that tracks all parsed
+//! documents, metadata, doctrees, domain inventories, and incremental cache
+//! state for a Sphinx build.
 //!
 //! ## What is ported
 //!
-//! | upstream attribute | Rust field | notes |
+//! | upstream attribute / method | Rust target | notes |
 //! | --- | --- | --- |
 //! | `all_docs` | [`BuildEnvironment::all_docs`] | docname → read-time μs |
 //! | `dependencies` | [`BuildEnvironment::dependencies`] | docname → dep file set |
@@ -21,16 +21,21 @@
 //! | `files_to_rebuild` | [`BuildEnvironment::files_to_rebuild`] | rebuild dependents |
 //! | `glob_toctrees` | [`BuildEnvironment::glob_toctrees`] | docnames with :glob: |
 //! | `numbered_toctrees` | [`BuildEnvironment::numbered_toctrees`] | :numbered: docnames |
-//! | `domaindata` | [`BuildEnvironment::domaindata`] | domain-specific data |
+//! | `domaindata` + typed domains | `std_domain`, `rst_domain`, `py_domain`, `js_domain`, `c_domain`, `cpp_domain`, `rust_domain`, `lean_domain` | concrete domain fields + persistence |
 //! | `temp_data` | [`BuildEnvironment::temp_data`] | per-read scratch space |
 //! | `ref_context` | [`BuildEnvironment::ref_context`] | cross-ref context |
 //! | `config_status` | [`BuildEnvironment::config_status`] | config change state |
 //! | `settings` | [`BuildEnvironment::settings`] | docutils settings |
-//! | `srcdir` | [`BuildEnvironment::srcdir`] | source directory |
-//! | `doctreedir` | [`BuildEnvironment::doctreedir`] | doctree output directory |
+//! | `srcdir` / `doctreedir` | [`BuildEnvironment::srcdir`] / [`BuildEnvironment::doctreedir`] | source and doctree dirs |
+//! | `find_files` / `read_all` / `get_outdated` | [`BuildEnvironment::find_files`], [`BuildEnvironment::read_docs`], [`BuildEnvironment::get_outdated`] | discovery, two-phase reads, incremental persistence |
+//! | `get_doctree` / `resolve_references` | [`BuildEnvironment::get_doctree`], [`BuildEnvironment::resolve_references`], [`BuildEnvironment::resolve_xref_nodes`] | doctree store + in-place xref/toctree/intersphinx resolution |
 //!
-//! **Deferred** (needs full Sphinx app wiring): `domains` (DomainsContainer),
-//! full `setup()` hook, `get_doctree`, `resolve_references`, search index.
+//! **Deferred**: dynamic `DomainsContainer` for extension-registered domains;
+//! `missing-reference` / `warn-missing-reference` event callbacks and a
+//! universal `doctree-resolved` hook; `numfig` / per-section heading numbering
+//! and `:glob:` / `:includehidden:` toctree filtering (**H5c/H5d**); doctree
+//! UID versioning integration during reads (**H8e**); parallel read sharding
+//! (**H8d**); and full Sphinx i18n translation transforms.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

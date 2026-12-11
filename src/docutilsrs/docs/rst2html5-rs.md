@@ -17,6 +17,9 @@ When {option}`--py` is passed, execution is delegated to Python Docutils. See
 ```{program} rst2html5-rs
 ```
 
+```{include} rst-parser-options.md
+```
+
 ### Diagnostic and Execution Options
 
 ````{option} -v, --verbose

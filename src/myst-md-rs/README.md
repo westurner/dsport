@@ -55,6 +55,54 @@ src/myst-md-rs/
 ```
 
 
+### `myst_md_rs` Parser Options
+
+`myst_md_rs` parses MyST Markdown
+and supports the same CLI options as the `rst2*-rs` programs. 
+
+`myst_md_rs::DoctreeOptions` exposes the same parser-safety
+and include-path options as `docutilsrs::ParserOptions` and converts directly
+from `&docutilsrs::ParserOptions`:
+
+````{code-block} rust
+let options = myst_md_rs::DoctreeOptions {
+    file_insertion_enabled: false,
+    raw_enabled: false,
+    root_prefix: None,
+    source_root: Some("/path/to/project".into()),
+    include_outside_srcroot_patterns: vec!["../README.md".into()],
+    ..Default::default()
+};
+
+// Or inherit the same options from `docutilsrs::ParserOptions`:
+let parser_opts = common_options.parser_options();
+let myst_opts = myst_md_rs::DoctreeOptions::from(&parser_opts);
+````
+
+`file_insertion_enabled` controls MyST `{include}` and delegated RST file
+insertion. (default: true)
+
+`raw_enabled` controls raw HTML, MyST `{raw}`, and delegated RST
+`.. raw::`. (default: )`true`.
+
+`root_prefix` is prepended when an included
+path starts with `/`.
+
+`source_root` is an optional directory that confines MyST
+include paths (default `None`),
+
+`include_outside_srcroot_patterns` lists
+glob exceptions relative to `source_root`.
+For example, set `include_outside_srcroot_patterns = ["../README.md"]` to allow only `./README.md` to be read by when `srcroot = "./docs"`.
+
+For Python and Sphinx callers, `myst_md_rs` also retains upstream `MyST-Parser`
+configuration (`MdParserConfig` fields / `myst_*` settings in `conf.py` or
+`settings_overrides`, and file-level YAML `myst:` topmatter) via
+`DoctreeOptions::apply_python_config_entry` and the `settings_overrides`
+argument on `myst_md_rs.render_html`, `myst_md_rs.parse_to_html`,
+`myst_md_rs.parse_to_pseudoxml`, and `myst_md_rs.parse_to_xml`.
+
+
 ## Citation
 
 Suggested citation for the original MyST-Parser project:

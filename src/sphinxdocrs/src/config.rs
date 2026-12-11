@@ -1650,6 +1650,60 @@ impl SphinxConfig {
             Env,
             "Enable docutils/MyST raw directives, raw HTML, and raw roles",
         );
+        add(
+            "root_prefix",
+            Null,
+            Env,
+            "Root prefix prepended when an included path starts with `/`",
+        );
+        add(
+            "sphinx_compat",
+            Bool(false),
+            Env,
+            "Use upstream Sphinx/MyST-Parser include path resolution (allow relative includes outside srcdir when file_insertion_enabled is true)",
+        );
+        add(
+            "include_outside_srcroot_patterns",
+            List(vec![]),
+            Env,
+            "Glob patterns (relative to srcdir, or absolute) of files outside srcdir allowed in include directives",
+        );
+        // Upstream MyST-Parser (`MdParserConfig`) options
+        add("myst_commonmark_only", Bool(false), Env, "Use strict CommonMark parser");
+        add("myst_gfm_only", Bool(false), Env, "Use strict GitHub Flavored Markdown parser");
+        add("myst_enable_extensions", List(vec![]), Env, "Enabled MyST syntax extensions");
+        add("myst_disable_syntax", List(vec![]), Env, "Disabled CommonMark syntax elements");
+        add("myst_all_links_external", Bool(false), Env, "Parse all links as external hyperlinks");
+        add("myst_links_external_new_tab", Bool(false), Env, "Open external links in a new tab");
+        add(
+            "myst_url_schemes",
+            List(vec![
+                Str("http".into()),
+                Str("https".into()),
+                Str("mailto".into()),
+                Str("ftp".into()),
+            ]),
+            Env,
+            "URI schemes converted to external links",
+        );
+        add("myst_fence_as_directive", List(vec![]), Env, "Code fences interpreted as directives");
+        add("myst_number_code_blocks", List(vec![]), Env, "Languages to line-number in code blocks");
+        add("myst_title_to_header", Bool(false), Env, "Convert front-matter title to H1");
+        add("myst_heading_anchors", Int(0), Env, "Heading level depth to assign HTML anchors");
+        add("myst_html_meta", Map(vec![]), Env, "HTML meta tags");
+        add("myst_footnote_sort", Bool(true), Env, "Sort footnotes by reference order");
+        add("myst_footnote_transition", Bool(true), Env, "Insert transition before sorted footnotes");
+        add("myst_words_per_minute", Int(200), Env, "Words per minute for reading speed");
+        add("myst_substitutions", Map(vec![]), Env, "MyST substitutions mapping");
+        add("myst_sub_delimiters", List(vec![Str("{".into()), Str("}".into())]), Env, "Substitution delimiters");
+        add("myst_linkify_fuzzy_links", Bool(true), Env, "Recognise URLs without schema prefixes");
+        add("myst_dmath_allow_labels", Bool(true), Env, "Parse `$$...$$ (label)`");
+        add("myst_dmath_allow_space", Bool(true), Env, "Allow spaces in `$ ... $`");
+        add("myst_dmath_allow_digits", Bool(true), Env, "Allow digits adjacent to `$`");
+        add("myst_dmath_double_inline", Bool(false), Env, "Parse inline `$$ ... $$`");
+        add("myst_enable_checkboxes", Bool(false), Env, "Enable tasklist checkboxes");
+        add("myst_strikethrough_single_tilde", Bool(false), Env, "Allow single tilde strikethrough");
+        add("myst_colon_fence_exact_match", Bool(false), Env, "Require matching colon fence count");
         // Intersphinx
         add(
             "intersphinx_mapping",
@@ -2392,6 +2446,60 @@ impl SphinxConfig {
         self.get("raw_enabled")
             .and_then(|v| v.as_bool())
             .unwrap_or(true)
+    }
+
+    /// `sphinx_compat` — match upstream Sphinx/MyST-Parser include path
+    /// resolution instead of confining MyST includes to `srcdir`.
+    /// Falls back to `SPHINXDOCRS_COMPAT` when not set via `conf.py` or `-D`.
+    pub fn sphinx_compat(&self) -> bool {
+        self.sphinx_compat_with_env(std::env::var("SPHINXDOCRS_COMPAT").ok().as_deref())
+    }
+
+    pub(crate) fn sphinx_compat_with_env(&self, env_val: Option<&str>) -> bool {
+        if let Some(raw) = self.overrides.get("sphinx_compat")
+            && let Ok(ConfigVal::Bool(val)) =
+                ConfigVal::coerce_override(&ConfigVal::Bool(false), raw)
+        {
+            return val;
+        }
+        if let Some(val) = self.raw_config.get("sphinx_compat").and_then(|v| v.as_bool()) {
+            return val;
+        }
+        if let Some(env_val) = env_val {
+            return matches!(
+                env_val.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
+        }
+        false
+    }
+
+    /// `include_outside_srcroot_patterns` — glob patterns (relative to `srcdir`,
+    /// or absolute) permitting specific files outside `srcdir` such as
+    /// `../README.md`.
+    pub fn include_outside_srcroot_patterns(&self) -> Vec<String> {
+        self.get("include_outside_srcroot_patterns")
+            .and_then(|v| {
+                if let ConfigVal::List(items) = v {
+                    Some(
+                        items
+                            .iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect(),
+                    )
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default()
+    }
+
+    /// `root_prefix` — optional root directory prepended to absolute include paths.
+    pub fn root_prefix(&self) -> Option<std::path::PathBuf> {
+        self.get("root_prefix")
+            .and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from)
     }
 
     /// `html_sourcelink_suffix`.
@@ -3304,6 +3412,48 @@ imgmath_dvisvgm = 'dvisvgm-custom'
         let exts = cfg.extensions();
         assert!(exts.contains(&"sphinx.ext.autodoc".to_string()));
         assert!(exts.contains(&"sphinx.ext.mathjax".to_string()));
+    }
+
+    #[test]
+    fn sphinx_compat_and_include_outside_srcroot_patterns_cover_all_branches() {
+        let mut raw = HashMap::new();
+        raw.insert("sphinx_compat".into(), ConfigVal::Bool(true));
+        raw.insert(
+            "include_outside_srcroot_patterns".into(),
+            ConfigVal::List(vec![ConfigVal::Str("../README.md".into()), ConfigVal::Int(1)]),
+        );
+        let cfg = SphinxConfig::new(raw.clone(), HashMap::new());
+        assert!(cfg.sphinx_compat());
+        assert_eq!(cfg.include_outside_srcroot_patterns(), vec!["../README.md"]);
+
+        let mut overrides = HashMap::new();
+        overrides.insert("sphinx_compat".into(), "0".into());
+        overrides.insert(
+            "include_outside_srcroot_patterns".into(),
+            "../README.md, ../*.txt".into(),
+        );
+        let overridden = SphinxConfig::new(raw, overrides);
+        assert!(!overridden.sphinx_compat());
+        assert_eq!(
+            overridden.include_outside_srcroot_patterns(),
+            vec!["../README.md", "../*.txt"]
+        );
+
+        let mut bad_raw = HashMap::new();
+        bad_raw.insert("sphinx_compat".into(), ConfigVal::Str("not-bool".into()));
+        bad_raw.insert(
+            "include_outside_srcroot_patterns".into(),
+            ConfigVal::Bool(true),
+        );
+        let mut bad_overrides = HashMap::new();
+        bad_overrides.insert("sphinx_compat".into(), "invalid".into());
+        let bad_cfg = SphinxConfig::new(bad_raw, bad_overrides);
+        assert!(bad_cfg.include_outside_srcroot_patterns().is_empty());
+        assert!(!bad_cfg.sphinx_compat_with_env(None));
+        assert!(bad_cfg.sphinx_compat_with_env(Some("1")));
+        assert!(bad_cfg.sphinx_compat_with_env(Some("true")));
+        assert!(!bad_cfg.sphinx_compat_with_env(Some("0")));
+        let _ = bad_cfg.sphinx_compat();
     }
 }
 

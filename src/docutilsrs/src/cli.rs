@@ -1,5 +1,5 @@
 use clap::Args;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Parser-time security and path-resolution options shared by `docutilsrs`
 /// native parsers (`.rst` and `.tex`/`.latex`).
@@ -15,6 +15,9 @@ pub struct ParserOptions {
     pub root_prefix: Option<PathBuf>,
     /// Optional root directory that file inclusions must remain within.
     pub source_root: Option<PathBuf>,
+    /// Glob patterns (relative to `source_root`, or absolute) permitting
+    /// specific files outside `source_root` such as `../README.md`.
+    pub include_outside_srcroot_patterns: Vec<String>,
 }
 
 impl Default for ParserOptions {
@@ -24,8 +27,218 @@ impl Default for ParserOptions {
             raw_enabled: true,
             root_prefix: None,
             source_root: None,
+            include_outside_srcroot_patterns: Vec::new(),
         }
     }
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut norm = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !norm.pop() {
+                    norm.push(comp);
+                }
+            }
+            other => norm.push(other),
+        }
+    }
+    norm
+}
+
+fn path_to_posix(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn relative_posix_path(base: &Path, target: &Path) -> Option<String> {
+    let base_comps: Vec<_> = base.components().collect();
+    let target_comps: Vec<_> = target.components().collect();
+    if base_comps.first() != target_comps.first()
+        && matches!(
+            (base_comps.first(), target_comps.first()),
+            (
+                Some(std::path::Component::RootDir | std::path::Component::Prefix(_)),
+                _
+            ) | (
+                _,
+                Some(std::path::Component::RootDir | std::path::Component::Prefix(_))
+            )
+        )
+    {
+        return None;
+    }
+    let common = base_comps
+        .iter()
+        .zip(target_comps.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut parts: Vec<String> = Vec::new();
+    for comp in &base_comps[common..] {
+        if matches!(comp, std::path::Component::Normal(_)) {
+            parts.push("..".to_string());
+        }
+    }
+    for comp in &target_comps[common..] {
+        match comp {
+            std::path::Component::Normal(seg) => parts.push(seg.to_string_lossy().into_owned()),
+            std::path::Component::ParentDir => parts.push("..".to_string()),
+            _ => {}
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Match a shell/Sphinx-style glob pattern (`*`, `**`, `**/`, `?`, `[!...]`)
+/// against a POSIX-normalized path string.
+///
+/// Wildcard segments (`*`, `**`, `?`, `[...]`) never match `".."` so patterns
+/// like `"../**/*.md"` cannot traverse further upward than explicitly stated.
+pub fn glob_match(pattern: &str, text: &str) -> bool {
+    let pat_norm = pattern.replace('\\', "/");
+    let txt_norm = text.replace('\\', "/");
+    if pat_norm.starts_with('/') != txt_norm.starts_with('/') {
+        return false;
+    }
+    let pat_segs: Vec<&str> = pat_norm
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    let txt_segs: Vec<&str> = txt_norm
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    glob_match_segments(&pat_segs, &txt_segs)
+}
+
+fn glob_match_segments(pat: &[&str], txt: &[&str]) -> bool {
+    if pat.is_empty() {
+        return txt.is_empty();
+    }
+    if pat[0] == "**" {
+        if glob_match_segments(&pat[1..], txt) {
+            return true;
+        }
+        return !txt.is_empty() && txt[0] != ".." && glob_match_segments(pat, &txt[1..]);
+    }
+    if txt.is_empty() {
+        return false;
+    }
+    if pat[0] == ".." {
+        return txt[0] == ".." && glob_match_segments(&pat[1..], &txt[1..]);
+    }
+    if txt[0] == ".." {
+        return false;
+    }
+    let p_chars: Vec<char> = pat[0].chars().collect();
+    let t_chars: Vec<char> = txt[0].chars().collect();
+    glob_match_segment_chars(&p_chars, &t_chars) && glob_match_segments(&pat[1..], &txt[1..])
+}
+
+fn glob_match_segment_chars(pat: &[char], txt: &[char]) -> bool {
+    if pat.is_empty() {
+        return txt.is_empty();
+    }
+    match pat[0] {
+        '*' => {
+            if glob_match_segment_chars(&pat[1..], txt) {
+                return true;
+            }
+            !txt.is_empty() && glob_match_segment_chars(pat, &txt[1..])
+        }
+        '?' => !txt.is_empty() && glob_match_segment_chars(&pat[1..], &txt[1..]),
+        '[' => {
+            if txt.is_empty() {
+                return false;
+            }
+            let mut j = 1;
+            let negate = j < pat.len() && (pat[j] == '!' || pat[j] == '^');
+            if negate {
+                j += 1;
+            }
+            if j < pat.len() && pat[j] == ']' {
+                j += 1;
+            }
+            while j < pat.len() && pat[j] != ']' {
+                j += 1;
+            }
+            if j >= pat.len() {
+                return txt[0] == '[' && glob_match_segment_chars(&pat[1..], &txt[1..]);
+            }
+            let class_start = if negate { 2 } else { 1 };
+            let class = &pat[class_start..j];
+            let ch = txt[0];
+            let mut matched = false;
+            let mut k = 0;
+            while k < class.len() {
+                if k + 2 < class.len() && class[k + 1] == '-' {
+                    if ch >= class[k] && ch <= class[k + 2] {
+                        matched = true;
+                    }
+                    k += 3;
+                } else {
+                    if ch == class[k] {
+                        matched = true;
+                    }
+                    k += 1;
+                }
+            }
+            let ok = if negate { !matched } else { matched };
+            ok && glob_match_segment_chars(&pat[j + 1..], &txt[1..])
+        }
+        c => !txt.is_empty() && txt[0] == c && glob_match_segment_chars(&pat[1..], &txt[1..]),
+    }
+}
+
+/// Check that `target_path` stays within `source_root`, or matches one of
+/// `allow_patterns` (glob patterns relative to `source_root`, or absolute).
+/// Symlinks are canonicalized before matching so a symlink inside `source_root`
+/// cannot bypass the allowlist.
+pub fn check_include_source_root(
+    target_path: &Path,
+    source_root: &Path,
+    allow_patterns: &[String],
+) -> Result<(), String> {
+    let canon_root = source_root
+        .canonicalize()
+        .unwrap_or_else(|_| lexical_normalize(source_root));
+    let check_path = if target_path.exists() {
+        target_path
+            .canonicalize()
+            .unwrap_or_else(|_| lexical_normalize(target_path))
+    } else {
+        lexical_normalize(target_path)
+    };
+    if check_path.starts_with(&canon_root) {
+        return Ok(());
+    }
+    if !allow_patterns.is_empty() {
+        let abs_posix = path_to_posix(&check_path);
+        let rel_posix = relative_posix_path(&canon_root, &check_path);
+        for raw_pat in allow_patterns {
+            let trimmed = raw_pat.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let normalized_pat = trimmed.replace('\\', "/");
+            if Path::new(trimmed).is_absolute() {
+                if glob_match(&normalized_pat, &abs_posix) {
+                    return Ok(());
+                }
+            } else if let Some(rel) = &rel_posix {
+                let pat = normalized_pat.trim_start_matches("./");
+                if glob_match(pat, rel) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err(format!(
+        "path {:?} escapes source root {}",
+        target_path.display(),
+        source_root.display()
+    ))
 }
 
 fn parse_cli_bool(val: &str) -> Option<bool> {
@@ -67,6 +280,14 @@ pub struct CommonOptions {
 
     #[arg(long = "halt", num_args = 0..=1)]
     pub halt: Option<String>,
+
+    #[arg(
+        long = "include-outside-srcroot-patterns",
+        value_name = "GLOB",
+        action = clap::ArgAction::Append,
+        value_delimiter = ','
+    )]
+    pub include_outside_srcroot_patterns: Vec<String>,
 
     #[arg(long = "input-encoding", num_args = 0..=1)]
     pub input_encoding: Option<String>,
@@ -181,6 +402,9 @@ pub struct CommonOptions {
 
     #[arg(long = "source-link", num_args = 0..=1)]
     pub source_link: Option<String>,
+
+    #[arg(long = "source-root", value_name = "DIR", num_args = 0..=1)]
+    pub source_root: Option<String>,
 
     #[arg(long = "source-url", num_args = 0..=1)]
     pub source_url: Option<String>,
@@ -586,7 +810,19 @@ impl CommonOptions {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from),
-            source_root: None,
+            source_root: self
+                .source_root
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
+            include_outside_srcroot_patterns: self
+                .include_outside_srcroot_patterns
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
         }
     }
 }
@@ -610,9 +846,119 @@ mod tests {
         no_flags.no_file_insertion = Some(String::new());
         no_flags.no_raw = Some("1".into());
         no_flags.root_prefix = Some("/sandbox".into());
+        no_flags.source_root = Some("/sandbox/docs".into());
+        no_flags.include_outside_srcroot_patterns = vec![" ../README.md ".into(), "".into()];
         let parsed = no_flags.parser_options();
         assert!(!parsed.file_insertion_enabled);
         assert!(!parsed.raw_enabled);
         assert_eq!(parsed.root_prefix, Some(PathBuf::from("/sandbox")));
+        assert_eq!(parsed.source_root, Some(PathBuf::from("/sandbox/docs")));
+        assert_eq!(
+            parsed.include_outside_srcroot_patterns,
+            vec!["../README.md".to_string()]
+        );
+
+        use clap::Parser as _;
+        #[derive(clap::Parser)]
+        struct TestCli {
+            #[command(flatten)]
+            common: CommonOptions,
+        }
+        let cli = TestCli::try_parse_from([
+            "rst2html5-rs",
+            "--source-root",
+            "/proj/docs",
+            "--include-outside-srcroot-patterns",
+            "../README.md,../*.rst",
+            "--include-outside-srcroot-patterns",
+            "../CHANGELOG.md",
+        ])
+        .unwrap();
+        let cli_parsed = cli.common.parser_options();
+        assert_eq!(cli_parsed.source_root, Some(PathBuf::from("/proj/docs")));
+        assert_eq!(
+            cli_parsed.include_outside_srcroot_patterns,
+            vec!["../README.md", "../*.rst", "../CHANGELOG.md"]
+        );
+    }
+
+    #[test]
+    fn glob_match_covers_wildcards_double_star_question_and_char_classes() {
+        assert!(glob_match("../README.md", "../README.md"));
+        assert!(!glob_match("../README.md", "../OTHER.md"));
+        assert!(!glob_match("../README.md", "../../README.md"));
+        assert!(glob_match("../*.md", "../README.md"));
+        assert!(!glob_match("../*.md", "../sub/README.md"));
+        assert!(glob_match("../**/*.md", "../README.md"));
+        assert!(glob_match("../**/*.md", "../a/b/guide.md"));
+        assert!(!glob_match("../**/*.md", "../../README.md"));
+        assert!(!glob_match("**/README.md", "../README.md"));
+        assert!(glob_match("../**/README.md", "../README.md"));
+        assert!(glob_match("**/README.md", "README.md"));
+        assert!(glob_match("../**", "../a/b.txt"));
+        assert!(!glob_match("/abs/path", "abs/path"));
+        assert!(!glob_match("../README.md", "../"));
+        assert!(glob_match("../doc?.md", "../doc1.md"));
+        assert!(!glob_match("../doc?.md", "../doc/.md"));
+        assert!(glob_match("../doc[1-3].md", "../doc2.md"));
+        assert!(!glob_match("../doc[1-3].md", "../doc9.md"));
+        assert!(glob_match("../doc[!0-9].md", "../doca.md"));
+        assert!(!glob_match("../doc[!0-9].md", "../doc5.md"));
+        assert!(!glob_match("../doc[!a].md", "../doc/"));
+        assert!(glob_match("../[]a].md", "../].md"));
+        assert!(glob_match("../unterminated[a.md", "../unterminated[a.md"));
+    }
+
+    #[test]
+    fn check_include_source_root_handles_inside_allow_globs_missing_and_symlinks() {
+        let tmp = std::env::temp_dir().join(format!("docutilsrs_allow_glob_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let root = tmp.join("docs");
+        let sub = root.join("sub");
+        let outside = tmp.join("outside");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let inside_file = sub.join("page.md");
+        let readme = tmp.join("README.md");
+        let secret = outside.join("secret.md");
+        std::fs::write(&inside_file, "inside").unwrap();
+        std::fs::write(&readme, "readme").unwrap();
+        std::fs::write(&secret, "secret").unwrap();
+
+        // Inside source_root is always allowed without patterns.
+        assert!(check_include_source_root(&inside_file, &root, &[]).is_ok());
+
+        // Outside source_root is rejected without matching patterns (and empty patterns are ignored).
+        assert!(check_include_source_root(&readme, &root, &["".into(), "  ".into()]).is_err());
+
+        // Relative glob allowlist permits ../README.md while still rejecting ../outside/secret.md.
+        let patterns = vec!["./../README.md".to_string()];
+        assert!(check_include_source_root(&readme, &root, &patterns).is_ok());
+        assert!(check_include_source_root(&secret, &root, &patterns).is_err());
+
+        // Non-existent path outside source_root uses lexical normalization.
+        let missing_allowed = root.join("../CHANGELOG.md");
+        assert!(
+            check_include_source_root(&missing_allowed, &root, &["../*.md".to_string()]).is_ok()
+        );
+        assert!(
+            check_include_source_root(&root.join("../../etc/passwd"), &root, &["../*.md".into()])
+                .is_err()
+        );
+
+        // Absolute glob pattern matches canonical absolute path.
+        let abs_pat = format!("{}/README.md", tmp.canonicalize().unwrap().display());
+        assert!(check_include_source_root(&readme, &root, &[abs_pat]).is_ok());
+
+        // Symlink inside docs/ pointing to secret outside docs/ must canonicalize before matching.
+        #[cfg(unix)]
+        {
+            let link = root.join("evil.md");
+            std::os::unix::fs::symlink(&secret, &link).unwrap();
+            assert!(check_include_source_root(&link, &root, &patterns).is_err());
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -844,6 +844,7 @@ fn rst_parser_enforces_file_insertion_raw_and_source_root_options() {
         raw_enabled: false,
         root_prefix: None,
         source_root: Some(root.clone()),
+        ..Default::default()
     };
     let disabled_tree = docutilsrs::parse_rst_with_security_options(
         source,
@@ -883,6 +884,7 @@ fn rst_parser_enforces_file_insertion_raw_and_source_root_options() {
         raw_enabled: true,
         root_prefix: None,
         source_root: Some(root.clone()),
+        ..Default::default()
     };
     let confined_src = ".. include:: child.rst\n\n.. literalinclude:: ../secret.txt\n\n.. raw:: html\n\n   <p>ok</p>\n";
     let confined_tree = docutilsrs::parse_rst_with_security_options(
@@ -900,6 +902,38 @@ fn rst_parser_enforces_file_insertion_raw_and_source_root_options() {
     assert!(
         confined_xml.contains("<raw format=\"html\""),
         "{confined_xml}"
+    );
+
+    let readme = tmp.join("README.rst");
+    std::fs::write(&readme, "Allowed external README.\n").unwrap();
+    let allowlisted = docutilsrs::ParserOptions {
+        file_insertion_enabled: true,
+        raw_enabled: true,
+        root_prefix: None,
+        source_root: Some(root.clone()),
+        include_outside_srcroot_patterns: vec!["../README.*".to_string()],
+    };
+    let allowlisted_src = ".. include:: ../README.rst\n\n.. literalinclude:: ../secret.txt\n";
+    let allowlisted_tree = docutilsrs::parse_rst_with_security_options(
+        allowlisted_src,
+        main_path.to_str().unwrap(),
+        TitlePromotion::Promote,
+        true,
+        false,
+        &allowlisted,
+    );
+    let allowlisted_xml = pseudo_xml(&allowlisted_tree);
+    assert!(
+        allowlisted_xml.contains("Allowed external README."),
+        "{allowlisted_xml}"
+    );
+    assert!(
+        !allowlisted_xml.contains("TOP_SECRET_VALUE"),
+        "{allowlisted_xml}"
+    );
+    assert!(
+        allowlisted_xml.contains("escapes source root"),
+        "{allowlisted_xml}"
     );
 
     let _ = std::fs::remove_dir_all(&tmp);

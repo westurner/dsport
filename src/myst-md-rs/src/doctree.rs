@@ -14,6 +14,11 @@ use std::path::{Path, PathBuf};
 use crate::{directives, frontmatter, preprocess, role};
 
 /// Configuration for the Markdown-to-doctree bridge.
+///
+/// Mirrors [`docutilsrs::ParserOptions`] for input-safety and include-path
+/// controls (`file_insertion_enabled`, `raw_enabled`, `root_prefix`,
+/// `source_root`, `include_outside_srcroot_patterns`) while retaining upstream
+/// `MyST-Parser` (`MdParserConfig` / `myst_*`) options.
 #[derive(Debug, Clone)]
 pub struct DoctreeOptions {
     pub enable_tables: bool,
@@ -27,12 +32,26 @@ pub struct DoctreeOptions {
     /// Parse embedded rST with Sphinx-compatible diagnostics and transforms.
     pub sphinx_eval_rst: bool,
     pub substitutions: BTreeMap<String, String>,
-    /// Root directory that MyST include directives may read from.
+    /// Optional prefix prepended when an included path starts with `/`
+    /// (mirrors [`docutilsrs::ParserOptions::root_prefix`]).
+    pub root_prefix: Option<PathBuf>,
+    /// Root directory that MyST include directives may read from (`None` allows
+    /// relative includes outside the document directory, matching MyST-Parser/Sphinx).
     pub source_root: Option<PathBuf>,
+    /// Glob patterns (relative to `source_root`, or absolute) permitting
+    /// specific files outside `source_root` such as `../README.md`.
+    pub include_outside_srcroot_patterns: Vec<String>,
     /// Enable `{include}` and delegated RST file-insertion directives.
     pub file_insertion_enabled: bool,
     /// Enable raw HTML passthrough, `{raw}` directives/roles, and delegated RST `.. raw::`.
     pub raw_enabled: bool,
+    /// Upstream `MyST-Parser` (`MdParserConfig`) enabled extension names.
+    pub enable_extensions: BTreeSet<String>,
+    /// Upstream `MyST-Parser` (`MdParserConfig`) disabled CommonMark syntax names.
+    pub disable_syntax: Vec<String>,
+    /// Preserved upstream `MyST-Parser` Python configuration entries (normalized
+    /// without the `myst_` prefix).
+    pub python_config: BTreeMap<String, serde_yaml::Value>,
 }
 
 impl Default for DoctreeOptions {
@@ -48,10 +67,292 @@ impl Default for DoctreeOptions {
             enable_table_spans: true,
             sphinx_eval_rst: false,
             substitutions: BTreeMap::new(),
+            root_prefix: None,
             source_root: None,
+            include_outside_srcroot_patterns: Vec::new(),
             file_insertion_enabled: true,
             raw_enabled: true,
+            enable_extensions: BTreeSet::new(),
+            disable_syntax: Vec::new(),
+            python_config: BTreeMap::new(),
         }
+    }
+}
+
+impl From<&docutilsrs::ParserOptions> for DoctreeOptions {
+    fn from(opts: &docutilsrs::ParserOptions) -> Self {
+        Self::default().with_parser_options(opts)
+    }
+}
+
+impl From<docutilsrs::ParserOptions> for DoctreeOptions {
+    fn from(opts: docutilsrs::ParserOptions) -> Self {
+        Self::from(&opts)
+    }
+}
+
+impl DoctreeOptions {
+    /// Copy the shared parser-safety and include-path fields from
+    /// [`docutilsrs::ParserOptions`].
+    pub fn with_parser_options(mut self, opts: &docutilsrs::ParserOptions) -> Self {
+        self.file_insertion_enabled = opts.file_insertion_enabled;
+        self.raw_enabled = opts.raw_enabled;
+        self.root_prefix = opts.root_prefix.clone();
+        self.source_root = opts.source_root.clone();
+        self.include_outside_srcroot_patterns = opts.include_outside_srcroot_patterns.clone();
+        self
+    }
+
+    /// Export the shared parser-safety and include-path fields as
+    /// [`docutilsrs::ParserOptions`] (used when delegating to `docutilsrs`, for
+    /// example inside `{eval-rst}`).
+    pub fn parser_options(&self) -> docutilsrs::ParserOptions {
+        docutilsrs::ParserOptions {
+            file_insertion_enabled: self.file_insertion_enabled,
+            raw_enabled: self.raw_enabled,
+            root_prefix: self.root_prefix.clone(),
+            source_root: self.source_root.clone(),
+            include_outside_srcroot_patterns: self.include_outside_srcroot_patterns.clone(),
+        }
+    }
+
+    /// Apply a configuration entry from either `docutilsrs` parser settings
+    /// (`file_insertion_enabled`, `raw_enabled`, `root_prefix`, `source_root`,
+    /// `include_outside_srcroot_patterns`) or upstream `MyST-Parser` Python
+    /// configuration (`MdParserConfig` field names, with or without the `myst_`
+    /// prefix).
+    ///
+    /// Returns `Ok(true)` if the key was recognized and applied, `Ok(false)` if
+    /// the key is unrelated (for example general Docutils settings), or
+    /// `Err(message)` on invalid values.
+    pub fn apply_python_config_entry(
+        &mut self,
+        raw_key: &str,
+        value: &serde_yaml::Value,
+    ) -> Result<bool, String> {
+        let key = raw_key.strip_prefix("myst_").unwrap_or(raw_key);
+        match key {
+            "file_insertion_enabled" => {
+                self.file_insertion_enabled = yaml_bool(key, value)?;
+                Ok(true)
+            }
+            "raw_enabled" => {
+                self.raw_enabled = yaml_bool(key, value)?;
+                Ok(true)
+            }
+            "root_prefix" => {
+                self.root_prefix = yaml_optional_path(key, value)?;
+                Ok(true)
+            }
+            "source_root" => {
+                self.source_root = yaml_optional_path(key, value)?;
+                Ok(true)
+            }
+            "include_outside_srcroot_patterns" => {
+                self.include_outside_srcroot_patterns = yaml_string_list(key, value)?;
+                Ok(true)
+            }
+            "commonmark_only" => {
+                let flag = yaml_bool(key, value)?;
+                if flag {
+                    self.enable_tables = false;
+                    self.enable_strikethrough = false;
+                    self.enable_tasklists = false;
+                    self.enable_heading_attributes = false;
+                    self.enable_gfm = false;
+                    self.enable_definition_lists = false;
+                    self.enable_table_spans = false;
+                }
+                self.python_config.insert(key.into(), value.clone());
+                Ok(true)
+            }
+            "gfm_only" => {
+                let flag = yaml_bool(key, value)?;
+                if flag {
+                    self.enable_tables = true;
+                    self.enable_strikethrough = true;
+                    self.enable_tasklists = true;
+                    self.enable_gfm = true;
+                    self.enable_heading_attributes = false;
+                    self.enable_definition_lists = false;
+                    self.enable_table_spans = false;
+                }
+                self.python_config.insert(key.into(), value.clone());
+                Ok(true)
+            }
+            "enable_extensions" => {
+                let exts = yaml_string_list(key, value)?;
+                for ext in &exts {
+                    if !KNOWN_MYST_EXTENSIONS.contains(&ext.as_str()) {
+                        return Err(format!("'enable_extensions' item not recognised: {ext:?}"));
+                    }
+                }
+                self.enable_extensions = exts.into_iter().collect();
+                if self.enable_extensions.contains("deflist") {
+                    self.enable_definition_lists = true;
+                }
+                if self.enable_extensions.contains("strikethrough") {
+                    self.enable_strikethrough = true;
+                }
+                if self.enable_extensions.contains("tasklist") {
+                    self.enable_tasklists = true;
+                }
+                if self.enable_extensions.contains("attrs_block")
+                    || self.enable_extensions.contains("attrs_inline")
+                {
+                    self.enable_heading_attributes = true;
+                }
+                if self.enable_extensions.contains("gfm_autolink") {
+                    self.enable_gfm = true;
+                }
+                self.python_config.insert(key.into(), value.clone());
+                Ok(true)
+            }
+            "disable_syntax" => {
+                self.disable_syntax = yaml_string_list(key, value)?;
+                self.python_config.insert(key.into(), value.clone());
+                Ok(true)
+            }
+            "substitutions" => {
+                let serde_yaml::Value::Mapping(mapping) = value else {
+                    return Err(format!("'{key}' is not a mapping"));
+                };
+                for (sub_k, sub_v) in mapping {
+                    if let Some(sub_k) = sub_k.as_str() {
+                        let rendered = match sub_v {
+                            serde_yaml::Value::String(s) => s.clone(),
+                            serde_yaml::Value::Bool(b) => b.to_string(),
+                            serde_yaml::Value::Number(n) => n.to_string(),
+                            serde_yaml::Value::Null => String::new(),
+                            other => serde_yaml::to_string(other)
+                                .unwrap_or_default()
+                                .trim()
+                                .to_owned(),
+                        };
+                        self.substitutions.insert(sub_k.to_string(), rendered);
+                    }
+                }
+                self.python_config.insert(key.into(), value.clone());
+                Ok(true)
+            }
+            _ if KNOWN_MYST_PYTHON_CONFIG_FIELDS.contains(&key) => {
+                self.python_config.insert(key.into(), value.clone());
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Build [`DoctreeOptions`] from a mapping of `docutilsrs` / `MyST-Parser`
+    /// Python config keys.
+    pub fn from_python_config(
+        entries: &BTreeMap<String, serde_yaml::Value>,
+    ) -> Result<Self, String> {
+        let mut opts = Self::default();
+        for (k, v) in entries {
+            let _ = opts.apply_python_config_entry(k, v)?;
+        }
+        Ok(opts)
+    }
+}
+
+const KNOWN_MYST_EXTENSIONS: &[&str] = &[
+    "alert",
+    "amsmath",
+    "attrs_image",
+    "attrs_inline",
+    "attrs_block",
+    "colon_fence",
+    "deflist",
+    "dollarmath",
+    "fieldlist",
+    "gfm_autolink",
+    "html_admonition",
+    "html_image",
+    "linkify",
+    "replacements",
+    "smartquotes",
+    "strikethrough",
+    "substitution",
+    "tasklist",
+];
+
+const KNOWN_MYST_PYTHON_CONFIG_FIELDS: &[&str] = &[
+    "all_links_external",
+    "colon_fence_exact_match",
+    "dmath_allow_digits",
+    "dmath_allow_labels",
+    "dmath_allow_space",
+    "dmath_double_inline",
+    "enable_checkboxes",
+    "fence_as_directive",
+    "footnote_sort",
+    "footnote_transition",
+    "heading_anchors",
+    "heading_slug_func",
+    "highlight_code_blocks",
+    "html_meta",
+    "inventories",
+    "linkify_fuzzy_links",
+    "links_external_new_tab",
+    "mathjax_classes",
+    "number_code_blocks",
+    "ref_domains",
+    "strikethrough_single_tilde",
+    "sub_delimiters",
+    "suppress_warnings",
+    "title_to_header",
+    "update_mathjax",
+    "url_schemes",
+    "words_per_minute",
+];
+
+fn yaml_bool(key: &str, value: &serde_yaml::Value) -> Result<bool, String> {
+    match value {
+        serde_yaml::Value::Bool(b) => Ok(*b),
+        serde_yaml::Value::Number(n) if n.as_i64() == Some(0) => Ok(false),
+        serde_yaml::Value::Number(n) if n.as_i64() == Some(1) => Ok(true),
+        serde_yaml::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Ok(true),
+            "false" | "0" | "no" | "off" => Ok(false),
+            _ => Err(format!("'{key}' must be a boolean, got {s:?}")),
+        },
+        _ => Err(format!("'{key}' must be a boolean")),
+    }
+}
+
+fn yaml_optional_path(key: &str, value: &serde_yaml::Value) -> Result<Option<PathBuf>, String> {
+    match value {
+        serde_yaml::Value::Null => Ok(None),
+        serde_yaml::Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(PathBuf::from(trimmed)))
+            }
+        }
+        _ => Err(format!("'{key}' must be a path string or null")),
+    }
+}
+
+fn yaml_string_list(key: &str, value: &serde_yaml::Value) -> Result<Vec<String>, String> {
+    match value {
+        serde_yaml::Value::Sequence(seq) => seq
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("'{key}' items must be strings"))
+            })
+            .collect(),
+        serde_yaml::Value::String(s) => Ok(s
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+            .collect()),
+        _ => Err(format!("'{key}' must be a list of strings")),
     }
 }
 
@@ -933,12 +1234,7 @@ fn end_tag(
                 CodeKind::Directive { name, .. } if name == "eval-rst" => {
                     let source_line = tree.node(id).line.unwrap_or(0);
                     tree.detach(id);
-                    let parser_opts = docutilsrs::ParserOptions {
-                        file_insertion_enabled: options.file_insertion_enabled,
-                        raw_enabled: options.raw_enabled,
-                        root_prefix: None,
-                        source_root: options.source_root.clone(),
-                    };
+                    let parser_opts = options.parser_options();
                     let included = if options.sphinx_eval_rst {
                         docutilsrs::parse_rst_for_sphinx_with_options(
                             &body,
@@ -1583,6 +1879,7 @@ fn canonical_or_absolute(path: &Path) -> PathBuf {
 fn resolve_include_path(
     argument: &str,
     tree: &Doctree,
+    options: &DoctreeOptions,
     source_root: &Path,
     include_stack: &[PathBuf],
 ) -> Result<PathBuf, String> {
@@ -1592,7 +1889,11 @@ fn resolve_include_path(
     };
     let requested = PathBuf::from(argument);
     let candidate = if requested.is_absolute() {
-        requested
+        if let Some(prefix) = &options.root_prefix {
+            prefix.join(argument.trim_start_matches('/'))
+        } else {
+            requested
+        }
     } else {
         source.parent().unwrap_or(source_root).join(requested)
     };
@@ -1600,12 +1901,20 @@ fn resolve_include_path(
         let missing = candidate.strip_prefix(source_root).unwrap_or(&candidate);
         format!("file not found: '{}'", missing.display())
     })?;
-    if !path.starts_with(source_root) {
-        return Err(format!(
-            "MyST include {:?} escapes source root {}",
-            argument,
-            source_root.display()
-        ));
+    if let Some(configured_root) = &options.source_root {
+        let canon_root = canonical_or_absolute(configured_root);
+        docutilsrs::check_include_source_root(
+            &path,
+            &canon_root,
+            &options.include_outside_srcroot_patterns,
+        )
+        .map_err(|_| {
+            format!(
+                "MyST include {:?} escapes source root {}",
+                argument,
+                canon_root.display()
+            )
+        })?;
     }
     if let Some(position) = include_stack.iter().position(|included| included == &path) {
         let mut cycle = include_stack[position..]
@@ -1766,7 +2075,7 @@ fn handle_include(
         return;
     }
 
-    let path = match resolve_include_path(argument, tree, source_root, include_stack) {
+    let path = match resolve_include_path(argument, tree, options, source_root, include_stack) {
         Ok(path) => path,
         Err(message) => {
             append_include_message(
@@ -1993,8 +2302,14 @@ fn collect_substitutions(
 fn front_matter_diagnostics(split: &frontmatter::Split<'_>) -> Vec<(u32, &'static str, String)> {
     const KNOWN_MYST_FIELDS: &[&str] = &[
         "all_links_external",
+        "colon_fence_exact_match",
         "commonmark_only",
         "disable_syntax",
+        "dmath_allow_digits",
+        "dmath_allow_labels",
+        "dmath_allow_space",
+        "dmath_double_inline",
+        "enable_checkboxes",
         "enable_extensions",
         "fence_as_directive",
         "footnote_sort",
@@ -2002,10 +2317,13 @@ fn front_matter_diagnostics(split: &frontmatter::Split<'_>) -> Vec<(u32, &'stati
         "gfm_only",
         "heading_anchors",
         "heading_slug_func",
+        "highlight_code_blocks",
         "html_meta",
+        "linkify_fuzzy_links",
         "links_external_new_tab",
         "number_code_blocks",
         "ref_domains",
+        "strikethrough_single_tilde",
         "sub_delimiters",
         "substitutions",
         "title_to_header",
@@ -3108,5 +3426,147 @@ mod tests {
         assert!(xml.contains("\"raw\" directive disabled."), "{xml}");
         assert!(parsed.included_files.is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn myst_include_supports_compat_unconfined_mode_and_outside_srcroot_globs() {
+        let tmp = std::env::temp_dir().join(format!(
+            "myst-include-glob-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let docs = tmp.join("docs");
+        let outside = tmp.join("outside");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(tmp.join("README.md"), "# Crate README\n\nAllowed.\n").unwrap();
+        std::fs::write(outside.join("secret.md"), "FORBIDDEN_SECRET\n").unwrap();
+        let main_path = docs.join("readme.md");
+
+        let source = concat!(
+            "```{include} ../README.md\n```\n\n",
+            "```{include} ../outside/secret.md\n```\n\n",
+            "```{eval-rst}\n.. include:: ../README.md\n```\n",
+        );
+
+        // 1. Confined to `docs/` with `../README.md` allowlist glob:
+        //    README.md succeeds in both `{include}` and `{eval-rst}`, while `../outside/secret.md` fails.
+        let allow_opts = DoctreeOptions {
+            source_root: Some(docs.clone()),
+            include_outside_srcroot_patterns: vec!["../README.md".into()],
+            ..Default::default()
+        };
+        let allow_parsed = parse_to_doctree_with_registered_roles_and_dependencies(
+            source,
+            main_path.to_string_lossy().into_owned(),
+            &allow_opts,
+            &[],
+        );
+        let allow_xml = docutilsrs::pseudo_xml(&allow_parsed.tree);
+        assert!(allow_xml.contains("Crate README"), "{allow_xml}");
+        assert!(!allow_xml.contains("FORBIDDEN_SECRET"), "{allow_xml}");
+        assert!(allow_xml.contains("escapes source root"), "{allow_xml}");
+
+        // 2. Compat mode (`source_root: None`) matches Sphinx/MyST-Parser and allows relative `../` includes.
+        let compat_opts = DoctreeOptions::default();
+        let compat_parsed = parse_to_doctree_with_registered_roles_and_dependencies(
+            "```{include} ../README.md\n```\n",
+            main_path.to_string_lossy().into_owned(),
+            &compat_opts,
+            &[],
+        );
+        let compat_xml = docutilsrs::pseudo_xml(&compat_parsed.tree);
+        assert!(compat_xml.contains("Crate README"), "{compat_xml}");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn doctree_options_match_docutilsrs_parser_options_and_upstream_myst_python_config() {
+        let tmp = std::env::temp_dir().join(format!(
+            "myst-root-prefix-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let sandbox = tmp.join("sandbox");
+        let docs = sandbox.join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::write(sandbox.join("ROOT_README.md"), "From root prefix.\n").unwrap();
+        std::fs::write(sandbox.join("RST_PART.rst"), "From RST root prefix.\n").unwrap();
+
+        let parser_opts = docutilsrs::ParserOptions {
+            file_insertion_enabled: true,
+            raw_enabled: false,
+            root_prefix: Some(sandbox.clone()),
+            source_root: Some(docs.clone()),
+            include_outside_srcroot_patterns: vec!["../ROOT_README.md".into(), "../RST_PART.rst".into()],
+        };
+        let mut myst_opts = DoctreeOptions::from(&parser_opts);
+        assert_eq!(myst_opts.parser_options(), parser_opts);
+
+        // Apply upstream MyST-Parser config (both `myst_*` prefixed and unprefixed keys).
+        assert!(myst_opts
+            .apply_python_config_entry(
+                "myst_substitutions",
+                &serde_yaml::from_str("greeting: HelloMyST").unwrap(),
+            )
+            .unwrap());
+        assert!(myst_opts
+            .apply_python_config_entry(
+                "myst_enable_extensions",
+                &serde_yaml::from_str("[deflist, dollarmath, substitution]").unwrap(),
+            )
+            .unwrap());
+        assert!(myst_opts
+            .apply_python_config_entry("myst_dmath_double_inline", &serde_yaml::Value::Bool(true))
+            .unwrap());
+        assert!(!myst_opts
+            .apply_python_config_entry("unrelated_docutils_setting", &serde_yaml::Value::Bool(true))
+            .unwrap());
+        assert!(myst_opts
+            .apply_python_config_entry(
+                "enable_extensions",
+                &serde_yaml::from_str("[unknown_ext]").unwrap(),
+            )
+            .is_err());
+
+        let md = concat!(
+            "{{ greeting }}\n\n",
+            "```{include} /ROOT_README.md\n```\n\n",
+            "```{eval-rst}\n.. include:: /RST_PART.rst\n```\n\n",
+            "<script>blocked()</script>\n",
+        );
+        let tree = parse_to_doctree(md, docs.join("index.md").to_string_lossy(), &myst_opts);
+        let xml = docutilsrs::pseudo_xml(&tree);
+        assert!(xml.contains("HelloMyST"), "{xml}");
+        assert!(xml.contains("From root prefix."), "{xml}");
+        assert!(xml.contains("From RST root prefix."), "{xml}");
+        assert!(!xml.contains("<raw "), "{xml}");
+        assert!(xml.contains("HTML disabled."), "{xml}");
+
+        // `commonmark_only` / `gfm_only` map upstream parser modes cleanly.
+        let mut cm_cfg = BTreeMap::new();
+        cm_cfg.insert("myst_commonmark_only".into(), serde_yaml::Value::Bool(true));
+        let cm_opts = DoctreeOptions::from_python_config(&cm_cfg).unwrap();
+        assert!(!cm_opts.enable_tables);
+        assert!(!cm_opts.enable_gfm);
+
+        let mut gfm_cfg = BTreeMap::new();
+        gfm_cfg.insert("gfm_only".into(), serde_yaml::Value::Bool(true));
+        let gfm_opts = DoctreeOptions::from_python_config(&gfm_cfg).unwrap();
+        assert!(gfm_opts.enable_tables);
+        assert!(gfm_opts.enable_gfm);
+        assert!(!gfm_opts.enable_definition_lists);
+
+        // New non-global_only MdParserConfig fields are accepted in `myst:` topmatter.
+        let fm_tree = parse_to_doctree(
+            "---\nmyst:\n  dmath_double_inline: true\n  colon_fence_exact_match: true\n---\nBody.\n",
+            "index.md",
+            &DoctreeOptions::default(),
+        );
+        assert!(!(0..fm_tree.nodes_len())
+            .any(|id| matches!(fm_tree.node(id).kind, NodeKind::SystemMessage { .. })));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

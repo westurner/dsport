@@ -26,9 +26,13 @@
 //! | `ref_context` | [`BuildEnvironment::ref_context`] | cross-ref context |
 //! | `config_status` | [`BuildEnvironment::config_status`] | config change state |
 //! | `settings` | [`BuildEnvironment::settings`] | docutils settings |
-//! | `srcdir` / `doctreedir` | [`BuildEnvironment::srcdir`] / [`BuildEnvironment::doctreedir`] | source and doctree dirs |
-//! | `find_files` / `read_all` / `get_outdated` | [`BuildEnvironment::find_files`], [`BuildEnvironment::read_docs`], [`BuildEnvironment::get_outdated`] | discovery, two-phase reads, incremental persistence |
-//! | `get_doctree` / `resolve_references` | [`BuildEnvironment::get_doctree`], [`BuildEnvironment::resolve_references`], [`BuildEnvironment::resolve_xref_nodes`] | doctree store + in-place xref/toctree/intersphinx resolution |
+//! | `srcdir` | [`BuildEnvironment::srcdir`] | source directory |
+//! | `doctreedir` | [`BuildEnvironment::doctreedir`] | doctree directory |
+//! | `find_files` | [`BuildEnvironment::find_files`] | source discovery |
+//! | `read_all` | [`BuildEnvironment::read_docs`] | two-phase reads |
+//! | `get_outdated` | [`BuildEnvironment::get_outdated`] | incremental persistence |
+//! | `get_doctree` | [`BuildEnvironment::get_doctree`] | doctree store |
+//! | `resolve_references` | [`BuildEnvironment::resolve_references`], [`BuildEnvironment::resolve_xref_nodes`] | in-place xref/toctree/intersphinx resolution |
 //!
 //! **Deferred**: dynamic `DomainsContainer` for extension-registered domains;
 //! `missing-reference` / `warn-missing-reference` event callbacks and a
@@ -175,6 +179,29 @@ fn full_author_citation(
         value.replace_range(..end, &first.to_uppercase().to_string());
     }
     value
+}
+
+fn configval_to_yaml(val: &ConfigVal) -> serde_yaml::Value {
+    match val {
+        ConfigVal::Null => serde_yaml::Value::Null,
+        ConfigVal::Bool(b) => serde_yaml::Value::Bool(*b),
+        ConfigVal::Int(i) => serde_yaml::Value::Number((*i).into()),
+        ConfigVal::Float(f) => serde_yaml::to_value(f).unwrap_or(serde_yaml::Value::Null),
+        ConfigVal::Str(s) => serde_yaml::Value::String(s.clone()),
+        ConfigVal::List(items) => {
+            serde_yaml::Value::Sequence(items.iter().map(configval_to_yaml).collect())
+        }
+        ConfigVal::Map(entries) => {
+            let mut map = serde_yaml::Mapping::new();
+            for (k, v) in entries {
+                map.insert(
+                    serde_yaml::Value::String(k.clone()),
+                    configval_to_yaml(v),
+                );
+            }
+            serde_yaml::Value::Mapping(map)
+        }
+    }
 }
 
 fn node_attribute<'a>(
@@ -1035,6 +1062,37 @@ impl BuildEnvironment {
         Ok(self.parse_source_with_dependencies(docname, source)?.0)
     }
 
+    fn myst_doctree_options(
+        &self,
+        parser_options: &docutilsrs::ParserOptions,
+    ) -> Result<myst_md_rs::DoctreeOptions, BuildError> {
+        let mut options = myst_md_rs::DoctreeOptions::from(parser_options);
+        options.sphinx_eval_rst = true;
+        for (key, val) in self.config.raw_config() {
+            if key.starts_with("myst_") {
+                let yaml_val = configval_to_yaml(val);
+                let _ = options
+                    .apply_python_config_entry(key, &yaml_val)
+                    .map_err(BuildError::Other)?;
+            }
+        }
+        for key in [
+            "myst_commonmark_only",
+            "myst_gfm_only",
+            "myst_enable_extensions",
+            "myst_disable_syntax",
+            "myst_substitutions",
+        ] {
+            if let Some(val) = self.config.get(key) {
+                let yaml_val = configval_to_yaml(&val);
+                let _ = options
+                    .apply_python_config_entry(key, &yaml_val)
+                    .map_err(BuildError::Other)?;
+            }
+        }
+        Ok(options)
+    }
+
     fn parse_source_with_dependencies(
         &self,
         docname: &str,
@@ -1044,11 +1102,27 @@ impl BuildEnvironment {
         let registered_roles = sphinx_myst_roles(&self.registered_roles);
         let file_insertion_enabled = self.config.file_insertion_enabled();
         let raw_enabled = self.config.raw_enabled();
+        let root_prefix = self.config.root_prefix();
+        let sphinx_compat = self.config.sphinx_compat();
+        let myst_source_root = if sphinx_compat {
+            None
+        } else {
+            Some(self.srcdir.clone())
+        };
+        let include_outside_srcroot_patterns = self.config.include_outside_srcroot_patterns();
         let parser_options = docutilsrs::ParserOptions {
             file_insertion_enabled,
             raw_enabled,
-            root_prefix: None,
+            root_prefix: root_prefix.clone(),
             source_root: None,
+            include_outside_srcroot_patterns: include_outside_srcroot_patterns.clone(),
+        };
+        let myst_parser_options = docutilsrs::ParserOptions {
+            file_insertion_enabled,
+            raw_enabled,
+            root_prefix,
+            source_root: myst_source_root,
+            include_outside_srcroot_patterns,
         };
         if path
             .extension()
@@ -1058,13 +1132,7 @@ impl BuildEnvironment {
                 BuildError::Other(format!("invalid notebook {}: {e}", path.display()))
             })?;
             let markdown = nbconvertrs::notebook_to_markdown(&notebook);
-            let options = myst_md_rs::DoctreeOptions {
-                source_root: Some(self.srcdir.clone()),
-                sphinx_eval_rst: true,
-                file_insertion_enabled,
-                raw_enabled,
-                ..Default::default()
-            };
+            let options = self.myst_doctree_options(&myst_parser_options)?;
             let parsed = myst_md_rs::parse_to_doctree_with_registered_roles_and_dependencies(
                 &markdown,
                 path.to_string_lossy().into_owned(),
@@ -1086,13 +1154,7 @@ impl BuildEnvironment {
                 ))
             }
             "myst" | "markdown" => {
-                let options = myst_md_rs::DoctreeOptions {
-                    source_root: Some(self.srcdir.clone()),
-                    sphinx_eval_rst: true,
-                    file_insertion_enabled,
-                    raw_enabled,
-                    ..Default::default()
-                };
+                let options = self.myst_doctree_options(&myst_parser_options)?;
                 let parsed = myst_md_rs::parse_to_doctree_with_registered_roles_and_dependencies(
                     source,
                     path.to_string_lossy().into_owned(),

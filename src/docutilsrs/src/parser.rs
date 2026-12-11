@@ -2276,27 +2276,12 @@ fn resolve_rst_include_path(
         }
     };
     if let Some(root) = &opts.security.source_root {
-        let canon_root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        let check_path = if candidate.exists() {
-            candidate
-                .canonicalize()
-                .unwrap_or_else(|_| candidate.clone())
-        } else {
-            let mut norm = std::path::PathBuf::new();
-            for comp in candidate.components() {
-                match comp {
-                    std::path::Component::CurDir => {}
-                    std::path::Component::ParentDir => {
-                        norm.pop();
-                    }
-                    other => norm.push(other),
-                }
-            }
-            norm
-        };
-        if !check_path.starts_with(&canon_root) {
-            return Err(format!("path {raw_path:?} escapes source root"));
-        }
+        crate::cli::check_include_source_root(
+            &candidate,
+            root,
+            &opts.security.include_outside_srcroot_patterns,
+        )
+        .map_err(|_| format!("path {raw_path:?} escapes source root"))?;
     }
     Ok(candidate)
 }

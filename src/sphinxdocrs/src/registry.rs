@@ -19,7 +19,8 @@
 //! registry maps; and app-facing Python extension registration in
 //! [`crate::app_facade::PyAppFacade`] (`add_directive`, `add_role`,
 //! `add_domain`, `add_builder`, `add_node`, `add_post_transform`, and
-//! `add_autodocumenter` remain no-op stubs). Note that [`SphinxComponentRegistry::directives`],
+//! `add_autodocumenter` remain no-op stubs). 
+//! Note that [`SphinxComponentRegistry::directives`],
 //! [`SphinxComponentRegistry::roles`], and
 //! [`SphinxComponentRegistry::object_types`] are bookkeeping-only maps, while
 //! runtime extension loading lives in [`crate::application::SphinxApp::load_extension`].

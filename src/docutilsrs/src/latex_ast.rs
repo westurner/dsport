@@ -462,25 +462,12 @@ fn resolve_tex_candidate(
     }
     let dep_path = candidate.canonicalize().unwrap_or_else(|_| candidate.clone());
     if let Some(root) = &options.source_root {
-        let canon_root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        let check_path = if candidate.exists() {
-            dep_path.clone()
-        } else {
-            let mut norm = PathBuf::new();
-            for comp in candidate.components() {
-                match comp {
-                    std::path::Component::CurDir => {}
-                    std::path::Component::ParentDir => {
-                        norm.pop();
-                    }
-                    other => norm.push(other),
-                }
-            }
-            norm
-        };
-        if !check_path.starts_with(&canon_root) {
-            return Err(format!("path {rel_input:?} escapes source root"));
-        }
+        crate::cli::check_include_source_root(
+            &candidate,
+            root,
+            &options.include_outside_srcroot_patterns,
+        )
+        .map_err(|_| format!("path {rel_input:?} escapes source root"))?;
     }
     Ok((candidate, dep_path))
 }
@@ -1315,6 +1302,25 @@ tail\end{note}
         assert!(!confined_xml.contains("TOP_SECRET_VALUE"), "{confined_xml}");
         assert!(confined_xml.contains("escapes source root"), "{confined_xml}");
         assert_eq!(confined_deps.len(), 1);
+
+        let allowed_readme = tmp.join("README.tex");
+        std::fs::write(&allowed_readme, "Allowed TeX README.\n").unwrap();
+        let allow_opts = crate::cli::ParserOptions {
+            file_insertion_enabled: true,
+            source_root: Some(root.clone()),
+            include_outside_srcroot_patterns: vec!["../README.tex".to_string()],
+            ..Default::default()
+        };
+        let (allow_tree, allow_deps) = parse_tex_to_doctree_with_dependencies_and_options(
+            "\\input{../README.tex}\n\\lstinputlisting{../secret.txt}\n",
+            main_tex.to_str().unwrap(),
+            &allow_opts,
+        );
+        let allow_xml = crate::pseudo_xml(&allow_tree);
+        assert!(allow_xml.contains("Allowed TeX README."), "{allow_xml}");
+        assert!(!allow_xml.contains("TOP_SECRET_VALUE"), "{allow_xml}");
+        assert!(allow_xml.contains("escapes source root"), "{allow_xml}");
+        assert_eq!(allow_deps.len(), 1);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -1233,3 +1233,118 @@ fn file_insertion_and_raw_disabled_flags_are_enforced_across_rst_myst_and_latex(
         "{tex_xml}"
     );
 }
+
+#[test]
+fn sphinx_compat_and_include_outside_srcroot_patterns_control_parent_includes() {
+    use sphinxdocrs::application::SphinxApp;
+    use std::collections::HashMap;
+
+    let tmp = TempDir::new().unwrap();
+    let srcdir = tmp.path().join("docs");
+    let outside = tmp.path().join("outside");
+    let outdir_allow = tmp.path().join("out_allow");
+    let doctrees_allow = tmp.path().join("dt_allow");
+    let outdir_compat = tmp.path().join("out_compat");
+    let doctrees_compat = tmp.path().join("dt_compat");
+    let outdir_disabled = tmp.path().join("out_disabled");
+    let doctrees_disabled = tmp.path().join("dt_disabled");
+
+    std::fs::create_dir_all(&srcdir).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(tmp.path().join("README.md"), "# Package README\n\nAllowed body.\n").unwrap();
+    std::fs::write(outside.join("secret.md"), "SECRET_OUTSIDE_BODY\n").unwrap();
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.join("secret.md"), srcdir.join("evil_link.md")).unwrap();
+    }
+
+    std::fs::write(
+        srcdir.join("conf.py"),
+        concat!(
+            "project = 'Include Policy'\n",
+            "source_suffix = {'.md': 'myst'}\n",
+            "include_outside_srcroot_patterns = ['../README.md']\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("index.md"),
+        concat!(
+            "# Docs\n\n",
+            "```{include} ../README.md\n```\n\n",
+            "```{include} ../outside/secret.md\n```\n\n",
+            "```{include} evil_link.md\n```\n\n",
+            "```{eval-rst}\n.. include:: ../README.md\n```\n",
+        ),
+    )
+    .unwrap();
+
+    // 1. Default strict mode + `include_outside_srcroot_patterns = ['../README.md']`:
+    //    `../README.md` succeeds while `../outside/secret.md` and the symlink escape are blocked.
+    let mut app_allow = SphinxApp::new(&srcdir, &outdir_allow, &doctrees_allow, "html", HashMap::new()).unwrap();
+    app_allow.build().unwrap();
+    let allow_html = std::fs::read_to_string(outdir_allow.join("index.html")).unwrap();
+    assert!(allow_html.contains("Allowed body."), "{allow_html}");
+    assert!(!allow_html.contains("SECRET_OUTSIDE_BODY"), "{allow_html}");
+    let allow_xml = docutilsrs::pseudo_xml(&app_allow.env.borrow().get_doctree("index").unwrap());
+    assert!(allow_xml.contains("escapes source root"), "{allow_xml}");
+
+    // 2. `sphinx_compat = 1` matches upstream Sphinx/MyST-Parser and allows relative `../` includes.
+    let mut compat_overrides = HashMap::new();
+    compat_overrides.insert("sphinx_compat".to_string(), "1".to_string());
+    let mut app_compat = SphinxApp::new(&srcdir, &outdir_compat, &doctrees_compat, "html", compat_overrides).unwrap();
+    app_compat.build().unwrap();
+    let compat_html = std::fs::read_to_string(outdir_compat.join("index.html")).unwrap();
+    assert!(compat_html.contains("Allowed body."), "{compat_html}");
+    assert!(compat_html.contains("SECRET_OUTSIDE_BODY"), "{compat_html}");
+
+    // 3. `file_insertion_enabled = 0` disables includes even when `sphinx_compat = 1`.
+    let mut disabled_overrides = HashMap::new();
+    disabled_overrides.insert("sphinx_compat".to_string(), "1".to_string());
+    disabled_overrides.insert("file_insertion_enabled".to_string(), "0".to_string());
+    let mut app_disabled = SphinxApp::new(
+        &srcdir,
+        &outdir_disabled,
+        &doctrees_disabled,
+        "html",
+        disabled_overrides,
+    )
+    .unwrap();
+    app_disabled.build().unwrap();
+    let disabled_html = std::fs::read_to_string(outdir_disabled.join("index.html")).unwrap();
+    assert!(!disabled_html.contains("Allowed body."), "{disabled_html}");
+    assert!(
+        !disabled_html.contains("SECRET_OUTSIDE_BODY"),
+        "{disabled_html}"
+    );
+
+    // 4. `root_prefix` and upstream `myst_*` conf.py options flow into `myst_md_rs::DoctreeOptions`.
+    let outdir_myst_cfg = tmp.path().join("out_myst_cfg");
+    let doctrees_myst_cfg = tmp.path().join("dt_myst_cfg");
+    std::fs::write(
+        srcdir.join("conf.py"),
+        format!(
+            "project = 'MyST Python Config'\nsource_suffix = {{'.md': 'myst'}}\nroot_prefix = {:?}\ninclude_outside_srcroot_patterns = ['../README.md']\nmyst_substitutions = {{'greeting': 'HelloFromConf'}}\nmyst_enable_extensions = ['deflist', 'substitution']\n",
+            tmp.path().to_string_lossy()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("index.md"),
+        "# Config\n\n{{ greeting }}\n\n```{include} /README.md\n```\n",
+    )
+    .unwrap();
+    let mut app_myst_cfg = SphinxApp::new(
+        &srcdir,
+        &outdir_myst_cfg,
+        &doctrees_myst_cfg,
+        "html",
+        HashMap::new(),
+    )
+    .unwrap();
+    app_myst_cfg.build().unwrap();
+    let myst_cfg_html = std::fs::read_to_string(outdir_myst_cfg.join("index.html")).unwrap();
+    assert!(myst_cfg_html.contains("HelloFromConf"), "{myst_cfg_html}");
+    assert!(myst_cfg_html.contains("Allowed body."), "{myst_cfg_html}");
+}

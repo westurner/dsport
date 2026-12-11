@@ -26,7 +26,7 @@ pub mod writer;
 pub mod xml_writer;
 pub mod zip_writer;
 
-pub use cli::ParserOptions;
+pub use cli::{ParserOptions, check_include_source_root};
 pub use doctree::{Doctree, NodeAttributeValue, NodeKind};
 pub use encoding::{SourceDecodeError, decode_source, decode_source_auto};
 pub use html5_writer::html5;

@@ -33,13 +33,35 @@ pub fn render(body: &str) -> String {
 /// Render a preprocessed MyST body to HTML, choosing the math
 /// rendering backend explicitly. See [`mathrenderrs::MathBackend`].
 pub fn render_with(body: &str, math_backend: MathBackend) -> String {
+    render_with_options(body, math_backend, &crate::DoctreeOptions::default())
+}
+
+/// Render a preprocessed MyST body to HTML with explicit [`MathBackend`] and
+/// [`crate::DoctreeOptions`] (supporting `raw_enabled` and GFM/extension flags).
+pub fn render_with_options(
+    body: &str,
+    math_backend: MathBackend,
+    options: &crate::DoctreeOptions,
+) -> String {
     let mut opts = Options::empty();
-    opts.insert(Options::ENABLE_TABLES);
-    opts.insert(Options::ENABLE_FOOTNOTES);
-    opts.insert(Options::ENABLE_STRIKETHROUGH);
-    opts.insert(Options::ENABLE_TASKLISTS);
-    opts.insert(Options::ENABLE_HEADING_ATTRIBUTES);
-    opts.insert(Options::ENABLE_GFM);
+    if options.enable_tables {
+        opts.insert(Options::ENABLE_TABLES);
+    }
+    if options.enable_footnotes {
+        opts.insert(Options::ENABLE_FOOTNOTES);
+    }
+    if options.enable_strikethrough {
+        opts.insert(Options::ENABLE_STRIKETHROUGH);
+    }
+    if options.enable_tasklists {
+        opts.insert(Options::ENABLE_TASKLISTS);
+    }
+    if options.enable_heading_attributes {
+        opts.insert(Options::ENABLE_HEADING_ATTRIBUTES);
+    }
+    if options.enable_gfm {
+        opts.insert(Options::ENABLE_GFM);
+    }
     // Note: ENABLE_SMART_PUNCTUATION intentionally left off — it rewrites
     // `---`/`--`/`"` into en/em-dashes and curly quotes which breaks plain
     // CommonMark spec parity. MyST exposes it as the `smartquotes` /
@@ -47,7 +69,7 @@ pub fn render_with(body: &str, math_backend: MathBackend) -> String {
     // later wave.
 
     let parser = Parser::new_ext(body, opts);
-    let events = MystEvents::new(parser, math_backend);
+    let events = MystEvents::new(parser, math_backend, options.raw_enabled);
     let mut out = String::with_capacity(body.len());
     html::push_html(&mut out, events);
     out
@@ -84,10 +106,12 @@ struct MystEvents<'a, I: Iterator<Item = Event<'a>>> {
     math_buf: Option<String>,
     /// Backend used to render `$…$` and `$$…$$` / `` ```math `` blocks.
     math_backend: MathBackend,
+    /// Allow raw HTML passthrough and `{raw}` roles.
+    raw_enabled: bool,
 }
 
 impl<'a, I: Iterator<Item = Event<'a>>> MystEvents<'a, I> {
-    fn new(inner: I, math_backend: MathBackend) -> Self {
+    fn new(inner: I, math_backend: MathBackend, raw_enabled: bool) -> Self {
         Self {
             inner,
             queue: VecDeque::new(),
@@ -96,15 +120,32 @@ impl<'a, I: Iterator<Item = Event<'a>>> MystEvents<'a, I> {
             in_code_block: false,
             math_buf: None,
             math_backend,
+            raw_enabled,
         }
     }
 
     fn map_event(&mut self, event: Event<'a>) {
         match event {
             Event::Text(s) if !self.in_code_block => self.handle_text(s),
+            Event::Html(_) if !self.raw_enabled => {
+                self.queue.push_back(Event::Html(CowStr::from(
+                    "<div class=\"system-message warning\"><p>&quot;raw&quot; HTML disabled.</p></div>\n",
+                )));
+            }
+            Event::InlineHtml(_) if !self.raw_enabled => {
+                self.queue.push_back(Event::InlineHtml(CowStr::from(
+                    "<span class=\"problematic\">&quot;raw&quot; HTML disabled.</span>",
+                )));
+            }
             Event::Code(s) if self.pending_role.is_some() => {
                 let name = self.pending_role.take().unwrap();
-                let html = render_role(&name, &s);
+                let html = if name == "raw" && !self.raw_enabled {
+                    let mut cbuf = String::new();
+                    let _ = escape_html_body_text(&mut cbuf, &s);
+                    format!(r#"<span class="problematic">{{raw}}`{cbuf}`</span>"#)
+                } else {
+                    render_role(&name, &s)
+                };
                 self.queue.push_back(Event::InlineHtml(CowStr::from(html)));
             }
             Event::Start(Tag::CodeBlock(ref kind)) => {
@@ -176,8 +217,14 @@ impl<'a, I: Iterator<Item = Event<'a>>> MystEvents<'a, I> {
                     }
                     Piece::Text(_) => {}
                     Piece::Role { name, content } => {
-                        self.queue
-                            .push_back(Event::InlineHtml(CowStr::from(render_role(name, content))));
+                        let html = if name == "raw" && !self.raw_enabled {
+                            let mut cbuf = String::new();
+                            let _ = escape_html_body_text(&mut cbuf, content);
+                            format!(r#"<span class="problematic">{{raw}}`{cbuf}`</span>"#)
+                        } else {
+                            render_role(name, content)
+                        };
+                        self.queue.push_back(Event::InlineHtml(CowStr::from(html)));
                     }
                     Piece::InlineMath(content) => {
                         self.queue

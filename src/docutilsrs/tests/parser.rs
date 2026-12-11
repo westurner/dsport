@@ -1678,7 +1678,7 @@ fn rust_and_lean_source_directives_render_as_html_definitions() {
         "got:\n{html}"
     );
     assert!(
-        html.contains(r#"id="rust-crate-api-answer-t""#),
+        html.contains(r#"id="rust-function-crate-api-answer-t""#),
         "got:\n{html}"
     );
     assert!(html.contains("Returns the answer."), "got:\n{html}");

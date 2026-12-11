@@ -639,4 +639,206 @@ fn rst_include_ignores_code_blocks_and_normalizes_parent_relative_missing_paths(
     assert!(deps.contains("missing_shared.rst"), "{deps:?}");
 }
 
+#[test]
+fn smartquotes_preserve_double_dashes_in_myst_and_rst_option_roles() {
+    use sphinxdocrs::config::ConfigVal;
+
+    let src = TempDir::new().unwrap();
+    let dt = TempDir::new().unwrap();
+    std::fs::write(
+        src.path().join("cli.md"),
+        "# CLI\n\nUse {option}`--header-rows` with {program}`sphinx-build-rs` and {file}`foo--bar` -- prose.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.path().join("guide.rst"),
+        "Guide\n=====\n\nPass :option:`--header-rows` and :file:`foo--bar` -- prose.\n",
+    )
+    .unwrap();
+
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "source_suffix",
+        ConfigVal::Map(
+            [
+                (".rst".to_string(), ConfigVal::Str("restructuredtext".into())),
+                (".md".to_string(), ConfigVal::Str("myst".into())),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    let project = EnvProject::new(
+        src.path(),
+        &[(".rst", "restructuredtext"), (".md", "myst")],
+    );
+    let mut env = BuildEnvironment::new(config, project, src.path(), dt.path());
+
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let md_tree = env.get_doctree("cli").unwrap();
+    let md_man = docutilsrs::manpage(
+        &md_tree,
+        &docutilsrs::cli::ManOptions::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(md_man.contains(r"\fB\-\-header\-rows\fR"), "{md_man}");
+    assert!(md_man.contains(r"\fIfoo\-\-bar\fR"), "{md_man}");
+    assert!(md_man.contains("— prose."), "{md_man}");
+
+    let rst_tree = env.get_doctree("guide").unwrap();
+    let rst_man = docutilsrs::manpage(
+        &rst_tree,
+        &docutilsrs::cli::ManOptions::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(rst_man.contains(r"\-\-header\-rows"), "{rst_man}");
+    assert!(rst_man.contains(r"foo\-\-bar"), "{rst_man}");
+    assert!(rst_man.contains("— prose."), "{rst_man}");
+}
+
+#[test]
+fn smartquotes_preserve_double_dashes_in_latex_verbatim_and_myst_raw_latex() {
+    use sphinxdocrs::config::ConfigVal;
+
+    let src = TempDir::new().unwrap();
+    let dt = TempDir::new().unwrap();
+    std::fs::write(src.path().join("flags.txt"), "--verbatim-flag\n").unwrap();
+    std::fs::write(
+        src.path().join("paper.tex"),
+        concat!(
+            "\\title{TeX Paper}\n",
+            "\\section{CLI}\n",
+            "Prose -- dash.\n\n",
+            "\\begin{verbatim}\n--header-rows\n\\end{verbatim}\n\n",
+            "\\begin{lstlisting}\n--output-dir\n\\end{lstlisting}\n\n",
+            "\\VerbatimInput{flags.txt}\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        src.path().join("myst_raw.md"),
+        concat!(
+            "# MyST LaTeX\n\n",
+            "Inline $a--b$ and prose -- dash.\n\n",
+            "```{eval-rst}\n",
+            ".. raw:: latex\n\n",
+            "   % --keep-raw-dash\n",
+            "   \\textbf{--raw-flag}\n",
+            "```\n",
+        ),
+    )
+    .unwrap();
+
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "source_suffix",
+        ConfigVal::Map(
+            [
+                (".rst".to_string(), ConfigVal::Str("restructuredtext".into())),
+                (".md".to_string(), ConfigVal::Str("myst".into())),
+                (".tex".to_string(), ConfigVal::Str("latex".into())),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    let project = EnvProject::new(
+        src.path(),
+        &[
+            (".rst", "restructuredtext"),
+            (".md", "myst"),
+            (".tex", "latex"),
+        ],
+    );
+    let mut env = BuildEnvironment::new(config, project, src.path(), dt.path());
+
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let tex_tree = env.get_doctree("paper").unwrap();
+    let tex_xml = docutilsrs::to_xml(&tex_tree);
+    assert!(tex_xml.contains("Prose — dash."), "{tex_xml}");
+    assert!(tex_xml.contains("--header-rows"), "{tex_xml}");
+    assert!(tex_xml.contains("--output-dir"), "{tex_xml}");
+    assert!(tex_xml.contains("--verbatim-flag"), "{tex_xml}");
+    assert!(!tex_xml.contains("—header-rows"), "{tex_xml}");
+    assert!(!tex_xml.contains("—output-dir"), "{tex_xml}");
+    assert!(!tex_xml.contains("—verbatim-flag"), "{tex_xml}");
+
+    let md_tree = env.get_doctree("myst_raw").unwrap();
+    let md_xml = docutilsrs::to_xml(&md_tree);
+    assert!(md_xml.contains("prose — dash."), "{md_xml}");
+    assert!(md_xml.contains("a--b"), "{md_xml}");
+    assert!(md_xml.contains("--keep-raw-dash"), "{md_xml}");
+    assert!(md_xml.contains("--raw-flag"), "{md_xml}");
+    assert!(!md_xml.contains("—raw-flag"), "{md_xml}");
+}
+
+#[test]
+fn toctree_and_yaml_toc_resolve_tex_and_latex_source_suffixes() {
+    use sphinxdocrs::config::ConfigVal;
+
+    let src = TempDir::new().unwrap();
+    let dt = TempDir::new().unwrap();
+    std::fs::write(
+        src.path().join("_toc.yml"),
+        concat!(
+            "root: index\n",
+            "chapters:\n",
+            "  - file: paper.tex\n",
+            "    title: Paper Title\n",
+            "  - file: notes.latex\n",
+            "    title: Notes Title\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        src.path().join("index.rst"),
+        "Root\n====\n\n.. toctreeyml::\n",
+    )
+    .unwrap();
+    std::fs::write(src.path().join("paper.tex"), "\\title{Paper}\nBody.\n").unwrap();
+    std::fs::write(src.path().join("notes.latex"), "\\title{Notes}\nBody.\n").unwrap();
+
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "source_suffix",
+        ConfigVal::Map(
+            [
+                (".rst".to_string(), ConfigVal::Str("restructuredtext".into())),
+                (".tex".to_string(), ConfigVal::Str("latex".into())),
+                (".latex".to_string(), ConfigVal::Str("latex".into())),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    let project = EnvProject::new(
+        src.path(),
+        &[
+            (".rst", "restructuredtext"),
+            (".tex", "latex"),
+            (".latex", "latex"),
+        ],
+    );
+    let mut env = BuildEnvironment::new(config, project, src.path(), dt.path());
+
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert_eq!(
+        env.toctree_includes.get("index"),
+        Some(&vec![
+            "index".to_string(),
+            "paper".to_string(),
+            "notes".to_string(),
+        ])
+    );
+    assert_eq!(env.longtitles.get("paper").map(String::as_str), Some("Paper Title"));
+    assert_eq!(env.longtitles.get("notes").map(String::as_str), Some("Notes Title"));
+    assert!(env.check_consistency().is_empty(), "{:?}", env.check_consistency());
+}
+
 

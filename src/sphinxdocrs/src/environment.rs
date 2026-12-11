@@ -5846,34 +5846,89 @@ fn local_section_entries(env: &BuildEnvironment, docname: &str) -> Vec<crate::to
     sections
 }
 
+fn is_non_smartquotable_node(kind: &NodeKind) -> bool {
+    match kind {
+        NodeKind::Image { .. }
+        | NodeKind::Keyboard
+        | NodeKind::Literal
+        | NodeKind::LiteralBlock { .. }
+        | NodeKind::Math { .. }
+        | NodeKind::MathBlock { .. }
+        | NodeKind::Problematic { .. }
+        | NodeKind::Raw { .. } => true,
+        NodeKind::Inline { classes } => classes.split_whitespace().any(|class| {
+            matches!(
+                class,
+                "option"
+                    | "c-expr"
+                    | "c-texpr"
+                    | "c:expr"
+                    | "c:texpr"
+                    | "cmd"
+                    | "cmdoption"
+                    | "code"
+                    | "command"
+                    | "confval"
+                    | "cpp-expr"
+                    | "cpp-texpr"
+                    | "cpp:expr"
+                    | "cpp:texpr"
+                    | "download"
+                    | "envvar"
+                    | "file"
+                    | "kbd"
+                    | "literal"
+                    | "makevar"
+                    | "manpage"
+                    | "not-smartquotable"
+                    | "program"
+                    | "regexp"
+                    | "samp"
+                    | "token"
+            ) 
+            || class.starts_with("c:")
+                || class.starts_with("cpp:")
+                || class.starts_with("js:")
+                || class.starts_with("lean:")
+                || class.starts_with("py:")
+                || class.starts_with("rst:")
+                || class.starts_with("rust:")
+        }),
+        NodeKind::PendingXref {
+            refdomain, reftype, ..
+        } => {
+            matches!(
+                refdomain.as_str(),
+                "c" | "cpp" | "py" | "js" | "rust" | "lean" | "rst"
+            ) || matches!(
+                reftype.as_str(),
+                "option"
+                    | "cmdoption"
+                    | "confval"
+                    | "envvar"
+                    | "makevar"
+                    | "program"
+                    | "command"
+                    | "cmd"
+                    | "file"
+                    | "samp"
+                    | "code"
+                    | "kbd"
+                    | "manpage"
+                    | "regexp"
+                    | "token"
+                    | "expr"
+                    | "texpr"
+                    | "download"
+            )
+        }
+        _ => false,
+    }
+}
+
 fn apply_smartquotes(tree: &mut Doctree) {
     fn visit(tree: &mut Doctree, id: NodeId, literal: bool) {
-        let expression_role = match &tree.node(id).kind {
-            NodeKind::PendingXref {
-                refdomain, reftype, ..
-            } if matches!(refdomain.as_str(), "c" | "cpp")
-                && matches!(reftype.as_str(), "expr" | "texpr") =>
-            {
-                true
-            }
-            NodeKind::Inline { classes } => classes.split_whitespace().any(|class| {
-                matches!(
-                    class,
-                    "c:expr" | "c:texpr" | "cpp:expr" | "cpp:texpr" | "c-expr" | "c-texpr"
-                        | "cpp-expr" | "cpp-texpr"
-                )
-            }),
-            _ => false,
-        };
-        let literal = literal
-            || expression_role
-            || matches!(
-                tree.node(id).kind,
-                NodeKind::Literal
-                    | NodeKind::LiteralBlock { .. }
-                    | NodeKind::Math { .. }
-                    | NodeKind::MathBlock { .. }
-            );
+        let literal = literal || is_non_smartquotable_node(&tree.node(id).kind);
         if !literal {
             if let NodeKind::Text(text) = &mut tree.node_mut(id).kind {
                 *text = smartquote_text(text);
@@ -6120,11 +6175,13 @@ fn collect_yaml_toc_entries(value: &serde_yaml::Value, entries: &mut Vec<YamlToc
     }
 }
 
+const KNOWN_TOCTREE_SOURCE_SUFFIXES: &[&str] = &[".ipynb", ".rst", ".md", ".txt", ".tex", ".latex"];
+
 fn yaml_docname(target: &str) -> Option<String> {
     if target.starts_with('/') || target.contains("://") {
         return None;
     }
-    [".ipynb", ".rst", ".md", ".txt"]
+    KNOWN_TOCTREE_SOURCE_SUFFIXES
         .iter()
         .find_map(|suffix| target.strip_suffix(suffix))
         .or(Some(target))
@@ -6491,7 +6548,7 @@ pub(crate) fn scan_toctree_entries_with_visibility(
                             })
                             .unwrap_or((body, None));
                         let target = if strip_source_suffixes {
-                            [".ipynb", ".rst", ".md", ".txt"]
+                            KNOWN_TOCTREE_SOURCE_SUFFIXES
                                 .iter()
                                 .find_map(|suffix| target.strip_suffix(suffix))
                                 .unwrap_or(target)
@@ -6541,7 +6598,7 @@ pub(crate) fn scan_toctree_entries_with_visibility(
                             })
                             .unwrap_or((body, None));
                         let target = if strip_source_suffixes {
-                            [".ipynb", ".rst", ".md", ".txt"]
+                            KNOWN_TOCTREE_SOURCE_SUFFIXES
                                 .iter()
                                 .find_map(|suffix| target.strip_suffix(suffix))
                                 .unwrap_or(target)
@@ -15511,7 +15568,17 @@ sections:
         assert_eq!(yaml_docname("guide.md").as_deref(), Some("guide"));
         assert_eq!(yaml_docname("guide.ipynb").as_deref(), Some("guide"));
         assert_eq!(yaml_docname("guide.txt").as_deref(), Some("guide"));
+        assert_eq!(yaml_docname("paper.tex").as_deref(), Some("paper"));
+        assert_eq!(yaml_docname("paper.latex").as_deref(), Some("paper"));
         assert_eq!(yaml_docname("guide").as_deref(), Some("guide"));
+        assert_eq!(
+            scan_toctree_entries(".. toctree::\n\n   paper.tex\n   notes.latex\n"),
+            vec!["paper".to_string(), "notes".to_string()]
+        );
+        assert_eq!(
+            scan_toctree_entries("```{toctree}\npaper.tex\nnotes.latex\n```\n"),
+            vec!["paper".to_string(), "notes".to_string()]
+        );
     }
 
     #[test]

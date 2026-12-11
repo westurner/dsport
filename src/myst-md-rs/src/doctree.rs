@@ -107,6 +107,22 @@ pub fn parse_to_doctree(
     parse_to_doctree_with_registered_roles(source, source_path, options, &[])
 }
 
+/// An included file encountered while lowering MyST `{include}` directives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncludedFile {
+    pub path: PathBuf,
+    /// `true` for `:literal:` or `:code:` inclusions (a file dependency only,
+    /// not a Sphinx document inclusion).
+    pub is_literal: bool,
+}
+
+/// Result of lowering a MyST Markdown document into a [`Doctree`].
+#[derive(Debug, Clone)]
+pub struct ParsedMystDoctree {
+    pub tree: Doctree,
+    pub included_files: Vec<IncludedFile>,
+}
+
 /// Parse MyST with additional roles registered by the hosting application.
 pub fn parse_to_doctree_with_registered_roles(
     source: &str,
@@ -114,6 +130,23 @@ pub fn parse_to_doctree_with_registered_roles(
     options: &DoctreeOptions,
     registered_roles: &[String],
 ) -> Doctree {
+    parse_to_doctree_with_registered_roles_and_dependencies(
+        source,
+        source_path,
+        options,
+        registered_roles,
+    )
+    .tree
+}
+
+/// Parse MyST with additional roles and return both the lowered [`Doctree`]
+/// and any files resolved by `{include}` directives.
+pub fn parse_to_doctree_with_registered_roles_and_dependencies(
+    source: &str,
+    source_path: impl Into<String>,
+    options: &DoctreeOptions,
+    registered_roles: &[String],
+) -> ParsedMystDoctree {
     let source_path = source_path.into();
     let source_path_buf = PathBuf::from(&source_path);
     let source_root = options
@@ -123,14 +156,20 @@ pub fn parse_to_doctree_with_registered_roles(
         .unwrap_or_else(|| Path::new("."));
     let source_root = canonical_or_absolute(source_root);
     let mut include_stack = vec![canonical_or_absolute(&source_path_buf)];
-    parse_to_doctree_inner(
+    let mut included_files = Vec::new();
+    let tree = parse_to_doctree_inner(
         source,
         &source_path,
         options,
         &source_root,
         &mut include_stack,
+        &mut included_files,
         registered_roles,
-    )
+    );
+    ParsedMystDoctree {
+        tree,
+        included_files,
+    }
 }
 
 fn parse_to_doctree_inner(
@@ -139,6 +178,7 @@ fn parse_to_doctree_inner(
     options: &DoctreeOptions,
     source_root: &Path,
     include_stack: &mut Vec<PathBuf>,
+    included_files: &mut Vec<IncludedFile>,
     registered_roles: &[String],
 ) -> Doctree {
     let split = frontmatter::split(source);
@@ -265,6 +305,7 @@ fn parse_to_doctree_inner(
                 source_path,
                 source_root,
                 include_stack,
+                included_files,
                 registered_roles,
                 &mut current_program,
             ),
@@ -787,6 +828,7 @@ fn end_tag(
     source_path: &str,
     source_root: &Path,
     include_stack: &mut Vec<PathBuf>,
+    included_files: &mut Vec<IncludedFile>,
     registered_roles: &[String],
     current_program: &mut Option<String>,
 ) {
@@ -837,6 +879,7 @@ fn end_tag(
                     options,
                     source_root,
                     include_stack,
+                    included_files,
                     registered_roles,
                 ),
                 CodeKind::Directive { name, .. } if name == "toctree" => {
@@ -1586,6 +1629,7 @@ fn select_include_lines(
     Ok(selected)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_include(
     tree: &mut Doctree,
     id: NodeId,
@@ -1595,6 +1639,7 @@ fn handle_include(
     options: &DoctreeOptions,
     source_root: &Path,
     include_stack: &mut Vec<PathBuf>,
+    included_files: &mut Vec<IncludedFile>,
     registered_roles: &[String],
 ) {
     let line = tree.node(id).line.unwrap_or(1);
@@ -1649,6 +1694,13 @@ fn handle_include(
             return;
         }
     };
+    let entry = IncludedFile {
+        path: path.clone(),
+        is_literal: literal || code.is_some(),
+    };
+    if !included_files.contains(&entry) {
+        included_files.push(entry);
+    }
     let included_source = match std::fs::read_to_string(&path) {
         Ok(source) => source,
         Err(error) => {
@@ -1719,6 +1771,7 @@ fn handle_include(
         options,
         source_root,
         include_stack,
+        included_files,
         registered_roles,
     );
     include_stack.pop();
@@ -2887,5 +2940,48 @@ mod tests {
         let xml = docutilsrs::to_xml(&tree);
         assert!(xml.contains("morecols=\"1\""));
         assert!(xml.contains("morerows=\"1\""));
+    }
+
+    #[test]
+    fn parse_to_doctree_records_myst_and_literal_include_dependencies() {
+        let root = std::env::temp_dir().join(format!(
+            "myst-include-deps-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("leaf.md"),
+            "Leaf body.\n\n```{include} snippet.txt\n:literal:\n```\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("snippet.txt"), "hello world\n").unwrap();
+        let source = "# Main\n\n```{include} leaf.md\n```\n";
+        let main_path = root.join("main.md");
+        std::fs::write(&main_path, source).unwrap();
+
+        let options = DoctreeOptions {
+            source_root: Some(root.clone()),
+            ..Default::default()
+        };
+        let parsed = parse_to_doctree_with_registered_roles_and_dependencies(
+            source,
+            main_path.to_string_lossy().into_owned(),
+            &options,
+            &[],
+        );
+
+        let expected = vec![
+            IncludedFile {
+                path: root.join("leaf.md").canonicalize().unwrap(),
+                is_literal: false,
+            },
+            IncludedFile {
+                path: root.join("snippet.txt").canonicalize().unwrap(),
+                is_literal: true,
+            },
+        ];
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(parsed.included_files, expected);
     }
 }

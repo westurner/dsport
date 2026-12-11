@@ -442,3 +442,201 @@ fn check_consistency_empty_when_all_docs_in_toctree() {
     env.read_all().unwrap();
     assert!(env.check_consistency().is_empty());
 }
+
+#[test]
+fn read_all_notes_existing_rst_include_and_literalinclude_and_suppresses_orphan_warning() {
+    let (_src, _dt, mut env) = make_disk_env(&[
+        (
+            "index",
+            ".. toctree::\n\n   guide/page\n",
+        ),
+        (
+            "guide/page",
+            "Guide\n=====\n\n.. include:: partial.rst\n\n.. literalinclude:: code.rs\n",
+        ),
+        ("guide/partial", "Included body.\n"),
+    ]);
+    std::fs::write(env.srcdir.join("guide/code.rs"), "fn main() {}\n").unwrap();
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    assert!(env.dependencies["guide/page"].contains("guide/partial.rst"));
+    assert!(env.dependencies["guide/page"].contains("guide/code.rs"));
+    assert!(env.included["guide/page"].contains("guide/partial"));
+    assert!(env.check_consistency().is_empty());
+}
+
+#[test]
+fn myst_include_invalidates_including_document_incrementally_on_rebuild() {
+    use std::collections::HashMap;
+    use std::time::{Duration, SystemTime};
+    use sphinxdocrs::application::SphinxApp;
+
+    let tmp = TempDir::new().unwrap();
+    let srcdir = tmp.path().join("src");
+    let outdir = tmp.path().join("out");
+    let doctreedir = tmp.path().join("doctrees");
+    std::fs::create_dir_all(&srcdir).unwrap();
+
+    std::fs::write(
+        srcdir.join("conf.py"),
+        "project = 'Test'\nsource_suffix = {'.md': 'myst'}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("index.md"),
+        "# Index\n\n```{toctree}\nsg\n```\n",
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("sphinxgrep.md"),
+        "# sphinxgrep\n\nOriginal option text.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("sg.md"),
+        "# sg\n\n```{include} sphinxgrep.md\n:start-after: # sphinxgrep\n```\n",
+    )
+    .unwrap();
+
+    let mut app1 = SphinxApp::new(&srcdir, &outdir, &doctreedir, "html", HashMap::new()).unwrap();
+    app1.build().unwrap();
+
+    let sg_html_1 = std::fs::read_to_string(outdir.join("sg.html")).unwrap();
+    assert!(sg_html_1.contains("Original option text."));
+    {
+        let env = app1.env.borrow();
+        assert!(env.dependencies["sg"].contains("sphinxgrep.md"));
+        assert!(env.included["sg"].contains("sphinxgrep"));
+        // `sphinxgrep` is not in index's toctree, but is included by `sg`, so no toc.not_included warning.
+        assert!(app1.warnings.is_empty(), "warnings: {:?}", app1.warnings);
+    }
+
+    // Update only `sphinxgrep.md` with a strictly newer mtime; leave `sg.md` untouched.
+    std::fs::write(
+        srcdir.join("sphinxgrep.md"),
+        "# sphinxgrep\n\nUpdated option text.\n",
+    )
+    .unwrap();
+    let future = SystemTime::now() + Duration::from_secs(10);
+    std::fs::File::options()
+        .write(true)
+        .open(srcdir.join("sphinxgrep.md"))
+        .unwrap()
+        .set_modified(future)
+        .unwrap();
+
+    let mut app2 = SphinxApp::new(&srcdir, &outdir, &doctreedir, "html", HashMap::new()).unwrap();
+    app2.build().unwrap();
+
+    let sg_html_2 = std::fs::read_to_string(outdir.join("sg.html")).unwrap();
+    assert!(
+        sg_html_2.contains("Updated option text."),
+        "sg.html was not rebuilt incrementally after included sphinxgrep.md changed:\n{sg_html_2}"
+    );
+    assert!(
+        app2.debug_messages()
+            .iter()
+            .any(|msg| msg.contains("'sg' is outdated due to dependency")),
+        "expected dependency outdated log for sg, got: {:?}",
+        app2.debug_messages()
+    );
+}
+
+#[test]
+fn latex_input_and_listing_invalidate_including_document_incrementally_on_rebuild() {
+    use std::collections::HashMap;
+    use std::time::{Duration, SystemTime};
+    use sphinxdocrs::application::SphinxApp;
+
+    let tmp = TempDir::new().unwrap();
+    let srcdir = tmp.path().join("src");
+    let outdir = tmp.path().join("out");
+    let doctreedir = tmp.path().join("doctrees");
+    std::fs::create_dir_all(&srcdir).unwrap();
+
+    std::fs::write(
+        srcdir.join("conf.py"),
+        "project = 'TestTex'\nsource_suffix = {'.rst': 'restructuredtext', '.tex': 'latex'}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("index.rst"),
+        "Root\n====\n\n.. toctree::\n\n   book\n",
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("chapter.tex"),
+        "\\section{Chapter}\nInitial LaTeX chapter.\n",
+    )
+    .unwrap();
+    std::fs::write(srcdir.join("snippet.rs"), "fn alpha() {}\n").unwrap();
+    std::fs::write(
+        srcdir.join("book.tex"),
+        "\\title{Book}\n\\include{chapter}\n\\lstinputlisting[language=Rust]{snippet.rs}\n",
+    )
+    .unwrap();
+
+    let mut app1 = SphinxApp::new(&srcdir, &outdir, &doctreedir, "html", HashMap::new()).unwrap();
+    app1.build().unwrap();
+
+    let book_html_1 = std::fs::read_to_string(outdir.join("book.html")).unwrap();
+    assert!(book_html_1.contains("Initial LaTeX chapter."));
+    assert!(book_html_1.contains("fn alpha() {}"));
+    {
+        let env = app1.env.borrow();
+        assert!(env.dependencies["book"].contains("chapter.tex"));
+        assert!(env.dependencies["book"].contains("snippet.rs"));
+        assert!(env.included["book"].contains("chapter"));
+        assert!(app1.warnings.is_empty(), "warnings: {:?}", app1.warnings);
+    }
+
+    // Update only `chapter.tex` with a newer mtime; leave `book.tex` untouched.
+    std::fs::write(
+        srcdir.join("chapter.tex"),
+        "\\section{Chapter}\nUpdated LaTeX chapter.\n",
+    )
+    .unwrap();
+    let future = SystemTime::now() + Duration::from_secs(10);
+    std::fs::File::options()
+        .write(true)
+        .open(srcdir.join("chapter.tex"))
+        .unwrap()
+        .set_modified(future)
+        .unwrap();
+
+    let mut app2 = SphinxApp::new(&srcdir, &outdir, &doctreedir, "html", HashMap::new()).unwrap();
+    app2.build().unwrap();
+
+    let book_html_2 = std::fs::read_to_string(outdir.join("book.html")).unwrap();
+    assert!(
+        book_html_2.contains("Updated LaTeX chapter."),
+        "book.html was not rebuilt incrementally after included chapter.tex changed:\n{book_html_2}"
+    );
+    assert!(
+        app2.debug_messages()
+            .iter()
+            .any(|msg| msg.contains("'book' is outdated due to dependency")),
+        "expected dependency outdated log for book, got: {:?}",
+        app2.debug_messages()
+    );
+}
+
+#[test]
+fn rst_include_ignores_code_blocks_and_normalizes_parent_relative_missing_paths() {
+    let (_src, _dt, mut env) = make_disk_env(&[
+        ("index", ".. toctree::\n\n   sub/page\n"),
+        (
+            "sub/page",
+            "Page\n====\n\n.. code-block:: rst\n\n   .. include:: example_only.rst\n\n.. include:: ../missing_shared.rst\n",
+        ),
+    ]);
+    env.find_files().unwrap();
+    env.read_all().unwrap();
+
+    let deps = &env.dependencies["sub/page"];
+    assert!(!deps.iter().any(|d| d.contains("example_only.rst")), "{deps:?}");
+    assert!(deps.contains("missing_shared.rst"), "{deps:?}");
+}
+
+

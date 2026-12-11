@@ -673,9 +673,81 @@ impl BuildEnvironment {
             .insert(dep_path.into());
     }
 
-    /// Register project-level bibliography inputs as dependencies of every
-    /// discovered document so incremental reads observe bibliography upserts.
-    pub fn note_configured_bibliography_dependencies(&mut self) {
+    /// Convert an absolute or `srcdir`-relative file path into its Sphinx docname,
+    /// mirroring `BuildEnvironment.path2doc`.
+    pub fn path2doc(&self, filename: &Path) -> Option<String> {
+        let candidate = if filename.is_absolute() {
+            filename.to_path_buf()
+        } else {
+            self.srcdir.join(filename)
+        };
+        let rel = if let Ok(r) = candidate.strip_prefix(&self.srcdir) {
+            r.to_path_buf()
+        } else {
+            let canon_src = self.srcdir.canonicalize().ok()?;
+            let canon_file = candidate.canonicalize().ok()?;
+            canon_file.strip_prefix(&canon_src).ok()?.to_path_buf()
+        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let mut suffixes: Vec<String> = self.config.source_suffix().into_keys().collect();
+        suffixes.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        for sfx in suffixes {
+            if let Some(stem) = rel_str.strip_suffix(sfx.as_str()) {
+                return Some(stem.to_string());
+            }
+        }
+        None
+    }
+
+    /// Mark `filename` as included from `docname` so `check_consistency` does
+    /// not warn that the included document is missing from every toctree.
+    /// Mirrors `BuildEnvironment.note_included`.
+    pub fn note_included(&mut self, docname: &str, filename: &Path) {
+        if let Some(included_doc) = self.path2doc(filename) {
+            self.included
+                .entry(docname.to_string())
+                .or_default()
+                .insert(included_doc);
+        }
+    }
+
+    fn relative_dep_path(&self, path: &Path) -> String {
+        fn lexical_normalize(path: &Path) -> PathBuf {
+            use std::path::Component;
+            let mut normalized = PathBuf::new();
+            for component in path.components() {
+                match component {
+                    Component::CurDir => {}
+                    Component::ParentDir => {
+                        if !matches!(
+                            normalized.components().next_back(),
+                            None | Some(Component::ParentDir | Component::RootDir | Component::Prefix(_))
+                        ) {
+                            normalized.pop();
+                        } else {
+                            normalized.push(component);
+                        }
+                    }
+                    _ => normalized.push(component),
+                }
+            }
+            normalized
+        }
+
+        if let (Ok(canon_src), Ok(canon_path)) = (self.srcdir.canonicalize(), path.canonicalize())
+            && let Ok(rel) = canon_path.strip_prefix(&canon_src)
+        {
+            return rel.to_string_lossy().replace('\\', "/");
+        }
+        let norm_src = lexical_normalize(&self.srcdir);
+        let norm_path = lexical_normalize(path);
+        if let Ok(rel) = norm_path.strip_prefix(&norm_src) {
+            return rel.to_string_lossy().replace('\\', "/");
+        }
+        norm_path.to_string_lossy().replace('\\', "/")
+    }
+
+    fn configured_bibliography_dependencies(&self) -> Vec<String> {
         let mut dependencies = Vec::new();
         for key in ["bibtex_bibfiles", "bibtex_linked_data_sources"] {
             if let Some(ConfigVal::List(paths)) = self.config.get(key) {
@@ -696,6 +768,19 @@ impl BuildEnvironment {
         }
         dependencies.sort();
         dependencies.dedup();
+        dependencies
+    }
+
+    fn note_configured_bibliography_dependencies_for(&mut self, docname: &str) {
+        for dependency in self.configured_bibliography_dependencies() {
+            self.note_dependency(docname.to_string(), dependency);
+        }
+    }
+
+    /// Register project-level bibliography inputs as dependencies of every
+    /// discovered document so incremental reads observe bibliography upserts.
+    pub fn note_configured_bibliography_dependencies(&mut self) {
+        let dependencies = self.configured_bibliography_dependencies();
         if dependencies.is_empty() {
             return;
         }
@@ -910,6 +995,14 @@ impl BuildEnvironment {
     /// the Sphinx read-phase contract for transforms, persistence, and
     /// writers.
     pub fn parse_source(&self, docname: &str, source: &str) -> Result<Doctree, BuildError> {
+        Ok(self.parse_source_with_dependencies(docname, source)?.0)
+    }
+
+    fn parse_source_with_dependencies(
+        &self,
+        docname: &str,
+        source: &str,
+    ) -> Result<(Doctree, Vec<myst_md_rs::IncludedFile>), BuildError> {
         let path = self.doc2path(docname);
         let registered_roles = sphinx_myst_roles(&self.registered_roles);
         if path
@@ -920,16 +1013,20 @@ impl BuildEnvironment {
                 BuildError::Other(format!("invalid notebook {}: {e}", path.display()))
             })?;
             let markdown = nbconvertrs::notebook_to_markdown(&notebook);
-            let mut options = myst_md_rs::DoctreeOptions::default();
-            options.source_root = Some(self.srcdir.clone());
-            options.sphinx_eval_rst = true;
-            return Ok(myst_md_rs::parse_to_doctree_with_registered_roles(
+            let options = myst_md_rs::DoctreeOptions {
+                source_root: Some(self.srcdir.clone()),
+                sphinx_eval_rst: true,
+                ..Default::default()
+            };
+            let parsed = myst_md_rs::parse_to_doctree_with_registered_roles_and_dependencies(
                 &markdown,
                 path.to_string_lossy().into_owned(),
                 &options,
                 &registered_roles,
-            ));
+            );
+            return Ok((parsed.tree, parsed.included_files));
         }
+        let mut parsed_includes = Vec::new();
         let mut tree = match self.parser_for_path(&path).as_str() {
             "rst" | "rest" | "restructuredtext" => {
                 crate::roles::register_builtin_roles();
@@ -941,20 +1038,34 @@ impl BuildEnvironment {
                 ))
             }
             "myst" | "markdown" => {
-                let mut options = myst_md_rs::DoctreeOptions::default();
-                options.source_root = Some(self.srcdir.clone());
-                options.sphinx_eval_rst = true;
-                Ok(myst_md_rs::parse_to_doctree_with_registered_roles(
+                let options = myst_md_rs::DoctreeOptions {
+                    source_root: Some(self.srcdir.clone()),
+                    sphinx_eval_rst: true,
+                    ..Default::default()
+                };
+                let parsed = myst_md_rs::parse_to_doctree_with_registered_roles_and_dependencies(
                     source,
                     path.to_string_lossy().into_owned(),
                     &options,
                     &registered_roles,
-                ))
+                );
+                parsed_includes = parsed.included_files;
+                Ok(parsed.tree)
             }
-            "tex" | "latex" => Ok(docutilsrs::parse_tex_to_doctree(
-                source,
-                &path.to_string_lossy(),
-            )),
+            "tex" | "latex" => {
+                let (tree, tex_includes) = docutilsrs::parse_tex_to_doctree_with_dependencies(
+                    source,
+                    &path.to_string_lossy(),
+                );
+                parsed_includes = tex_includes
+                    .into_iter()
+                    .map(|inc| myst_md_rs::IncludedFile {
+                        path: inc.path,
+                        is_literal: inc.is_literal,
+                    })
+                    .collect();
+                Ok(tree)
+            }
             parser => Err(BuildError::Other(format!(
                 "unknown source parser {parser:?} configured for {docname:?}"
             ))),
@@ -980,7 +1091,7 @@ impl BuildEnvironment {
         if self.config.smartquotes() {
             apply_smartquotes(&mut tree);
         }
-        Ok(tree)
+        Ok((tree, parsed_includes))
     }
 
     /// Persist `tree` to `doctreedir/<docname>.doctree`.
@@ -1788,24 +1899,26 @@ impl BuildEnvironment {
     pub fn read_one_with_source(&mut self, docname: &str, source: &str) -> Result<(), BuildError> {
         self.source_contents
             .insert(docname.to_owned(), source.to_owned());
+        self.dependencies.remove(docname);
+        self.included.remove(docname);
+        self.note_configured_bibliography_dependencies_for(docname);
         let yaml_source = expand_yaml_toctree_directives(source, &self.srcdir)?;
-        let included_source = expand_rst_includes(
-            &yaml_source,
-            self.doc2path(docname)
-                .parent()
-                .unwrap_or(self.srcdir.as_path()),
-            &self.config.source_encoding(),
-        );
         let source_dir = self
             .doc2path(docname)
             .parent()
             .unwrap_or(self.srcdir.as_path())
             .to_path_buf();
-        let included_source = expand_rst_literalincludes(
-            &included_source,
+        let (included_source, rst_include_deps) = expand_rst_includes_with_dependencies(
+            &yaml_source,
             &source_dir,
             &self.config.source_encoding(),
         );
+        let (included_source, rst_literalinclude_deps) =
+            expand_rst_literalincludes_with_dependencies(
+                &included_source,
+                &source_dir,
+                &self.config.source_encoding(),
+            );
         let qualified_source = qualify_rst_directive_options(&included_source);
         let source = qualified_source.as_deref().unwrap_or(&included_source);
         let primary_domain_source = self
@@ -1830,7 +1943,7 @@ impl BuildEnvironment {
         let source = expanded_grep_source.as_deref().unwrap_or(source);
         let highlighted_source = self.apply_highlight_language(source);
         let parse_source = highlighted_source.as_deref().unwrap_or(source);
-        let mut tree = self.parse_source(docname, parse_source)?;
+        let (mut tree, myst_includes) = self.parse_source_with_dependencies(docname, parse_source)?;
         if self.config.strip_signature_backslash() {
             self.domain_warnings
                 .extend(signature_expression_fallback_warnings(docname, &tree));
@@ -1883,8 +1996,26 @@ impl BuildEnvironment {
                 .collect(),
         );
 
+        for dep_path in rst_include_deps {
+            self.note_dependency(docname.to_string(), self.relative_dep_path(&dep_path));
+            self.note_included(docname, &dep_path);
+        }
+        for dep_path in rst_literalinclude_deps {
+            self.note_dependency(docname.to_string(), self.relative_dep_path(&dep_path));
+        }
+        for inc in myst_includes {
+            self.note_dependency(docname.to_string(), self.relative_dep_path(&inc.path));
+            if !inc.is_literal {
+                self.note_included(docname, &inc.path);
+            }
+        }
         for include in scan_include_entries(&scan_source) {
-            self.note_dependency(docname.to_string(), include);
+            if include.starts_with('<') && include.ends_with('>') {
+                continue;
+            }
+            let dep_path = source_dir.join(&include);
+            self.note_dependency(docname.to_string(), self.relative_dep_path(&dep_path));
+            self.note_included(docname, &dep_path);
         }
 
         self.note_domain_data(docname, parse_source);
@@ -5286,6 +5417,11 @@ impl BuildEnvironment {
                 included.insert(e.as_str());
             }
         }
+        for entries in self.included.values() {
+            for e in entries {
+                included.insert(e.as_str());
+            }
+        }
 
         let mut warnings: Vec<String> = self
             .found_docs()
@@ -6441,40 +6577,81 @@ fn scan_include_entries(source: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(test)]
 fn expand_rst_includes(source: &str, base_dir: &Path, encoding: &str) -> String {
-    fn expand(source: &str, base_dir: &Path, encoding: &str, depth: usize) -> String {
+    expand_rst_includes_with_dependencies(source, base_dir, encoding).0
+}
+
+fn expand_rst_includes_with_dependencies(
+    source: &str,
+    base_dir: &Path,
+    encoding: &str,
+) -> (String, Vec<PathBuf>) {
+    fn expand(
+        source: &str,
+        base_dir: &Path,
+        encoding: &str,
+        depth: usize,
+        deps: &mut Vec<PathBuf>,
+    ) -> String {
         if depth >= 16 {
             return source.to_string();
         }
         let mut out = Vec::new();
         let mut lines = source.lines().peekable();
+        let mut literal_block_indent: Option<usize> = None;
         while let Some(line) = lines.next() {
             let trimmed = line.trim_start();
+            let indent = line.len() - trimmed.len();
+            if let Some(base_indent) = literal_block_indent {
+                if trimmed.is_empty() || indent > base_indent {
+                    out.push(line.to_string());
+                    continue;
+                }
+                literal_block_indent = None;
+            }
+            if [
+                ".. code-block::",
+                ".. code::",
+                ".. sourcecode::",
+                ".. raw::",
+            ]
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix))
+            {
+                literal_block_indent = Some(indent);
+                out.push(line.to_string());
+                continue;
+            }
             let Some(path) = trimmed.strip_prefix(".. include::").map(str::trim) else {
                 out.push(line.to_string());
                 continue;
             };
-            if path.is_empty() {
+            if path.is_empty() || (path.starts_with('<') && path.ends_with('>')) {
                 out.push(line.to_string());
                 continue;
             }
             let include_path = base_dir.join(path);
+            if !deps.contains(&include_path) {
+                deps.push(include_path.clone());
+            }
             let Ok(included) = read_source_file(&include_path, encoding) else {
                 out.push(line.to_string());
                 continue;
             };
-            let indent = &line[..line.len() - trimmed.len()];
+            let indent_str = &line[..indent];
             let expanded = expand(
                 &included,
                 include_path.parent().unwrap_or(base_dir),
                 encoding,
                 depth + 1,
+                deps,
             );
             for included_line in expanded.lines() {
                 if included_line.is_empty() {
                     out.push(String::new());
                 } else {
-                    out.push(format!("{indent}{included_line}"));
+                    out.push(format!("{indent_str}{included_line}"));
                 }
             }
             if expanded.is_empty() && lines.peek().is_none() {
@@ -6484,7 +6661,9 @@ fn expand_rst_includes(source: &str, base_dir: &Path, encoding: &str) -> String 
         out.join("\n")
     }
 
-    expand(source, base_dir, encoding, 0)
+    let mut deps = Vec::new();
+    let expanded = expand(source, base_dir, encoding, 0, &mut deps);
+    (expanded, deps)
 }
 
 fn source_indentation(line: &str) -> usize {
@@ -6860,9 +7039,19 @@ fn expand_cpp_default_role_shorthands(lines: &mut [String]) -> bool {
     changed
 }
 
+#[cfg(test)]
 fn expand_rst_literalincludes(source: &str, base_dir: &Path, encoding: &str) -> String {
+    expand_rst_literalincludes_with_dependencies(source, base_dir, encoding).0
+}
+
+fn expand_rst_literalincludes_with_dependencies(
+    source: &str,
+    base_dir: &Path,
+    encoding: &str,
+) -> (String, Vec<PathBuf>) {
     let lines: Vec<&str> = source.lines().collect();
     let mut output = Vec::new();
+    let mut deps = Vec::new();
     let mut index = 0;
     let mut literal_block_indent = None;
 
@@ -6928,6 +7117,9 @@ fn expand_rst_literalincludes(source: &str, base_dir: &Path, encoding: &str) -> 
         } else {
             base_dir.join(path)
         };
+        if !deps.contains(&path) {
+            deps.push(path.clone());
+        }
         let Ok(contents) = read_source_file(&path, encoding) else {
             output.push(line.to_string());
             continue;
@@ -6958,7 +7150,7 @@ fn expand_rst_literalincludes(source: &str, base_dir: &Path, encoding: &str) -> 
         output.push(String::new());
     }
 
-    output.join("\n")
+    (output.join("\n"), deps)
 }
 
 fn select_literalinclude_lines(source: &str, ranges: &str) -> String {

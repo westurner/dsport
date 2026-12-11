@@ -2341,42 +2341,6 @@ fn parse_directive(
     }
 
     match name.as_str() {
-        "note" | "warning" | "tip" | "hint" | "important" | "attention" | "caution" | "danger"
-        | "error" | "seealso" => {
-            let kind: &'static str = match name.as_str() {
-                "note" => "note",
-                "warning" => "warning",
-                "tip" => "tip",
-                "hint" => "hint",
-                "important" => "important",
-                "attention" => "attention",
-                "caution" => "caution",
-                "danger" => "danger",
-                "error" => "error",
-                "seealso" => "seealso",
-                _ => unreachable!(),
-            };
-            let mut child_blocks: Vec<Block> = Vec::new();
-            if !args.is_empty() {
-                child_blocks.push(Block::Paragraph {
-                    text: args.to_string(),
-                    line: 0,
-                });
-            }
-            *i_ref += 1;
-            // Skip blank lines, then collect indented content.
-            let content_indent = peek_inner_indent(lines, *i_ref, base_indent);
-            if let Some(ci) = content_indent {
-                let inner = consume_indented_lines(lines, i_ref, ci);
-                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                let mut more = parse_blocks_with_opts(&refs, ci, 0, opts);
-                child_blocks.append(&mut more);
-            }
-            Block::Admonition {
-                kind,
-                children: child_blocks,
-            }
-        }
         "admonition" => {
             // `.. admonition:: Title` (optionally `:class: extra`) \u2014
             // generic admonition with an arbitrary title.
@@ -2427,18 +2391,21 @@ fn parse_directive(
                 children,
             }
         }
-        "container" => {
-            let classes = args.trim().to_string();
-            *i_ref += 1;
-            let mut children = Vec::new();
-            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
-                let inner = consume_indented_lines(lines, i_ref, ci);
-                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks_with_opts(&refs, ci, 0, opts);
-            }
-            Block::Container { classes, children }
-        }
-        "epigraph" => {
+        "attention" | "caution" | "danger" | "error" | "hint" 
+        | "important" | "note" | "seealso" | "tip" | "warning" => {
+            let kind: &'static str = match name.as_str() {
+                "note" => "note",
+                "warning" => "warning",
+                "tip" => "tip",
+                "hint" => "hint",
+                "important" => "important",
+                "attention" => "attention",
+                "caution" => "caution",
+                "danger" => "danger",
+                "error" => "error",
+                "seealso" => "seealso",
+                _ => unreachable!(),
+            };
             let mut child_blocks: Vec<Block> = Vec::new();
             if !args.is_empty() {
                 child_blocks.push(Block::Paragraph {
@@ -2447,15 +2414,228 @@ fn parse_directive(
                 });
             }
             *i_ref += 1;
-            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
+            // Skip blank lines, then collect indented content.
+            let content_indent = peek_inner_indent(lines, *i_ref, base_indent);
+            if let Some(ci) = content_indent {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
                 let mut more = parse_blocks_with_opts(&refs, ci, 0, opts);
                 child_blocks.append(&mut more);
             }
-            Block::Epigraph {
-                classes: String::new(),
+            Block::Admonition {
+                kind,
                 children: child_blocks,
+            }
+        }
+        "c:alias"
+        | "c:enum"
+        | "c:enumerator"
+        | "c:function"
+        | "c:macro"
+        | "c:member"
+        | "c:namespace"
+        | "c:namespace-pop"
+        | "c:namespace-push"
+        | "c:struct"
+        | "c:type"
+        | "c:union"
+        | "c:var"
+        | "confval"
+        | "cpp:alias"
+        | "cpp:class"
+        | "cpp:concept"
+        | "cpp:enum"
+        | "cpp:enum-class"
+        | "cpp:enum-struct"
+        | "cpp:enumerator"
+        | "cpp:function"
+        | "cpp:member"
+        | "cpp:namespace"
+        | "cpp:namespace-pop"
+        | "cpp:namespace-push"
+        | "cpp:struct"
+        | "cpp:type"
+        | "cpp:union"
+        | "cpp:var"
+        | "data"
+        | "envvar"
+        | "event"
+        | "exception"
+        | "function"
+        | "js:class"
+        | "js:function"
+        | "lean:abbrev"
+        | "lean:attribute"
+        | "lean:axiom"
+        | "lean:class"
+        | "lean:constructor"
+        | "lean:def"
+        | "lean:example"
+        | "lean:field"
+        | "lean:inductive"
+        | "lean:instance"
+        | "lean:lemma"
+        | "lean:macro"
+        | "lean:module"
+        | "lean:namespace"
+        | "lean:notation"
+        | "lean:opaque"
+        | "lean:section"
+        | "lean:structure"
+        | "lean:syntax"
+        | "lean:tactic"
+        | "lean:theorem"
+        | "method"
+        | "option"
+        | "py:attribute"
+        | "py:class"
+        | "py:classmethod"
+        | "py:data"
+        | "py:decorator"
+        | "py:decoratormethod"
+        | "py:exception"
+        | "py:function"
+        | "py:method"
+        | "py:module"
+        | "py:property"
+        | "py:staticmethod"
+        | "py:type"
+        | "rust:associatedconst"
+        | "rust:associatedtype"
+        | "rust:constant"
+        | "rust:enum"
+        | "rust:field"
+        | "rust:function"
+        | "rust:impl"
+        | "rust:macro"
+        | "rust:method"
+        | "rust:module"
+        | "rust:static"
+        | "rust:struct"
+        | "rust:trait"
+        | "rust:type"
+        | "rust:union"
+        | "rust:variant" => {
+            let (objtype, sig) = if let Some(stripped) = name.strip_prefix("py:") {
+                ("py", format!("py:{stripped} {}", args.trim()))
+            } else if let Some(stripped) = name.strip_prefix("c:") {
+                ("c", format!("c:{stripped} {}", args.trim()))
+            } else if let Some(stripped) = name.strip_prefix("cpp:") {
+                ("cpp", format!("cpp:{stripped} {}", args.trim()))
+            } else if let Some(stripped) = name.strip_prefix("js:") {
+                ("js", format!("js:{stripped} {}", args.trim()))
+            } else if let Some(stripped) = name.strip_prefix("rust:") {
+                ("rust", format!("rust:{stripped} {}", args.trim()))
+            } else if let Some(stripped) = name.strip_prefix("lean:") {
+                ("lean", format!("lean:{stripped} {}", args.trim()))
+            } else {
+                ("std", format!("{name} {}", args.trim()))
+            };
+            let argument = args.trim();
+            let object_name = if objtype == "lean" {
+                argument
+                    .split(['(', '[', '{', '=', ':'])
+                    .next()
+                    .map(str::trim)
+                    .unwrap_or(argument)
+            } else {
+                argument
+                    .split(['(', '[', '='])
+                    .next()
+                    .map(str::trim)
+                    .unwrap_or(argument)
+            };
+            let is_cpp_alias = name == "cpp:alias";
+            let sig_text = if is_cpp_alias {
+                argument.to_string()
+            } else if name == "py:class" {
+                format!("class {argument}")
+            } else if objtype == "py" || objtype == "std" {
+                argument.to_string()
+            } else {
+                sig.trim().to_string()
+            };
+            let ids = if name == "confval" {
+                format!("confval-{}", normalize_confval_id(argument))
+            } else if name == "envvar" {
+                format!("envvar-{argument}")
+            } else if name == "py:class" && argument.contains('.') {
+                argument.to_string()
+            } else if name == "py:module" {
+                format!("module-{argument}")
+            } else if objtype == "py" {
+                object_name.to_string()
+            } else if name == "option" {
+                command_option_id(None, argument.split(',').next().unwrap_or(argument))
+            } else if objtype == "std" {
+                if name == "event" {
+                    format!("event-{}", normalize_id(object_name))
+                } else {
+                    normalize_confval_id(object_name)
+                }
+            } else if objtype == "lean" {
+                format!("lean-{}", normalize_id(object_name))
+            } else if objtype == "rust" {
+                let decl_kind = match name.strip_prefix("rust:").unwrap_or("object") {
+                    "type" => "type_alias",
+                    "associatedconst" => "associated_constant",
+                    "associatedtype" => "associated_type",
+                    other => other,
+                };
+                let target_name = argument.split_whitespace().next().unwrap_or(argument);
+                format!("rust-{decl_kind}-{}", normalize_id(target_name))
+            } else {
+                format!("{objtype}-{}", normalize_id(argument))
+            };
+            let classes = if is_cpp_alias {
+                "cpp-alias".to_string()
+            } else {
+                format!("{objtype} {}", name.replace(':', " "))
+            };
+            *i_ref += 1;
+            let aliases = if is_cpp_alias {
+                collect_signature_aliases(lines, i_ref, base_indent, &name)
+            } else if name == "confval" || objtype == "std" || objtype == "py" {
+                collect_signature_aliases(lines, i_ref, base_indent, &name)
+            } else {
+                Vec::new()
+            };
+            let (children, no_index, no_contents_entry) =
+                parse_object_body(lines, i_ref, base_indent, opts);
+            Block::ObjectDescription {
+                classes,
+                ids: if no_index { String::new() } else { ids },
+                no_contents_entry,
+                sig_text,
+                aliases,
+                children,
+            }
+        }
+        "attribute" | "autoattribute" | "autoclass" | "autodata" | "autoexception" 
+        | "autofunction" | "automethod" | "autosummary" => {
+            let title = args.trim().to_string();
+            *i_ref += 1;
+            let (children, _, no_contents_entry) =
+                parse_object_body(lines, i_ref, base_indent, opts);
+            let qualified_attribute = name == "autoattribute" && title.contains('.');
+            let qualified_autoclass = name == "autoclass" && title.contains('.');
+            Block::ObjectDescription {
+                classes: format!("autodoc {}", name),
+                ids: if qualified_attribute || qualified_autoclass {
+                    title.clone()
+                } else {
+                    normalize_id(&title)
+                },
+                no_contents_entry,
+                sig_text: if qualified_attribute {
+                    title.rsplit('.').next().unwrap_or(&title).to_string()
+                } else if qualified_autoclass {
+                    format!("class {title}")
+                } else {
+                    format!("py:{name} {title}")
+                },
+                aliases: Vec::new(),
+                children,
             }
         }
         "class" | "cssclass" | "rst-class" => {
@@ -2475,12 +2655,11 @@ fn parse_directive(
                 Block::PendingClass(classes)
             }
         }
-        "toctree" => {
+        "code" | "code-block" | "sourcecode" => {
+            let lang = args.trim();
             *i_ref += 1;
-            let mut maxdepth: i32 = 0;
-            let mut caption: Option<String> = None;
-            let mut hidden = false;
-            let mut entries: Vec<String> = Vec::new();
+            let mut caption = None;
+            let mut line_numbers = false;
             let mut j = *i_ref;
             while j < lines.len() && lines[j].trim().is_empty() {
                 j += 1;
@@ -2489,6 +2668,114 @@ fn parse_directive(
                 && let Some(ind) = leading_spaces(lines[j])
                 && ind > base_indent
             {
+                while j < lines.len() {
+                    let line = lines[j];
+                    if line.trim().is_empty() {
+                        j += 1;
+                        continue;
+                    }
+                    if leading_spaces(line).unwrap_or(0) < ind {
+                        break;
+                    }
+                    let stripped = &line[ind..];
+                    if let Some((key, value)) = field_marker(stripped) {
+                        match key.as_str() {
+                            "caption" => caption = Some(value.trim().to_string()),
+                            "linenos" => line_numbers = true,
+                            _ => break,
+                        }
+                        j += 1;
+                    } else {
+                        break;
+                    }
+                }
+                *i_ref = j;
+            }
+            let inner = consume_indented_text(lines, i_ref, base_indent);
+            let mut classes = if lang.is_empty() {
+                "code".to_string()
+            } else {
+                format!("code {}", lang)
+            };
+            if line_numbers {
+                classes.push_str(" linenos");
+            }
+            let text = inner.join("\n");
+            let tokens = crate::code_block::tokenize(lang, &text);
+            Block::LiteralBlock {
+                text,
+                classes,
+                caption,
+                tokens,
+            }
+        }
+        "container" => {
+            let classes = args.trim().to_string();
+            *i_ref += 1;
+            let mut children = Vec::new();
+            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
+                let inner = consume_indented_lines(lines, i_ref, ci);
+                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
+                children = parse_blocks_with_opts(&refs, ci, 0, opts);
+            }
+            Block::Container { classes, children }
+        }
+        "contents" => {
+            let local = content
+                .iter()
+                .any(|line| field_marker(line.trim()).is_some_and(|(key, _)| key == "local"));
+            let depth = content
+                .iter()
+                .filter_map(|line| field_marker(line.trim()))
+                .find_map(|(key, value)| {
+                    (key == "depth")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            let custom_classes = content
+                .iter()
+                .filter_map(|line| field_marker(line.trim()))
+                .find_map(|(key, value)| (key == "class").then_some(value))
+                .unwrap_or_default()
+                .replace(',', " ");
+            let title = if args.trim().is_empty() && local {
+                None
+            } else {
+                Some(if args.trim().is_empty() {
+                    "Contents".to_string()
+                } else {
+                    args.trim().to_string()
+                })
+            };
+            let title_id = normalize_id(title.as_deref().unwrap_or("Contents"));
+            let mut classes = vec!["contents".to_string()];
+            if local {
+                classes.push("local".to_string());
+            }
+            classes.extend(custom_classes.split_whitespace().map(str::to_string));
+            classes.push(format!("sphinxdocrs-contents-depth-{depth}"));
+            classes.push(format!("sphinxdocrs-contents-id-{title_id}"));
+            *i_ref = content_index;
+            Block::Container {
+                classes: classes.join(" "),
+                children: title
+                    .into_iter()
+                    .map(|text| Block::Paragraph { text, line: 0 })
+                    .collect(),
+            }
+        }
+        "csv-table" => {
+            let _title = args.trim().to_string();
+            *i_ref += 1;
+            let mut header_rows = 0;
+            let mut has_external_source = false;
+            let mut j = *i_ref;
+            while j < lines.len() && lines[j].trim().is_empty() {
+                j += 1;
+            }
+            if j < lines.len() && leading_spaces(lines[j]).unwrap_or(0) > base_indent {
+                let ind = leading_spaces(lines[j]).unwrap();
                 while j < lines.len() {
                     let l = lines[j];
                     if l.trim().is_empty() {
@@ -2500,27 +2787,125 @@ fn parse_directive(
                     }
                     let stripped = &l[ind..];
                     if let Some((k, v)) = field_marker(stripped) {
-                        match k.as_str() {
-                            "maxdepth" => maxdepth = v.trim().parse().unwrap_or(0),
-                            "caption" => caption = Some(v.trim().to_string()),
-                            "hidden" => hidden = true,
-                            _ => {}
+                        if k.as_str() == "header-rows" {
+                            header_rows = v.trim().parse().unwrap_or(0);
+                        } else if matches!(k.as_str(), "file" | "url") {
+                            has_external_source = true;
                         }
+                        j += 1;
                     } else {
-                        let entry = stripped.trim();
-                        if !entry.is_empty() {
-                            entries.push(entry.to_string());
-                        }
+                        break;
                     }
-                    j += 1;
                 }
                 *i_ref = j;
             }
-            Block::Toctree {
-                caption,
-                maxdepth,
-                hidden,
-                entries,
+            let inner = consume_indented_text(lines, i_ref, base_indent);
+            if has_external_source && !opts.security.file_insertion_enabled {
+                return Block::Warning {
+                    line: source_line,
+                    message: "\"csv-table\" directive disabled.".to_string(),
+                };
+            }
+            let mut head = Vec::new();
+            let mut body = Vec::new();
+            for (idx, line) in inner.into_iter().enumerate() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let cells: Vec<Option<TableCell>> = line
+                    .split(',')
+                    .map(|cell_text| {
+                        Some(TableCell {
+                            lines: vec![cell_text.trim().to_string()],
+                            morecols: 0,
+                            morerows: 0,
+                        })
+                    })
+                    .collect();
+                if (idx as u32) < header_rows {
+                    head.push(cells);
+                } else {
+                    body.push(cells);
+                }
+            }
+            let col_count = head
+                .first()
+                .or_else(|| body.first())
+                .map(|r| r.len())
+                .unwrap_or(0);
+            let cols = vec![10; col_count];
+            Block::Table(TableData { cols, head, body })
+        }
+        "currentmodule" | "py:currentmodule" | "lean:currentnamespace" => {
+            *i_ref += 1;
+            let _options = consume_indented_text(lines, i_ref, base_indent);
+            Block::Comment(String::new())
+        }
+        "default-role" => {
+            *i_ref += 1;
+            let name = args.trim();
+            Block::DefaultRole((!name.is_empty()).then(|| name.to_owned()))
+        }
+        "deprecated" 
+        | "versionadded" | "versionchanged" | "versiondeprecated" | "versionremoved"
+        | "version-added" | "version-changed" | "version-deprecated" | "version-removed" => {
+            let kind = match name.as_str() {
+                "versionadded" | "version-added" => "added",
+                "versionchanged" | "version-changed" => "changed",
+                "versiondeprecated" | "version-deprecated" | "deprecated" => "deprecated",
+                "versionremoved" | "version-removed" => "removed",
+                _ => "changed",
+            };
+            let version = args.trim().to_string();
+            *i_ref += 1;
+            let mut children = Vec::new();
+            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
+                let inner = consume_indented_lines(lines, i_ref, ci);
+                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
+                children = parse_blocks_with_opts(&refs, ci, 0, opts);
+            }
+            Block::VersionModified {
+                kind,
+                version,
+                children,
+            }
+        }
+        "describe" | "object" => {
+            let title = args.trim().to_string();
+            *i_ref += 1;
+            let mut children = Vec::new();
+            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
+                let inner = consume_indented_lines(lines, i_ref, ci);
+                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
+                children = parse_blocks_with_opts(&refs, ci, 0, opts);
+            }
+            Block::ObjectDescription {
+                classes: name.clone(),
+                ids: normalize_id(&title),
+                no_contents_entry: false,
+                sig_text: title,
+                aliases: Vec::new(),
+                children,
+            }
+        }
+        "epigraph" => {
+            let mut child_blocks: Vec<Block> = Vec::new();
+            if !args.is_empty() {
+                child_blocks.push(Block::Paragraph {
+                    text: args.to_string(),
+                    line: 0,
+                });
+            }
+            *i_ref += 1;
+            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
+                let inner = consume_indented_lines(lines, i_ref, ci);
+                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
+                let mut more = parse_blocks_with_opts(&refs, ci, 0, opts);
+                child_blocks.append(&mut more);
+            }
+            Block::Epigraph {
+                classes: String::new(),
+                children: child_blocks,
             }
         }
         "image" | "figure" => {
@@ -2655,60 +3040,6 @@ fn parse_directive(
                 legend,
             }
         }
-        "code" | "code-block" | "sourcecode" => {
-            let lang = args.trim();
-            *i_ref += 1;
-            let mut caption = None;
-            let mut line_numbers = false;
-            let mut j = *i_ref;
-            while j < lines.len() && lines[j].trim().is_empty() {
-                j += 1;
-            }
-            if j < lines.len()
-                && let Some(ind) = leading_spaces(lines[j])
-                && ind > base_indent
-            {
-                while j < lines.len() {
-                    let line = lines[j];
-                    if line.trim().is_empty() {
-                        j += 1;
-                        continue;
-                    }
-                    if leading_spaces(line).unwrap_or(0) < ind {
-                        break;
-                    }
-                    let stripped = &line[ind..];
-                    if let Some((key, value)) = field_marker(stripped) {
-                        match key.as_str() {
-                            "caption" => caption = Some(value.trim().to_string()),
-                            "linenos" => line_numbers = true,
-                            _ => break,
-                        }
-                        j += 1;
-                    } else {
-                        break;
-                    }
-                }
-                *i_ref = j;
-            }
-            let inner = consume_indented_text(lines, i_ref, base_indent);
-            let mut classes = if lang.is_empty() {
-                "code".to_string()
-            } else {
-                format!("code {}", lang)
-            };
-            if line_numbers {
-                classes.push_str(" linenos");
-            }
-            let text = inner.join("\n");
-            let tokens = crate::code_block::tokenize(lang, &text);
-            Block::LiteralBlock {
-                text,
-                classes,
-                caption,
-                tokens,
-            }
-        }
         "graphviz" => {
             *i_ref = content_index;
             let mut alt = None;
@@ -2755,170 +3086,6 @@ fn parse_directive(
                 layout,
             }
         }
-        "raw" => {
-            let format = args.trim().to_string();
-            *i_ref += 1;
-            let inner = consume_indented_text(lines, i_ref, base_indent);
-            let mut file_opt: Option<String> = None;
-            let mut url_opt: Option<String> = None;
-            let mut option_lines = 0usize;
-            for line in &inner {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    break;
-                }
-                if let Some((k, v)) = field_marker(trimmed)
-                    && matches!(k.as_str(), "file" | "url" | "encoding" | "class")
-                {
-                    if k == "file" {
-                        file_opt = Some(v.trim().to_string());
-                    } else if k == "url" {
-                        url_opt = Some(v.trim().to_string());
-                    }
-                    option_lines += 1;
-                } else {
-                    break;
-                }
-            }
-            if !opts.security.raw_enabled
-                || (!opts.security.file_insertion_enabled
-                    && (file_opt.is_some() || url_opt.is_some()))
-            {
-                return Block::Warning {
-                    line: source_line,
-                    message: "\"raw\" directive disabled.".to_string(),
-                };
-            }
-            let body_text = inner[option_lines..].join("\n").trim_start_matches('\n').to_string();
-            if let Some(file_path) = file_opt {
-                if !body_text.trim().is_empty() {
-                    return Block::SystemMessage {
-                        line: source_line,
-                        message: "\"raw\" directive may not both specify an external file and have content.".to_string(),
-                    };
-                }
-                match resolve_rst_include_path(&file_path, opts) {
-                    Ok(resolved) => match std::fs::read_to_string(&resolved) {
-                        Ok(text) => Block::Raw { format, text },
-                        Err(err) => Block::SystemMessage {
-                            line: source_line,
-                            message: format!("Problems with \"raw\" directive path {file_path:?}: {err}"),
-                        },
-                    },
-                    Err(msg) => Block::Warning {
-                        line: source_line,
-                        message: format!("\"raw\" directive: {msg}"),
-                    },
-                }
-            } else if let Some(url) = url_opt {
-                Block::Warning {
-                    line: source_line,
-                    message: format!("\"raw\" directive URL fetching is not supported: {url}"),
-                }
-            } else {
-                Block::Raw {
-                    format,
-                    text: inner.join("\n"),
-                }
-            }
-        }
-        "math" => {
-            // `.. math:: …` — args (if any) become the first line of the
-            // LaTeX body; any following indented block is appended. The
-            // body is emitted verbatim into a `<math_block>` and rendered
-            // through `mathrenderrs` at HTML time.
-            *i_ref += 1;
-            let inner = consume_indented_text(lines, i_ref, base_indent);
-            let args_t = args.trim();
-            let body_joined = inner.join("\n");
-            let latex = match (args_t.is_empty(), body_joined.is_empty()) {
-                (true, _) => body_joined,
-                (false, true) => args_t.to_string(),
-                (false, false) => format!("{}\n{}", args_t, body_joined),
-            };
-            Block::MathBlock { latex }
-        }
-        "default-role" => {
-            *i_ref += 1;
-            let name = args.trim();
-            Block::DefaultRole((!name.is_empty()).then(|| name.to_owned()))
-        }
-        "rubric" => {
-            let title = args.trim().to_string();
-            *i_ref += 1;
-            Block::Rubric(title)
-        }
-        "versionadded" | "versionchanged" | "versiondeprecated" | "versionremoved"
-        | "version-added" | "version-changed" | "version-deprecated" | "version-removed"
-        | "deprecated" => {
-            let kind = match name.as_str() {
-                "versionadded" | "version-added" => "added",
-                "versionchanged" | "version-changed" => "changed",
-                "versiondeprecated" | "version-deprecated" | "deprecated" => "deprecated",
-                "versionremoved" | "version-removed" => "removed",
-                _ => "changed",
-            };
-            let version = args.trim().to_string();
-            *i_ref += 1;
-            let mut children = Vec::new();
-            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
-                let inner = consume_indented_lines(lines, i_ref, ci);
-                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks_with_opts(&refs, ci, 0, opts);
-            }
-            Block::VersionModified {
-                kind,
-                version,
-                children,
-            }
-        }
-        "only" => {
-            let tag = args.trim().to_string();
-            *i_ref += 1;
-            let mut children = Vec::new();
-            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
-                let inner = consume_indented_lines(lines, i_ref, ci);
-                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks_with_opts(&refs, ci, 0, opts);
-            }
-            Block::Container {
-                classes: format!("only {}", tag),
-                children,
-            }
-        }
-        "highlight" => {
-            let lang = args.trim().to_string();
-            *i_ref += 1;
-            let _inner = consume_indented_text(lines, i_ref, base_indent);
-            Block::Comment(format!("highlight: {}", lang))
-        }
-        "index" => {
-            let spec = args.trim().to_string();
-            *i_ref += 1;
-            let _inner = consume_indented_text(lines, i_ref, base_indent);
-            Block::Comment(format!("index: {}", spec))
-        }
-        "todo" => {
-            *i_ref += 1;
-            let mut children = Vec::new();
-            if !args.trim().is_empty() {
-                children.push(Block::Paragraph {
-                    text: args.trim().to_string(),
-                    line: 0,
-                });
-            }
-            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
-                let inner = consume_indented_lines(lines, i_ref, ci);
-                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                let mut body = parse_blocks_with_opts(&refs, ci, 0, opts);
-                children.append(&mut body);
-            }
-            Block::GenericAdmonition {
-                title: "Todo".to_string(),
-                classes: "todo".to_string(),
-                children,
-            }
-        }
         "glossary" => {
             *i_ref += 1;
             let mut children = Vec::new();
@@ -2932,263 +3099,55 @@ fn parse_directive(
                 children,
             }
         }
-        "describe" | "object" => {
-            let title = args.trim().to_string();
+        "highlight" => {
+            let lang = args.trim().to_string();
             *i_ref += 1;
-            let mut children = Vec::new();
-            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
-                let inner = consume_indented_lines(lines, i_ref, ci);
-                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks_with_opts(&refs, ci, 0, opts);
-            }
-            Block::ObjectDescription {
-                classes: name.clone(),
-                ids: normalize_id(&title),
-                no_contents_entry: false,
-                sig_text: title,
-                aliases: Vec::new(),
-                children,
-            }
+            let _inner = consume_indented_text(lines, i_ref, base_indent);
+            Block::Comment(format!("highlight: {}", lang))
         }
-        "program" => {
-            let program = args.trim();
+        "include" => {
+            let path = args.trim();
             *i_ref += 1;
-            Block::Program((!program.is_empty() && program != "None").then(|| program.to_string()))
-        }
-        "currentmodule" | "py:currentmodule" | "lean:currentnamespace" => {
-            *i_ref += 1;
-            let _options = consume_indented_text(lines, i_ref, base_indent);
-            Block::Comment(String::new())
-        }
-        "moduleauthor" => {
-            let line = *i_ref as u32 + 1;
-            *i_ref += 1;
-            Block::Paragraph {
-                text: format!("*Module author: {}*", args.trim()),
-                line,
-            }
-        }
-        "module" => {
-            let module = args.trim().to_string();
-            *i_ref += 1;
-            let _options = consume_indented_text(lines, i_ref, base_indent);
-            Block::Target {
-                name: module.clone(),
-                refuri: String::new(),
-                anonymous: false,
-                explicit_id: Some(format!("module-{module}")),
-            }
-        }
-        "py:module"
-        | "py:function"
-        | "py:class"
-        | "py:method"
-        | "py:classmethod"
-        | "py:staticmethod"
-        | "py:attribute"
-        | "py:property"
-        | "py:data"
-        | "py:exception"
-        | "py:decorator"
-        | "py:decoratormethod"
-        | "py:type"
-        | "c:alias"
-        | "c:enum"
-        | "c:enumerator"
-        | "c:function"
-        | "c:macro"
-        | "c:member"
-        | "c:namespace"
-        | "c:namespace-pop"
-        | "c:namespace-push"
-        | "c:struct"
-        | "c:type"
-        | "c:union"
-        | "c:var"
-        | "cpp:alias"
-        | "cpp:class"
-        | "cpp:concept"
-        | "cpp:enum-class"
-        | "cpp:enum-struct"
-        | "cpp:enum"
-        | "cpp:enumerator"
-        | "cpp:function"
-        | "cpp:member"
-        | "cpp:namespace"
-        | "cpp:namespace-pop"
-        | "cpp:namespace-push"
-        | "cpp:struct"
-        | "cpp:type"
-        | "cpp:union"
-        | "cpp:var"
-        | "js:class"
-        | "js:function"
-        | "rust:module"
-        | "rust:function"
-        | "rust:struct"
-        | "rust:enum"
-        | "rust:union"
-        | "rust:trait"
-        | "rust:impl"
-        | "rust:method"
-        | "rust:associatedtype"
-        | "rust:associatedconst"
-        | "rust:constant"
-        | "rust:static"
-        | "rust:type"
-        | "rust:macro"
-        | "rust:variant"
-        | "rust:field"
-        | "lean:module"
-        | "lean:namespace"
-        | "lean:section"
-        | "lean:def"
-        | "lean:theorem"
-        | "lean:lemma"
-        | "lean:example"
-        | "lean:inductive"
-        | "lean:structure"
-        | "lean:class"
-        | "lean:instance"
-        | "lean:abbrev"
-        | "lean:axiom"
-        | "lean:opaque"
-        | "lean:constructor"
-        | "lean:field"
-        | "lean:notation"
-        | "lean:macro"
-        | "lean:syntax"
-        | "lean:tactic"
-        | "lean:attribute"
-        | "confval"
-        | "data"
-        | "envvar"
-        | "event"
-        | "exception"
-        | "function"
-        | "method"
-        | "option" => {
-            let (objtype, sig) = if let Some(stripped) = name.strip_prefix("py:") {
-                ("py", format!("py:{stripped} {}", args.trim()))
-            } else if let Some(stripped) = name.strip_prefix("c:") {
-                ("c", format!("c:{stripped} {}", args.trim()))
-            } else if let Some(stripped) = name.strip_prefix("cpp:") {
-                ("cpp", format!("cpp:{stripped} {}", args.trim()))
-            } else if let Some(stripped) = name.strip_prefix("js:") {
-                ("js", format!("js:{stripped} {}", args.trim()))
-            } else if let Some(stripped) = name.strip_prefix("rust:") {
-                ("rust", format!("rust:{stripped} {}", args.trim()))
-            } else if let Some(stripped) = name.strip_prefix("lean:") {
-                ("lean", format!("lean:{stripped} {}", args.trim()))
-            } else {
-                ("std", format!("{name} {}", args.trim()))
-            };
-            let argument = args.trim();
-            let object_name = if objtype == "lean" {
-                argument
-                    .split(['(', '[', '{', '=', ':'])
-                    .next()
-                    .map(str::trim)
-                    .unwrap_or(argument)
-            } else {
-                argument
-                    .split(['(', '[', '='])
-                    .next()
-                    .map(str::trim)
-                    .unwrap_or(argument)
-            };
-            let is_cpp_alias = name == "cpp:alias";
-            let sig_text = if is_cpp_alias {
-                argument.to_string()
-            } else if name == "py:class" {
-                format!("class {argument}")
-            } else if objtype == "py" || objtype == "std" {
-                argument.to_string()
-            } else {
-                sig.trim().to_string()
-            };
-            let ids = if name == "confval" {
-                format!("confval-{}", normalize_confval_id(argument))
-            } else if name == "envvar" {
-                format!("envvar-{argument}")
-            } else if name == "py:class" && argument.contains('.') {
-                argument.to_string()
-            } else if name == "py:module" {
-                format!("module-{argument}")
-            } else if objtype == "py" {
-                object_name.to_string()
-            } else if name == "option" {
-                command_option_id(None, argument.split(',').next().unwrap_or(argument))
-            } else if objtype == "std" {
-                if name == "event" {
-                    format!("event-{}", normalize_id(object_name))
-                } else {
-                    normalize_confval_id(object_name)
-                }
-            } else if objtype == "lean" {
-                format!("lean-{}", normalize_id(object_name))
-            } else if objtype == "rust" {
-                let decl_kind = match name.strip_prefix("rust:").unwrap_or("object") {
-                    "type" => "type_alias",
-                    "associatedconst" => "associated_constant",
-                    "associatedtype" => "associated_type",
-                    other => other,
+            let _inner = consume_indented_text(lines, i_ref, base_indent);
+            if !opts.security.file_insertion_enabled {
+                return Block::Warning {
+                    line: source_line,
+                    message: "\"include\" directive disabled.".to_string(),
                 };
-                let target_name = argument.split_whitespace().next().unwrap_or(argument);
-                format!("rust-{decl_kind}-{}", normalize_id(target_name))
-            } else {
-                format!("{objtype}-{}", normalize_id(argument))
-            };
-            let classes = if is_cpp_alias {
-                "cpp-alias".to_string()
-            } else {
-                format!("{objtype} {}", name.replace(':', " "))
-            };
-            *i_ref += 1;
-            let aliases = if is_cpp_alias {
-                collect_signature_aliases(lines, i_ref, base_indent, &name)
-            } else if name == "confval" || objtype == "std" || objtype == "py" {
-                collect_signature_aliases(lines, i_ref, base_indent, &name)
-            } else {
-                Vec::new()
-            };
-            let (children, no_index, no_contents_entry) =
-                parse_object_body(lines, i_ref, base_indent, opts);
-            Block::ObjectDescription {
-                classes,
-                ids: if no_index { String::new() } else { ids },
-                no_contents_entry,
-                sig_text,
-                aliases,
-                children,
+            }
+            if opts.include_depth >= 16 {
+                return Block::Warning {
+                    line: source_line,
+                    message: format!("\"include\" depth limit exceeded for {path:?}"),
+                };
+            }
+            match resolve_rst_include_path(path, opts) {
+                Ok(resolved) => {
+                    if let Ok(content) = std::fs::read_to_string(&resolved) {
+                        let inc_lines: Vec<&str> = content.lines().collect();
+                        let child_base = resolved.parent().unwrap_or(opts.base_dir);
+                        let child_opts = BlockParseOpts {
+                            security: opts.security,
+                            base_dir: child_base,
+                            include_depth: opts.include_depth + 1,
+                        };
+                        let blocks = parse_blocks_with_opts(&inc_lines, 0, 0, child_opts);
+                        Block::PluginResult(blocks)
+                    } else {
+                        Block::Comment(format!("include: file not found: {path}"))
+                    }
+                }
+                Err(msg) => Block::Warning {
+                    line: source_line,
+                    message: format!("\"include\" directive: {msg}"),
+                },
             }
         }
-        "autoclass" | "autofunction" | "automethod" | "autoattribute" | "autodata"
-        | "autoexception" | "attribute" | "autosummary" => {
-            let title = args.trim().to_string();
+        "index" => {
+            let spec = args.trim().to_string();
             *i_ref += 1;
-            let (children, _, no_contents_entry) =
-                parse_object_body(lines, i_ref, base_indent, opts);
-            let qualified_attribute = name == "autoattribute" && title.contains('.');
-            let qualified_autoclass = name == "autoclass" && title.contains('.');
-            Block::ObjectDescription {
-                classes: format!("autodoc {}", name),
-                ids: if qualified_attribute || qualified_autoclass {
-                    title.clone()
-                } else {
-                    normalize_id(&title)
-                },
-                no_contents_entry,
-                sig_text: if qualified_attribute {
-                    title.rsplit('.').next().unwrap_or(&title).to_string()
-                } else if qualified_autoclass {
-                    format!("class {title}")
-                } else {
-                    format!("py:{name} {title}")
-                },
-                aliases: Vec::new(),
-                children,
-            }
+            let _inner = consume_indented_text(lines, i_ref, base_indent);
+            Block::Comment(format!("index: {}", spec))
         }
         "inheritance-diagram" => {
             *i_ref = content_index;
@@ -3222,98 +3181,68 @@ fn parse_directive(
                 include_subclasses,
             }
         }
-        "tabularcolumns" => {
+        "literalinclude" => {
+            let path = args.trim();
             *i_ref += 1;
-            let _inner = consume_indented_text(lines, i_ref, base_indent);
-            Block::Comment(format!("tabularcolumns: {}", args))
-        }
-        "contents" => {
-            let local = content
-                .iter()
-                .any(|line| field_marker(line.trim()).is_some_and(|(key, _)| key == "local"));
-            let depth = content
-                .iter()
-                .filter_map(|line| field_marker(line.trim()))
-                .find_map(|(key, value)| {
-                    (key == "depth")
-                        .then(|| value.trim().parse::<usize>().ok())
-                        .flatten()
-                })
-                .unwrap_or(0);
-            let custom_classes = content
-                .iter()
-                .filter_map(|line| field_marker(line.trim()))
-                .find_map(|(key, value)| (key == "class").then_some(value))
-                .unwrap_or_default()
-                .replace(',', " ");
-            let title = if args.trim().is_empty() && local {
-                None
-            } else {
-                Some(if args.trim().is_empty() {
-                    "Contents".to_string()
-                } else {
-                    args.trim().to_string()
-                })
-            };
-            let title_id = normalize_id(title.as_deref().unwrap_or("Contents"));
-            let mut classes = vec!["contents".to_string()];
-            if local {
-                classes.push("local".to_string());
+            let mut language = String::new();
+            let mut j = *i_ref;
+            while j < lines.len() && lines[j].trim().is_empty() {
+                j += 1;
             }
-            classes.extend(custom_classes.split_whitespace().map(str::to_string));
-            classes.push(format!("sphinxdocrs-contents-depth-{depth}"));
-            classes.push(format!("sphinxdocrs-contents-id-{title_id}"));
-            *i_ref = content_index;
-            Block::Container {
-                classes: classes.join(" "),
-                children: title
-                    .into_iter()
-                    .map(|text| Block::Paragraph { text, line: 0 })
-                    .collect(),
-            }
-        }
-        "topic" => {
-            let title = if args.trim().is_empty() {
-                String::new()
-            } else {
-                args.trim().to_string()
-            };
-            *i_ref += 1;
-            let mut children = Vec::new();
-            if !title.is_empty() {
-                children.push(Block::Paragraph {
-                    text: title,
-                    line: 0,
-                });
-            }
-            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
-                let inner = consume_indented_lines(lines, i_ref, ci);
-                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                let mut body = parse_blocks_with_opts(&refs, ci, 0, opts);
-                children.append(&mut body);
-            }
-            Block::Container {
-                classes: format!("topic {}", name),
-                children,
-            }
-        }
-        "role" => {
-            let spec = args.trim();
-            if let Some(idx) = spec.find('(') {
-                let (r, rest) = spec.split_at(idx);
-                let base = rest.trim_matches(|c| c == '(' || c == ')').trim();
-                let r = r.trim();
-                if !r.is_empty() && !base.is_empty() {
-                    let canonical =
-                        crate::roles::role(base).unwrap_or_else(|| base.to_lowercase());
-                    crate::roles::register_local_role(r, &canonical);
+            if j < lines.len() && leading_spaces(lines[j]).unwrap_or(0) > base_indent {
+                let ind = leading_spaces(lines[j]).unwrap();
+                while j < lines.len() {
+                    let l = lines[j];
+                    if l.trim().is_empty() {
+                        j += 1;
+                        continue;
+                    }
+                    if leading_spaces(l).unwrap_or(0) < ind {
+                        break;
+                    }
+                    let stripped = &l[ind..];
+                    if let Some((k, v)) = field_marker(stripped) {
+                        if k == "language" {
+                            language = v.trim().to_string();
+                        }
+                        j += 1;
+                    } else {
+                        break;
+                    }
                 }
-            } else if !spec.is_empty() {
-                crate::roles::register_local_role(spec, spec);
+                *i_ref = j;
             }
-            *i_ref += 1;
             let _inner = consume_indented_text(lines, i_ref, base_indent);
-            Block::Comment(format!("role: {}", spec))
+            if !opts.security.file_insertion_enabled {
+                return Block::Warning {
+                    line: source_line,
+                    message: "\"literalinclude\" directive disabled.".to_string(),
+                };
+            }
+            match resolve_rst_include_path(path, opts) {
+                Ok(resolved) => {
+                    if let Ok(content) = std::fs::read_to_string(&resolved) {
+                        let classes = if language.is_empty() {
+                            "code".to_string()
+                        } else {
+                            format!("code {language}")
+                        };
+                        let tokens = crate::code_block::tokenize(&language, &content);
+                        Block::LiteralBlock {
+                            text: content,
+                            classes,
+                            caption: None,
+                            tokens,
+                        }
+                    } else {
+                        Block::Comment(format!("literalinclude: file not found: {path}"))
+                    }
+                }
+                Err(msg) => Block::Warning {
+                    line: source_line,
+                    message: format!("\"literalinclude\" directive: {msg}"),
+                },
+            }
         }
         "list-table" => {
             let _title = args.trim().to_string();
@@ -3433,176 +3362,125 @@ fn parse_directive(
             };
             Block::Table(TableData { cols, head, body })
         }
-        "csv-table" => {
-            let _title = args.trim().to_string();
+        "math" => {
+            // `.. math:: …` — args (if any) become the first line of the
+            // LaTeX body; any following indented block is appended. The
+            // body is emitted verbatim into a `<math_block>` and rendered
+            // through `mathrenderrs` at HTML time.
             *i_ref += 1;
-            let mut header_rows = 0;
-            let mut has_external_source = false;
-            let mut j = *i_ref;
-            while j < lines.len() && lines[j].trim().is_empty() {
-                j += 1;
-            }
-            if j < lines.len() && leading_spaces(lines[j]).unwrap_or(0) > base_indent {
-                let ind = leading_spaces(lines[j]).unwrap();
-                while j < lines.len() {
-                    let l = lines[j];
-                    if l.trim().is_empty() {
-                        j += 1;
-                        continue;
-                    }
-                    if leading_spaces(l).unwrap_or(0) < ind {
-                        break;
-                    }
-                    let stripped = &l[ind..];
-                    if let Some((k, v)) = field_marker(stripped) {
-                        if k.as_str() == "header-rows" {
-                            header_rows = v.trim().parse().unwrap_or(0);
-                        } else if matches!(k.as_str(), "file" | "url") {
-                            has_external_source = true;
-                        }
-                        j += 1;
-                    } else {
-                        break;
-                    }
-                }
-                *i_ref = j;
-            }
             let inner = consume_indented_text(lines, i_ref, base_indent);
-            if has_external_source && !opts.security.file_insertion_enabled {
-                return Block::Warning {
-                    line: source_line,
-                    message: "\"csv-table\" directive disabled.".to_string(),
-                };
+            let args_t = args.trim();
+            let body_joined = inner.join("\n");
+            let latex = match (args_t.is_empty(), body_joined.is_empty()) {
+                (true, _) => body_joined,
+                (false, true) => args_t.to_string(),
+                (false, false) => format!("{}\n{}", args_t, body_joined),
+            };
+            Block::MathBlock { latex }
+        }
+        "module" => {
+            let module = args.trim().to_string();
+            *i_ref += 1;
+            let _options = consume_indented_text(lines, i_ref, base_indent);
+            Block::Target {
+                name: module.clone(),
+                refuri: String::new(),
+                anonymous: false,
+                explicit_id: Some(format!("module-{module}")),
             }
-            let mut head = Vec::new();
-            let mut body = Vec::new();
-            for (idx, line) in inner.into_iter().enumerate() {
-                if line.trim().is_empty() {
-                    continue;
+        }
+        "moduleauthor" => {
+            let line = *i_ref as u32 + 1;
+            *i_ref += 1;
+            Block::Paragraph {
+                text: format!("*Module author: {}*", args.trim()),
+                line,
+            }
+        }
+        "only" => {
+            let tag = args.trim().to_string();
+            *i_ref += 1;
+            let mut children = Vec::new();
+            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
+                let inner = consume_indented_lines(lines, i_ref, ci);
+                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
+                children = parse_blocks_with_opts(&refs, ci, 0, opts);
+            }
+            Block::Container {
+                classes: format!("only {}", tag),
+                children,
+            }
+        }
+        "program" => {
+            let program = args.trim();
+            *i_ref += 1;
+            Block::Program((!program.is_empty() && program != "None").then(|| program.to_string()))
+        }
+        "raw" => {
+            let format = args.trim().to_string();
+            *i_ref += 1;
+            let inner = consume_indented_text(lines, i_ref, base_indent);
+            let mut file_opt: Option<String> = None;
+            let mut url_opt: Option<String> = None;
+            let mut option_lines = 0usize;
+            for line in &inner {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    break;
                 }
-                let cells: Vec<Option<TableCell>> = line
-                    .split(',')
-                    .map(|cell_text| {
-                        Some(TableCell {
-                            lines: vec![cell_text.trim().to_string()],
-                            morecols: 0,
-                            morerows: 0,
-                        })
-                    })
-                    .collect();
-                if (idx as u32) < header_rows {
-                    head.push(cells);
+                if let Some((k, v)) = field_marker(trimmed)
+                    && matches!(k.as_str(), "file" | "url" | "encoding" | "class")
+                {
+                    if k == "file" {
+                        file_opt = Some(v.trim().to_string());
+                    } else if k == "url" {
+                        url_opt = Some(v.trim().to_string());
+                    }
+                    option_lines += 1;
                 } else {
-                    body.push(cells);
+                    break;
                 }
             }
-            let col_count = head
-                .first()
-                .or_else(|| body.first())
-                .map(|r| r.len())
-                .unwrap_or(0);
-            let cols = vec![10; col_count];
-            Block::Table(TableData { cols, head, body })
-        }
-        "include" => {
-            let path = args.trim();
-            *i_ref += 1;
-            let _inner = consume_indented_text(lines, i_ref, base_indent);
-            if !opts.security.file_insertion_enabled {
+            if !opts.security.raw_enabled
+                || (!opts.security.file_insertion_enabled
+                    && (file_opt.is_some() || url_opt.is_some()))
+            {
                 return Block::Warning {
                     line: source_line,
-                    message: "\"include\" directive disabled.".to_string(),
+                    message: "\"raw\" directive disabled.".to_string(),
                 };
             }
-            if opts.include_depth >= 16 {
-                return Block::Warning {
-                    line: source_line,
-                    message: format!("\"include\" depth limit exceeded for {path:?}"),
-                };
-            }
-            match resolve_rst_include_path(path, opts) {
-                Ok(resolved) => {
-                    if let Ok(content) = std::fs::read_to_string(&resolved) {
-                        let inc_lines: Vec<&str> = content.lines().collect();
-                        let child_base = resolved.parent().unwrap_or(opts.base_dir);
-                        let child_opts = BlockParseOpts {
-                            security: opts.security,
-                            base_dir: child_base,
-                            include_depth: opts.include_depth + 1,
-                        };
-                        let blocks = parse_blocks_with_opts(&inc_lines, 0, 0, child_opts);
-                        Block::PluginResult(blocks)
-                    } else {
-                        Block::Comment(format!("include: file not found: {path}"))
-                    }
+            let body_text = inner[option_lines..].join("\n").trim_start_matches('\n').to_string();
+            if let Some(file_path) = file_opt {
+                if !body_text.trim().is_empty() {
+                    return Block::SystemMessage {
+                        line: source_line,
+                        message: "\"raw\" directive may not both specify an external file and have content.".to_string(),
+                    };
                 }
-                Err(msg) => Block::Warning {
-                    line: source_line,
-                    message: format!("\"include\" directive: {msg}"),
-                },
-            }
-        }
-        "literalinclude" => {
-            let path = args.trim();
-            *i_ref += 1;
-            let mut language = String::new();
-            let mut j = *i_ref;
-            while j < lines.len() && lines[j].trim().is_empty() {
-                j += 1;
-            }
-            if j < lines.len() && leading_spaces(lines[j]).unwrap_or(0) > base_indent {
-                let ind = leading_spaces(lines[j]).unwrap();
-                while j < lines.len() {
-                    let l = lines[j];
-                    if l.trim().is_empty() {
-                        j += 1;
-                        continue;
-                    }
-                    if leading_spaces(l).unwrap_or(0) < ind {
-                        break;
-                    }
-                    let stripped = &l[ind..];
-                    if let Some((k, v)) = field_marker(stripped) {
-                        if k == "language" {
-                            language = v.trim().to_string();
-                        }
-                        j += 1;
-                    } else {
-                        break;
-                    }
+                match resolve_rst_include_path(&file_path, opts) {
+                    Ok(resolved) => match std::fs::read_to_string(&resolved) {
+                        Ok(text) => Block::Raw { format, text },
+                        Err(err) => Block::SystemMessage {
+                            line: source_line,
+                            message: format!("Problems with \"raw\" directive path {file_path:?}: {err}"),
+                        },
+                    },
+                    Err(msg) => Block::Warning {
+                        line: source_line,
+                        message: format!("\"raw\" directive: {msg}"),
+                    },
                 }
-                *i_ref = j;
-            }
-            let _inner = consume_indented_text(lines, i_ref, base_indent);
-            if !opts.security.file_insertion_enabled {
-                return Block::Warning {
+            } else if let Some(url) = url_opt {
+                Block::Warning {
                     line: source_line,
-                    message: "\"literalinclude\" directive disabled.".to_string(),
-                };
-            }
-            match resolve_rst_include_path(path, opts) {
-                Ok(resolved) => {
-                    if let Ok(content) = std::fs::read_to_string(&resolved) {
-                        let classes = if language.is_empty() {
-                            "code".to_string()
-                        } else {
-                            format!("code {language}")
-                        };
-                        let tokens = crate::code_block::tokenize(&language, &content);
-                        Block::LiteralBlock {
-                            text: content,
-                            classes,
-                            caption: None,
-                            tokens,
-                        }
-                    } else {
-                        Block::Comment(format!("literalinclude: file not found: {path}"))
-                    }
+                    message: format!("\"raw\" directive URL fetching is not supported: {url}"),
                 }
-                Err(msg) => Block::Warning {
-                    line: source_line,
-                    message: format!("\"literalinclude\" directive: {msg}"),
-                },
+            } else {
+                Block::Raw {
+                    format,
+                    text: inner.join("\n"),
+                }
             }
         }
         "rst:directive" | "rst:role" => {
@@ -3726,6 +3604,128 @@ fn parse_directive(
                 no_contents_entry,
                 sig_text,
                 aliases,
+                children,
+            }
+        }
+        "rubric" => {
+            let title = args.trim().to_string();
+            *i_ref += 1;
+            Block::Rubric(title)
+        }
+        "role" => {
+            let spec = args.trim();
+            if let Some(idx) = spec.find('(') {
+                let (r, rest) = spec.split_at(idx);
+                let base = rest.trim_matches(|c| c == '(' || c == ')').trim();
+                let r = r.trim();
+                if !r.is_empty() && !base.is_empty() {
+                    let canonical =
+                        crate::roles::role(base).unwrap_or_else(|| base.to_lowercase());
+                    crate::roles::register_local_role(r, &canonical);
+                }
+            } else if !spec.is_empty() {
+                crate::roles::register_local_role(spec, spec);
+            }
+            *i_ref += 1;
+            let _inner = consume_indented_text(lines, i_ref, base_indent);
+            Block::Comment(format!("role: {}", spec))
+        }
+        "tabularcolumns" => {
+            *i_ref += 1;
+            let _inner = consume_indented_text(lines, i_ref, base_indent);
+            Block::Comment(format!("tabularcolumns: {}", args))
+        }
+        "toctree" => {
+            *i_ref += 1;
+            let mut maxdepth: i32 = 0;
+            let mut caption: Option<String> = None;
+            let mut hidden = false;
+            let mut entries: Vec<String> = Vec::new();
+            let mut j = *i_ref;
+            while j < lines.len() && lines[j].trim().is_empty() {
+                j += 1;
+            }
+            if j < lines.len()
+                && let Some(ind) = leading_spaces(lines[j])
+                && ind > base_indent
+            {
+                while j < lines.len() {
+                    let l = lines[j];
+                    if l.trim().is_empty() {
+                        j += 1;
+                        continue;
+                    }
+                    if leading_spaces(l).unwrap_or(0) < ind {
+                        break;
+                    }
+                    let stripped = &l[ind..];
+                    if let Some((k, v)) = field_marker(stripped) {
+                        match k.as_str() {
+                            "maxdepth" => maxdepth = v.trim().parse().unwrap_or(0),
+                            "caption" => caption = Some(v.trim().to_string()),
+                            "hidden" => hidden = true,
+                            _ => {}
+                        }
+                    } else {
+                        let entry = stripped.trim();
+                        if !entry.is_empty() {
+                            entries.push(entry.to_string());
+                        }
+                    }
+                    j += 1;
+                }
+                *i_ref = j;
+            }
+            Block::Toctree {
+                caption,
+                maxdepth,
+                hidden,
+                entries,
+            }
+        }
+        "todo" => {
+            *i_ref += 1;
+            let mut children = Vec::new();
+            if !args.trim().is_empty() {
+                children.push(Block::Paragraph {
+                    text: args.trim().to_string(),
+                    line: 0,
+                });
+            }
+            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
+                let inner = consume_indented_lines(lines, i_ref, ci);
+                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
+                let mut body = parse_blocks_with_opts(&refs, ci, 0, opts);
+                children.append(&mut body);
+            }
+            Block::GenericAdmonition {
+                title: "Todo".to_string(),
+                classes: "todo".to_string(),
+                children,
+            }
+        }
+        "topic" => {
+            let title = if args.trim().is_empty() {
+                String::new()
+            } else {
+                args.trim().to_string()
+            };
+            *i_ref += 1;
+            let mut children = Vec::new();
+            if !title.is_empty() {
+                children.push(Block::Paragraph {
+                    text: title,
+                    line: 0,
+                });
+            }
+            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
+                let inner = consume_indented_lines(lines, i_ref, ci);
+                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
+                let mut body = parse_blocks_with_opts(&refs, ci, 0, opts);
+                children.append(&mut body);
+            }
+            Block::Container {
+                classes: format!("topic {}", name),
                 children,
             }
         }

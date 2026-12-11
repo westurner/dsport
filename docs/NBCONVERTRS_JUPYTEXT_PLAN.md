@@ -65,6 +65,39 @@ Add parsers and writers for Jupytext's light and percent formats:
 - Add a Python-to-Rust parity matrix for files that remain delegated to the
   upstream Jupytext implementation.
 
+
+### Phase 5: docutilsrs and sphinxdocrs integration
+
+- nbconvertrs is an implementation of `jupytext` and `jupyter nbconvert` built on `runtimed` in Rust.
+
+- add feature flags to make nbconvertrs support in docutils and sphinxdocrs optional.
+- add support to docutilsrs and sphinxdocrs for .ipynb and all of the formats supported by nbconvertrs.
+  - add conf.py params and cli params as necessary to indicate whether to read the markdown in notebooks as myst markdown or txt
+    - find and reuse the nbconvertrs conf and cli params for this
+
+- nbconvertrs: add support for all of the common options in rst-parser-options.md (just like myst_md_rs) for example for --source-root, --include-outside-srcroot-patterns
+
+
+### Phase 6 
+- develop this phase 6 plan further
+- add support to docutilsrs and sphinxdocrs for non-core extensions which can be installed for example with pip or cargo.
+
+- add support for rust and/or python extensions providing these to be discoverable and used if installed:
+  - roles
+  - directives
+  - domains
+  - themes (for a `--list-themes` cli option)
+
+  - parsers
+    - maybe `typst` in the future
+    - maybe best for `nbconvertrs` to be an external extension?
+    - why do we want to keep parsers out of core docutils?
+
+  
+we've been gating things behind feature flags, but extensions providing domains is on the roadmap:
+- find the file about this from: `rg '**Deferred**' ./src -g '*.rs'`
+
+
 ## API shape
 
 The library should remain independent of filesystem indexing details:

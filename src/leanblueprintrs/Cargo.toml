@@ -11,7 +11,7 @@ name = "leanblueprintrs"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["doc-gen4-sqlite"]
+default = ["doc-gen4-sqlite", "tectonic_cli"]
 doc-gen4-sqlite = ["dep:rusqlite"]
 extension-module = ["dep:pyo3", "pyo3/extension-module"]
 # Subprocess-only Tectonic CLI support without coupling to `src/tectonic`.

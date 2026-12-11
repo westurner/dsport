@@ -66,82 +66,541 @@ Add parsers and writers for Jupytext's light and percent formats:
   upstream Jupytext implementation.
 
 
-### Phase 5 (Tier Ka5): docutilsrs and sphinxdocrs integration
+### Phase 5 (formerly Phase 6 / Tier Ka6 — execute first): Discoverable Rust & Python extensions and pluggable parsers
 
-- `nbconvertrs` is an implementation of `jupytext` and `jupyter nbconvert` built on `runtimed` in Rust.
+Execute this phase **before** Phase 6 so that `nbconvertrs` can be wired in as
+a core extension using the pluggable parser infrastructure rather than adding
+more hardcoded format branches to `docutilsrs` or `sphinxdocrs`.
 
-- Add feature flags to make `nbconvertrs` support in `docutilsrs` and `sphinxdocrs` optional.
-- Add support to `docutilsrs` and `sphinxdocrs` for `.ipynb` and all of the formats supported by `nbconvertrs`:
-  - Add `conf.py` params and CLI params as necessary to indicate whether to read the Markdown in notebooks as MyST Markdown or plain text (`txt`), finding and reusing the `nbconvertrs` config and CLI params where applicable.
-  - Keep `src/nbconvertrs` and `src/sustainablefactory/src/transform_md` aligned (or consolidate the workspace path dependency used by `sphinxdocrs` and `docindexrs`).
-- Create `src/docutilsrs/src/notebook_writer.rs`
-- Create `src/docutilsrs/src/notebook_parser.rs` from e.g. `parser.rs` and `runtimed` (in path `src/runtimed/`)
+Phase 5 makes non-core extensions installable via `pip` (Python packages /
+PyO3 wheels) or `cargo` (Rust crates) discoverable and executable in
+`docutilsrs` and `sphinxdocrs` for **roles**, **directives**, **domains**,
+**themes**, and **parsers**.
 
-#### Safe parser safety options in `nbconvertrs`
+#### 5.0 Architectural rationale: keeping optional parsers out of core `docutilsrs`
+
+Keep heavy or format-specific parsers (`nbconvertrs`, a future `typst` parser,
+domain-specific formats) outside `docutilsrs`'s mandatory core dependency set
+(gated behind Cargo features, traits, or external extension packages):
+
+1. **Compile time and binary footprint**: core `docutilsrs` only needs rST and
+   TeX dependencies; pulling `nbformat`, `serde_json` arbitrary-precision schemas,
+   or a `typst` compiler into every downstream build slows incremental builds
+   and bloats default wheels.
+2. **Acyclic workspace graph**: `myst-md-rs` depends on `docutilsrs`. Externalizing
+   other parsers behind traits or optional features avoids dependency cycles.
+3. **Uniform security boundary**: every optional/external parser receives
+   `docutilsrs::ParserOptions` (`file_insertion_enabled`, `raw_enabled`,
+   `root_prefix`, `source_root`, `include_outside_srcroot_patterns`), keeping
+   sandboxing policy centralized in core while isolating format-specific attack
+   surfaces.
+4. **Independent distribution**: third-party parsers (`typst`, `nbconvertrs`,
+   etc.) can ship independently via `pip` entry points or `cargo` crates
+   without modifying `docutilsrs` core.
+
+#### 5.1 Discovery mechanisms (Rust/`cargo` + Python/`pip`)
+
+Build on ADR 0005 (`docs/adr/0005-plugin-discovery.md`),
+`src/sphinxdocrs/python/sphinxdocrs/plugins.py`, and
+`src/sphinxdocrs/src/application.rs` (`resolve_rust_equivalent`):
+
+- **`pip`-installable Python and PyO3 (`maturin`) extensions**:
+  - Continue using PEP 621 `[project.entry-points]`:
+    - `docutilsrs.equivalents` / `sphinxdocrs.equivalents` (ADR 0005 Rust overrides)
+    - `sphinx.html_themes` (already queried in `src/sphinxdocrs/src/theme_static.rs:76`)
+    - Add entry-point groups `docutilsrs.parsers`, `sphinxdocrs.domains`,
+      `sphinxdocrs.directives`, and `sphinxdocrs.roles` for auto-discoverable
+      extensions (in addition to explicit `conf.py` `extensions = [...]` loaded
+      by `SphinxApp::load_extension` in `src/sphinxdocrs/src/application.rs:450`).
+  - A Rust extension packaged as a PyO3 wheel via `maturin` uses the same
+    `importlib.metadata.entry_points()` path with no fragile unstable Rust ABI.
+- **`cargo`-installable / compile-time Rust extensions**:
+  - Define lightweight registration traits in `docutilsrs` (`NativeSourceParser`)
+    and `sphinxdocrs` (`NativeExtensionPlugin`) plus explicit registration
+    APIs (`docutilsrs::plugins::register_native_parser`,
+    `SphinxApp::register_native_extension`) so Rust crates linked via Cargo
+    dependencies or optional features plug into the same runtime registries as
+    built-in extensions (`src/sphinxdocrs/src/extensions/mod.rs`).
+
+#### 5.2 Roles and directives (`PyAppFacade` + `docutilsrs::plugins` + `myst-md-rs`)
+
+Current gap: `PyAppFacade::add_directive` (`src/sphinxdocrs/src/app_facade.rs:640`)
+and `PyAppFacade::add_role` (`src/sphinxdocrs/src/app_facade.rs:649`) are no-op
+stubs, while `docutilsrs::plugins` (`src/docutilsrs/src/plugins.rs:564-605`)
+already implements `register_native_directive`, `register_python_directive`,
+`register_native_role`, and `register_python_role`.
+
+1. **Directives**:
+   - Wire `PyAppFacade::add_directive(name, directive_obj)`:
+     - Extract class name and call `self.registry.borrow_mut().add_directive(name, class_name)`
+       (matching `src/sphinxdocrs/src/registry.rs:475`).
+     - Register `directive_obj` into `docutilsrs::plugins::register_python_directive`.
+   - Enforce `ParserOptions` (`file_insertion_enabled`, `raw_enabled`) when
+     lowering `nodes.raw` or file-reading nodes returned by
+     `invoke_python_directive` in `src/docutilsrs/src/plugins.rs`.
+   - In `myst-md-rs` (`src/myst-md-rs/src/directives.rs`), fall back to
+     `docutilsrs::plugins::invoke_native_directive` / `invoke_python_directive`
+     when a `{directive}` name is not built-in and is registered in
+     `docutilsrs::plugins`.
+2. **Roles**:
+   - Wire `PyAppFacade::add_role(name, role_fn)` and add `add_generic_role(name, nodeclass)`
+     on `PyAppFacade`:
+     - Record in `self.registry.borrow_mut().add_role(name, class_name)`.
+     - Register `role_fn` into `docutilsrs::plugins::register_python_role`.
+   - Ensure `BuildEnvironment::parse_source_with_dependencies` (`src/sphinxdocrs/src/environment.rs:1102`)
+     and `myst-md-rs` role lowering consult `docutilsrs::plugins::invoke_native_role` /
+     `invoke_python_role` for extension-registered roles.
+
+#### 5.3 Dynamic `DomainsContainer` for extension domains
+
+Reference `**Deferred**` markers:
+- `src/sphinxdocrs/src/environment.rs:42` (`dynamic DomainsContainer for extension-registered domains`)
+- `src/sphinxdocrs/src/domains/mod.rs:32` (`PyAppFacade.add_domain`)
+- `src/sphinxdocrs/src/registry.rs:21` (`PyAppFacade` domain stub)
+
+Current state: `BuildEnvironment` (`src/sphinxdocrs/src/environment.rs:414-430`)
+holds 8 fixed domain fields (`std_domain`, `rst_domain`, `py_domain`,
+`js_domain`, `c_domain`, `cpp_domain`, `rust_domain`, `lean_domain`),
+`Domain` (`src/sphinxdocrs/src/domains/mod.rs:248`) is not used for `dyn`
+dispatch, and `resolve_xref_nodes_with_builder` (`src/sphinxdocrs/src/environment.rs:4944`)
+only resolves hardcoded domain/reftype pairs.
+
+Implementation steps:
+1. **Object-safe `DynamicDomain` trait** in `src/sphinxdocrs/src/domains/mod.rs`:
+   - Methods: `name(&self) -> &str`, `directive_names(&self) -> Vec<String>`,
+     `role_names(&self) -> Vec<String>`, `resolve_xref(&self, env: &BuildEnvironment, fromdocname: &str, reftype: &str, target: &str) -> Option<XrefTarget>`,
+     `get_objects(&self) -> Vec<ObjectEntry>`, `clear_doc(&mut self, docname: &str)`,
+     `snapshot_json(&self) -> serde_json::Value`,
+     `restore_json(&mut self, data: &serde_json::Value)`.
+2. **`DomainsContainer` on `BuildEnvironment`** (`src/sphinxdocrs/src/environment.rs`):
+   - Keep the 8 fast typed fields for built-in domains, and add
+     `pub custom_domains: HashMap<String, Box<dyn DynamicDomain>>` alongside
+     `custom_domain_data: BTreeMap<String, serde_json::Value>` in `PersistedEnv`
+     so `environment.json` round-trips cleanly.
+3. **`PythonDomainAdapter`** (new helper in `src/sphinxdocrs/src/domains/` or
+   `src/sphinxdocrs/src/app_facade.rs`):
+   - Wraps a Python `sphinx.domains.Domain` class/instance passed to
+     `PyAppFacade::add_domain(domain_cls)`:
+     - Reads `domain_cls.name`, `domain_cls.directives`, `domain_cls.roles`,
+       and registers `<domain>:<dir>` / `<domain>:<role>` into
+       `SphinxComponentRegistry` and `docutilsrs::plugins`.
+     - Delegates `resolve_xref` and `get_objects` to the Python domain instance
+       via `Python::try_attach`.
+4. **Wire `PyAppFacade::add_domain` and `add_object_type`**
+   (`src/sphinxdocrs/src/app_facade.rs:658`, `src/sphinxdocrs/src/registry.rs:508`):
+   - Replace the no-op `add_domain` stub so it records in `self.registry` and
+     registers a `PythonDomainAdapter` into `BuildEnvironment::custom_domains`.
+   - Implement `PyAppFacade::add_object_type(directivename, rolename, ...)` to
+     register into `registry.object_types` and `StdDomain::note_object`.
+5. **Dispatch in `resolve_xref_nodes_with_builder` and `search.rs`**:
+   - In `src/sphinxdocrs/src/environment.rs:4944`, when a `PendingXref` /
+     `NodeKind::PendingXref` has a domain name not handled by the 8 built-in
+     fields, look up `self.custom_domains.get(&domain)` and invoke `resolve_xref`.
+   - Include `custom_domains` objects in `src/sphinxdocrs/src/search.rs`
+     object indexing.
+
+#### 5.4 Themes discovery and `--list-themes` CLI option
+
+Current state:
+- `SphinxComponentRegistry::html_themes` (`src/sphinxdocrs/src/registry.rs:133, 422-442`)
+  and `SphinxConfig::registered_themes()` (`src/sphinxdocrs/src/config.rs:913`)
+  already pass `app.add_html_theme` themes.
+- `src/sphinxdocrs/src/theme_static.rs:58-87` (`RESOLVE_PY`) already resolves
+  themes from: (1) `registered_themes`, (2) `html_theme_path`, (3) Sphinx
+  built-in `themes/`, and (4) `importlib.metadata.entry_points(group="sphinx.html_themes")`.
+- `sphinx-build-rs` has no `--list-themes` CLI option yet.
+
+Implementation steps:
+1. Add `pub struct ThemeInfo { pub name: String, pub source: String, pub path: Option<PathBuf> }`
+   and `pub fn list_available_themes(config: Option<&SphinxConfig>, registered: &[(String, PathBuf)], confdir: Option<&Path>) -> Vec<ThemeInfo>`
+   in `src/sphinxdocrs/src/theme_static.rs`:
+   - Include the native embedded theme (`sphinxdocrs_basic` from `src/sphinxdocrs/src/theme.rs`).
+   - Include `registered` themes (`app.add_html_theme`).
+   - Scan `html_theme_path` directories for subdirectories containing
+     `theme.conf` or `theme.toml`.
+   - When Python is available, scan Sphinx's built-in `themes/` directory and
+     `importlib.metadata.entry_points(group="sphinx.html_themes")`; fail soft
+     (return native/local themes only) if Python or `sphinx` is absent.
+2. Add `--list-themes` (`ArgAction::SetTrue`) to `build_parser()` in
+   `src/sphinxdocrs/src/build/parser.rs` and `list_themes: bool` to `BuildArgs`
+   in `src/sphinxdocrs/src/build/args.rs`:
+   - Make `sourcedir` and `outputdir` `required_unless_present("list_themes")`
+     in `build_parser()` so `sphinx-build-rs --list-themes` works standalone
+     without positional directories, while `sphinx-build-rs --list-themes -c <confdir>`
+     (or `sourcedir`) also discovers project-local `html_theme_path` and
+     extension-registered themes.
+3. Handle `parsed.list_themes` in `src/sphinxdocrs/src/bin/sphinx_build.rs`
+   (alongside `--scan-requirements`): print discovered themes (name + source),
+   one per line, and exit `0`.
+
+#### 5.5 Pluggable parser infrastructure (`docutilsrs` + `sphinxdocrs`, e.g. `nbconvertrs`, future `typst`)
+
+Current state: `SphinxComponentRegistry::add_source_parser`
+(`src/sphinxdocrs/src/registry.rs:248`) stores `(filetype -> class_name)` only;
+`BuildEnvironment::parse_source_with_dependencies`
+(`src/sphinxdocrs/src/environment.rs:1145`) only switches on hardcoded
+`"rst"`, `"myst"`, `"tex"`, and `.ipynb`; and `docutilsrs` has a closed
+`DocumentFormat` enum (`Rst`, `Tex`) in `src/docutilsrs/src/lib.rs:58`.
+
+Implementation steps:
+1. **Native parser trait & registry in `src/docutilsrs/src/plugins.rs`**:
+   - Define:
+     - `pub struct ParsedSource { pub tree: Doctree, pub included_files: Vec<PathBuf> }`
+     - `pub trait NativeSourceParser: Send + Sync`:
+       - `fn name(&self) -> &str`
+       - `fn supported_filetypes(&self) -> &[&str]`
+       - `fn suffixes(&self) -> &[&str]`
+       - `fn parse(&self, source: &str, source_path: &str, options: &crate::ParserOptions) -> Result<ParsedSource, String>`
+   - Add `register_native_parser`, `has_native_parser(filetype)`,
+     `invoke_native_parser(filetype, source, source_path, options)`, and
+     `discover_parser_for_suffix(suffix)` in `src/docutilsrs/src/plugins.rs`.
+   - Wire `docutilsrs::parse_document_with_options` (`src/docutilsrs/src/lib.rs:82`)
+     and `DocumentFormat::Custom(String)` (plus `DocumentFormat::from_path`
+     fallback to `plugins::discover_parser_for_suffix`) so registered native
+     parsers execute through the same `ParserOptions` contract without modifying
+     `docutilsrs` core.
+2. **Core extension & Python parser bridge in `src/sphinxdocrs/`**:
+   - Add a `SphinxSourceParser` / extension parser hook on `BuildEnvironment`
+     (or `SphinxComponentRegistry`) so core extensions such as `nbconvertrs`
+     (Phase 6) can register a parser that has access to `SphinxConfig` (for
+     settings such as `nb_markdown_format`, `myst_*`, `sphinx_compat`) as well
+     as `ParserOptions`.
+   - Implement `PyAppFacade::add_source_suffix(suffix, filetype, override_=false)`
+     and `PyAppFacade::add_source_parser(parser_cls, override_=false)` in
+     `src/sphinxdocrs/src/app_facade.rs` calling
+     `self.registry.borrow_mut().add_source_suffix` / `add_source_parser`,
+     storing the Python parser class in a `PyParserRegistry`, and syncing
+     `registry.source_suffix` into `BuildEnvironment::config` before
+     `find_files()`.
+   - Update `BuildEnvironment::parse_source_with_dependencies`
+     (`src/sphinxdocrs/src/environment.rs:1096`) dispatch order:
+     1. Built-in core parsers (`"rst"`, `"myst"`, `"tex"`).
+     2. Registered Sphinx extension / `docutilsrs::plugins::invoke_native_parser`
+        Rust parsers (where core extensions like `nbconvertrs` and future Cargo
+        crates like `typst` plug in).
+     3. Registered Python `PyParserRegistry` / `docutilsrs.parsers` entry-point
+        parsers (instantiating the Python parser, running `parse(source, document)`
+        with `ParserOptions` mapped to `document.settings`, and lowering the
+        returned `docutils` document tree via `docutilsrs::plugins::python_node_to_block`).
+3. **Future `typst` parser packaging**:
+   - Once `NativeSourceParser` + `docutilsrs.parsers` entry-point dispatch
+     exists, a future `typst` parser (`typst-docutils-rs` or Python
+     `sphinxcontrib-typst`) plugs in cleanly via `pip` or `cargo` without
+     modifying `environment.rs` or `docutilsrs` core.
+
+#### 5.6 Phase 5 verification commands
+
+```bash
+cargo test -p docutilsrs --test directive_registry --test extension_node
+cargo test -p sphinxdocrs --test registry --test events_app --test roles --test cli_bins
+cargo run -p sphinxdocrs --bin sphinx-build-rs -- --list-themes
+```
+Add targeted tests for:
+- `PyAppFacade::add_directive` / `add_role` executing inside RST and MyST builds.
+- `PyAppFacade::add_domain` resolving a custom `<domain>:<role>` xref and
+  round-tripping `custom_domain_data` through `environment.json`.
+- `sphinx-build-rs --list-themes` listing `sphinxdocrs_basic`, `html_theme_path`
+  themes, `add_html_theme` themes, and mocked/installed `sphinx.html_themes`
+  entry points.
+- `add_source_suffix` + `add_source_parser` parsing a custom extension (both a
+  native `NativeSourceParser` fixture and a Python `Parser` fixture) while
+  enforcing `--no-raw` / `--no-file-insertion`.
+
+
+### Phase 6 (formerly Phase 5 / Tier Ka5 — execute second): `nbconvertrs` core extension with pluggable parser
+
+`nbconvertrs` is an implementation of `jupytext` and `jupyter nbconvert` built on
+`runtimed`'s `nbformat` crate (`src/runtimed/crates/nbformat`). Building on the
+Phase 5 extension and pluggable-parser infrastructure, Phase 6 implements
+`nbconvertrs` support in `docutilsrs` and `sphinxdocrs` as a **core extension**
+with a **pluggable parser**, keeping `nbconvertrs` optional via feature flags and
+removing hardcoded `.ipynb` branching from `BuildEnvironment`.
+
+Execute Phase 6 in the following sequential steps so each step compiles and
+passes its targeted tests before moving to the next.
+
+#### 6.0 Crate path consolidation (`nbconvertrs`)
+
+Currently `Cargo.toml`, `src/sphinxdocrs/Cargo.toml`, `src/docindexrs-native/Cargo.toml`,
+and `src/docindexrs-cli/Cargo.toml` depend on `nbconvertrs` at
+`src/sustainablefactory/src/transform_md`, while `src/nbconvertrs/` is an
+identical untracked copy.
+
+- Keep `src/sustainablefactory/src/transform_md` and `src/nbconvertrs`
+  synchronized after every edit, **or** consolidate onto one canonical path
+  (update `[workspace].members` in `Cargo.toml` plus the path dependencies in
+  `src/sphinxdocrs/Cargo.toml`, `src/docindexrs-native/Cargo.toml`, and
+  `src/docindexrs-cli/Cargo.toml`). Do not allow edits to drift between the
+  two directories.
+
+#### 6.1 Safe parser safety options in `nbconvertrs`
 
 Implement the full set of common options documented in
 `src/docutilsrs/docs/rst-parser-options.md` in `nbconvertrs` (matching
-`docutilsrs::ParserOptions` and `myst_md_rs::DoctreeOptions`), across the
+`docutilsrs::ParserOptions` in `src/docutilsrs/src/cli.rs` and
+`myst_md_rs::DoctreeOptions` in `src/myst-md-rs/src/doctree.rs`), across the
 library API, CLI (`nbconvertrs` and `transform-md`), workflow manifest/`_toc.yml`
-loaders, and `sphinxdocrs` integration:
+loaders, and the `nbconvertrs` extension/pluggable parser:
 
-1. **Shared option model (`ParserSafetyOptions` / `TransformOptions` / `ExportOptions`)**:
-   - Define `ParserSafetyOptions` (embedded in or dereferenced by `TransformOptions` and `ExportOptions`, with `Default` matching `docutilsrs::ParserOptions`):
-     - `file_insertion_enabled: bool` (default: `true`)
-     - `raw_enabled: bool` (default: `true`)
-     - `root_prefix: Option<PathBuf>` (default: `None`)
-     - `source_root: Option<PathBuf>` (default: `None`)
-     - `include_outside_srcroot_patterns: Vec<String>` (default: empty)
-   - Provide `with_parser_options` / `parser_options` and `From<&docutilsrs::ParserOptions>` / `From<docutilsrs::ParserOptions>` conversions (gated behind an optional `docutils` feature flag so standalone `nbconvertrs` and `docindexrs` builds remain lightweight).
-   - Keep `TransformOptions::default()` ergonomic for existing callers such as `docindexrs-native` and `docindexrs-cli`.
+1. **Shared option model (`ParserSafetyOptions` / `TransformOptions` / `ExportOptions`)**
+   in `src/sustainablefactory/src/transform_md/src/lib.rs` (and `Cargo.toml`):
+   - Define `#[derive(Debug, Clone, PartialEq, Eq)] pub struct ParserSafetyOptions`
+     with `Default` matching `docutilsrs::ParserOptions`:
+     - `pub file_insertion_enabled: bool` (default: `true`)
+     - `pub raw_enabled: bool` (default: `true`)
+     - `pub root_prefix: Option<PathBuf>` (default: `None`)
+     - `pub source_root: Option<PathBuf>` (default: `None`)
+     - `pub include_outside_srcroot_patterns: Vec<String>` (default: empty)
+   - Embed `pub safety: ParserSafetyOptions` in `TransformOptions` (which
+     currently only has `cell_split`; implement `Default`).
+   - Embed `pub safety: ParserSafetyOptions` in `ExportOptions` (remove `Copy`
+     from `ExportOptions`, keep `Clone`, and update callers if needed).
+   - Add an optional `docutils` feature in `nbconvertrs`'s `Cargo.toml`
+     (`docutils = ["dep:docutilsrs"]`, off by default so standalone `nbconvertrs`
+     and `docindexrs` stay lightweight and avoid circular dependencies with
+     `docutilsrs`'s `notebooks` feature) gating:
+     - `From<&docutilsrs::ParserOptions> for ParserSafetyOptions`
+     - `From<docutilsrs::ParserOptions> for ParserSafetyOptions`
+     - `TransformOptions::with_parser_options(&docutilsrs::ParserOptions)`
+     - `ExportOptions::with_parser_options(&docutilsrs::ParserOptions)`
+   - Update existing struct literal constructions of `TransformOptions { cell_split: ... }`
+     to include `..TransformOptions::default()` in:
+     - `src/sustainablefactory/src/transform_md/src/main.rs`
+     - `src/sustainablefactory/src/transform_md/src/lib.rs`
+     - `src/docindexrs-cli/src/main.rs` (lines ~367, ~387, ~423)
 
-2. **Per-option enforcement semantics**:
+2. **Per-option enforcement semantics** in
+   `src/sustainablefactory/src/transform_md/src/lib.rs`:
    - `raw_enabled` (`--raw-enabled` / `--no-raw`):
-     - Controls parsing and exporting raw cells (`Cell::Raw`, `{raw-cell}`, `raw` fences, `<!-- #raw -->` regions, script `[raw]` cells), raw HTML/script MIME payloads (`text/html`, `application/javascript`, `text/javascript` in `extract_resources` and HTML/rich exporters), and verbatim raw pass-through in `notebook_to_rst`, `notebook_to_asciidoc`, `notebook_to_markdown`, and `notebook_to_html`.
-     - When `raw_enabled == false`, omit or reject raw cells/blocks and raw HTML/JS MIME bundles (returning `TransformError::Configuration` or emitting structured diagnostics per policy) so notebooks cannot inject `.. raw::` directives or unescaped HTML/script payloads into downstream `docutilsrs`, `myst-md-rs`, or `sphinxdocrs` outputs.
+     - Gate parsing of raw cells (`{raw-cell}`, `raw` fences, `<!-- #raw -->`
+       regions, script `[raw]` cells) in `markdown_to_notebook` /
+       `script_to_notebook` / `source_to_notebook`: when `raw_enabled == false`,
+       reject or strip raw cells per explicit policy and document it in
+       `nbconvertrs.md` and tests.
+     - Gate exporting raw cells (`Cell::Raw`) and raw HTML/script MIME payloads
+       (`text/html`, `application/javascript`, `text/javascript` in
+       `extract_resources` and `BasicExporter::export`) in
+       `notebook_to_rst`, `notebook_to_asciidoc`, `notebook_to_markdown`, and
+       `notebook_to_html` (never emitting unescaped HTML/script or `.. raw::`
+       payloads when `raw_enabled == false`).
    - `file_insertion_enabled` (`--file-insertion-enabled` / `--no-file-insertion`):
-     - Disables external file reading/inclusion during conversion, export, and workflow runs (such as external attachment/asset loading, custom template loading from disk, include/transclusion directives, and external workflow source/output path resolution).
-     - When `sphinxdocrs` or `docutilsrs` converts `.ipynb` via `nbconvertrs` into MyST/RST (`src/sphinxdocrs/src/environment.rs`), forward `file_insertion_enabled` along with the other safety options into `myst_md_rs::DoctreeOptions` / `docutilsrs::ParserOptions` so notebook cells cannot bypass downstream include restrictions.
+     - Disables external file reading/inclusion during conversion, export, and
+       workflow runs (external attachment/asset loading, custom template loading
+       from disk, include/transclusion directives, and external workflow
+       source/output path resolution).
+     - Add `source_to_notebook_with_options` / `export_notebook_with_options` /
+       `transform_file_with_options` helpers so callers pass `ParserSafetyOptions`
+       uniformly.
    - `root_prefix` (`--root-prefix <dir>`):
-     - Optional prefix prepended when an included or referenced asset path starts with `/`, mirroring `docutilsrs::ParserOptions::root_prefix` and `myst_md_rs::DoctreeOptions::root_prefix`.
-   - `source_root` (`--source-root <dir>`) and `include_outside_srcroot_patterns` (`--include-outside-srcroot-patterns <glob>`):
-     - Confine filesystem reads and referenced relative paths (external attachments/resources, include paths, template paths, `--indir` inputs, `--sync` pairs, `_toc.yml` `manifest` / `source` paths, and manifest `record.source` / `record.outputs` paths) inside `source_root` when `Some(dir)` is set, while permitting explicit glob exceptions relative to `source_root` (or absolute) such as `../README.md`.
-     - Share or match `docutilsrs::check_include_source_root` and `docutilsrs::glob_match` security invariants:
-       - Segment-by-segment glob matching where `*`, `**`, `?`, and `[...]` never match `..` (so `../**/*.md` cannot climb to `../../`).
-       - Canonicalize `source_root` and existing target paths before prefix or glob checks so symlinks inside `source_root` pointing outside cannot bypass `include_outside_srcroot_patterns`.
-       - Lexically normalize `.`/`..` for non-existent target paths before matching.
+     - Prepend `root_prefix` when an included or referenced asset path starts
+       with `/`, mirroring `docutilsrs::ParserOptions::root_prefix` and
+       `myst_md_rs::DoctreeOptions::root_prefix`.
+   - `source_root` (`--source-root <dir>`) and
+     `include_outside_srcroot_patterns` (`--include-outside-srcroot-patterns <glob>`):
+     - Confine filesystem reads and referenced relative paths (external
+       attachments/resources, `--indir` inputs, `--sync` pairs, `_toc.yml`
+       `manifest`/`source` paths, and manifest `record.source`/`record.outputs`
+       paths) inside `source_root` when `Some(dir)` is set, permitting explicit
+       glob exceptions relative to `source_root` (or absolute) such as
+       `../README.md`.
+     - Port the pure-Rust `glob_match` and `check_include_source_root` helpers
+       from `src/docutilsrs/src/cli.rs` (so `nbconvertrs` enforces identical
+       invariants without requiring a `docutilsrs` dependency):
+       - Segment-by-segment glob matching where `*`, `**`, `?`, and `[...]`
+         never match `..` (so `../**/*.md` cannot climb to `../../`).
+       - Canonicalize `source_root` and existing target paths before prefix or
+         glob checks so symlinks inside `source_root` pointing outside cannot
+         bypass `include_outside_srcroot_patterns`.
+       - Lexically normalize `.`/`..` for non-existent target paths before
+         matching.
 
 3. **CLI and documentation parity**:
-   - Add the `rst-parser-options.md` flags to `Args` in `src/nbconvertrs/src/main.rs` (shared with `transform-md`):
-     - `--no-file-insertion` and `--file-insertion-enabled` (`--no-file-insertion` takes precedence, matching `docutilsrs::cli::CommonOptions::file_insertion_is_enabled`)
-     - `--no-raw` and `--raw-enabled` (`--no-raw` takes precedence, matching `docutilsrs::cli::CommonOptions::raw_is_enabled`)
+   - Add the `rst-parser-options.md` flags to `Args` in
+     `src/sustainablefactory/src/transform_md/src/main.rs` (shared with
+     `src/transform_md.rs`):
+     - `--no-file-insertion` and `--file-insertion-enabled` (`--no-file-insertion`
+       takes precedence, matching `docutilsrs::cli::CommonOptions::file_insertion_is_enabled`)
+     - `--no-raw` and `--raw-enabled` (`--no-raw` takes precedence, matching
+       `docutilsrs::cli::CommonOptions::raw_is_enabled`)
      - `--root-prefix <DIR>`
      - `--source-root <DIR>`
-     - `--include-outside-srcroot-patterns <GLOB>` (repeatable and comma-delimited via `clap::ArgAction::Append` + `value_delimiter = ','`)
-   - Update `src/nbconvertrs/docs/nbconvertrs.md` to document/include the shared parser safety options from `rst-parser-options.md`.
+     - `--include-outside-srcroot-patterns <GLOB>` (repeatable and
+       comma-delimited via `clap::ArgAction::Append` and `value_delimiter = ','`)
+   - Update `src/sustainablefactory/src/transform_md/docs/nbconvertrs.md` (and
+     `src/nbconvertrs/docs/nbconvertrs.md`) to document these shared parser
+     safety options matching `src/docutilsrs/docs/rst-parser-options.md`.
 
-4. **`sphinxdocrs` `.ipynb` wiring**:
-   - Update `BuildEnvironment::parse_source_with_dependencies` (`src/sphinxdocrs/src/environment.rs`) so `.ipynb` conversion passes `TransformOptions` / `ExportOptions` built from `SphinxConfig` (`file_insertion_enabled`, `raw_enabled`, `root_prefix`, `source_root` respecting `sphinx_compat`, `include_outside_srcroot_patterns`) instead of calling `notebook_to_markdown(&notebook)` with no safety options.
+#### 6.2 Optional `nbconvertrs` feature flags in `docutilsrs` and `sphinxdocrs`
 
+- **`src/docutilsrs/Cargo.toml`**:
+  - Add optional dependencies:
+    - `nbconvertrs = { path = "../sustainablefactory/src/transform_md", optional = true }`
+    - `nbformat = { workspace = true, optional = true }`
+  - Add Cargo feature `notebooks = ["dep:nbconvertrs", "dep:nbformat"]` (keep
+    `--no-default-features` compiling cleanly by gating `notebook_parser` /
+    `notebook_writer` with `#[cfg(feature = "notebooks")]`).
+  - **Dependency-direction rule**: `src/myst-md-rs/Cargo.toml` already depends
+    on `docutilsrs`. Therefore `docutilsrs` **must not** depend on `myst-md-rs`.
+- **`src/sphinxdocrs/Cargo.toml`**:
+  - Change `nbconvertrs` and `nbformat` from mandatory dependencies to
+    `optional = true`.
+  - Add feature `notebooks = ["dep:nbconvertrs", "dep:nbformat", "docutilsrs/notebooks"]`
+    and include `"notebooks"` in `default = [...]`.
+  - Gate `src/sphinxdocrs/src/extensions/nbconvertrs.rs` (and any notebook
+    helper hooks) with `#[cfg(feature = "notebooks")]`.
 
-### Phase 6 (Tier Ka6) 
-- develop this phase 6 plan further
-- add support to docutilsrs and sphinxdocrs for non-core extensions which can be installed for example with pip or cargo.
+#### 6.3 Pluggable `NotebookSourceParser` and `notebook_writer.rs` in `docutilsrs`
 
-- add support for rust and/or python extensions providing these to be discoverable and used if installed:
-  - roles
-  - directives
-  - domains
-  - themes (for a `--list-themes` cli option)
+Create the two new modules in `src/docutilsrs/src/` behind
+`#[cfg(feature = "notebooks")]` and export them from `src/docutilsrs/src/lib.rs`:
 
-  - parsers
-    - maybe `typst` in the future
-    - maybe best for `nbconvertrs` to be an external extension?
-    - why do we want to keep parsers out of core docutils?
+1. **`src/docutilsrs/src/notebook_parser.rs`** (modeled on `latex_ast.rs` and `parser.rs`):
+   - Define:
+     - `#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)] pub enum NotebookMarkdownMode { #[default] Myst, Text }`
+     - `#[derive(Debug, Clone, Default)] pub struct NotebookParseOptions { pub markdown_mode: NotebookMarkdownMode, pub input_format: Option<String>, pub parser_options: crate::ParserOptions }`
+     - `pub fn parse_notebook_to_doctree(source: &str, source_path: &str) -> Result<Doctree, String>`
+     - `pub fn parse_notebook_to_doctree_with_options(source: &str, source_path: &str, options: &NotebookParseOptions) -> Result<Doctree, String>`
+     - `pub struct NotebookSourceParser` implementing Phase 5's
+       `crate::plugins::NativeSourceParser` trait:
+       - `name()`: `"nbconvertrs"`
+       - `supported_filetypes()`: `&["notebook", "nbconvertrs", "ipynb", "py:percent", "py:light", "r:percent", "r:light", "jl:percent", "jl:light", "m:percent", "m:light"]`
+       - `suffixes()`: `&[".ipynb"]` (plus script suffixes when explicitly mapped)
+       - `parse(source, source_path, options)` calls `parse_notebook_to_doctree_with_options`
+         forwarding `options: &ParserOptions`.
+     - `pub fn register_notebook_parser()` calling
+       `crate::plugins::register_native_parser(Box::new(NotebookSourceParser::default()))`
+       (idempotent via `OnceLock`).
+   - Implementation rules inside `parse_notebook_to_doctree_with_options`:
+     - Determine input format from `options.input_format` or
+       `nbconvertrs::detect_input_format(Path::new(source_path), source)`.
+     - Parse `.ipynb` (via `nbconvertrs::source_to_notebook_with_options(..., "ipynb", ...)`
+       so `nbformat` Legacy/V3/V4NonConformant upgrades apply) or any
+       input-capable `nbconvertrs` format (`myst`, `py:percent`, `py:light`,
+       `r:percent`, `jl:percent`, `m:percent`, `qmd`, `pandoc`, etc.) into
+       `nbformat::v4::Notebook`, passing `ParserSafetyOptions` derived from
+       `options.parser_options`.
+     - Lower each `nbformat::v4::Cell` into the `Doctree` arena:
+       - `Cell::Code`: emit `NodeKind::LiteralBlock { classes: format!("code {lang}"), ... }`
+         (passing tokens through `crate::code_block` / `pygmentsrs` when
+         `syntax-highlighting` is enabled).
+       - `Cell::Raw`: if `!options.parser_options.raw_enabled`, omit or emit a
+         level-2 `NodeKind::SystemMessage` (`"raw content is disabled"`);
+         otherwise emit `NodeKind::Raw { format: ..., text: ... }`.
+       - `Cell::Markdown`:
+         - When `markdown_mode == NotebookMarkdownMode::Text`: emit plain
+           `NodeKind::Paragraph` / `NodeKind::Text` blocks split on blank lines
+           (no MyST/directive/HTML parsing).
+         - When `markdown_mode == NotebookMarkdownMode::Myst`: lower basic
+           headings/paragraphs/fences natively in `docutilsrs` (keeping
+           `docutilsrs` free of a `myst-md-rs` dependency); `sphinxdocrs`'s
+           core extension (6.4) handles full `myst-md-rs` lowering when
+           `nb_markdown_format == "myst"`.
+   - Through Phase 5's `NativeSourceParser` dispatch in
+     `docutilsrs::parse_document_with_options` (and `DocumentFormat::from_path`
+     consulting `plugins::discover_parser_for_suffix` once `register_notebook_parser()`
+     is called), `docutilsrs` gains `.ipynb`/notebook support without hardcoding
+     a `Notebook` variant into core `DocumentFormat`.
 
-  
-we've been gating things behind feature flags, but extensions providing domains is on the roadmap:
-- find the file about this from: `rg '**Deferred**' ./src -g '*.rs'`
+2. **`src/docutilsrs/src/notebook_writer.rs`**:
+   - Export `pub fn notebook(tree: &Doctree) -> Result<String, String>` (JSON
+     `.ipynb`) and `pub fn notebook_with_format(tree: &Doctree, format: &str) -> Result<String, String>`
+     (delegating serialization to `nbconvertrs::notebook_to_json` or
+     `nbconvertrs::export_notebook`).
+   - Walk `tree` and map `Doctree` nodes to `nbformat::v4::Cell` values:
+     - `Section` / `Title` -> Markdown heading (`#` * depth) cell.
+     - `LiteralBlock` with `code` class -> `Cell::Code` with language metadata.
+     - `Raw` -> `Cell::Raw`.
+     - `Paragraph`, `BulletList`, `EnumeratedList`, `BlockQuote`, `Admonition`,
+       and other text-bearing blocks -> `Cell::Markdown`.
+   - Optionally add `src/docutilsrs/src/bin/rst2ipynb.rs` (`[[bin]]` gated by
+     `required-features = ["notebooks"]`) mirroring `src/docutilsrs/src/bin/rst2html5.rs`
+     (calling `register_notebook_parser()` at startup).
+
+#### 6.4 `nbconvertrs` as a core `sphinxdocrs` extension (`src/sphinxdocrs/src/extensions/nbconvertrs.rs`, `conf.py`, CLI)
+
+1. **`conf.py` options in `src/sphinxdocrs/src/config.rs`**:
+   - Register in `SphinxConfig::register_builtin_options()` (or via the core
+     extension defaults):
+     - `nb_markdown_format`: `ConfigVal::Str("myst".into())` (`RebuildKind::Env`) —
+       `"myst"` (parse notebook Markdown cells as MyST Markdown via `myst-md-rs`)
+       or `"txt"` / `"text"` (parse notebook Markdown cells as plain text via
+       `docutilsrs::notebook_parser` with `NotebookMarkdownMode::Text`).
+     - `nb_input_format`: `ConfigVal::Str(String::new())` (`RebuildKind::Env`) —
+       optional `nbconvertrs` input format override (e.g. `"py:percent"`),
+       empty string means auto-detect via `nbconvertrs::detect_input_format`.
+     - `nb_cell_split`: `ConfigVal::Str(String::new())` (`RebuildKind::Env`) —
+       forwarded to `nbconvertrs::TransformOptions::cell_split` (e.g. `"m1"`).
+   - Add typed getters on `SphinxConfig`: `nb_markdown_format(&self) -> String`,
+     `nb_input_format(&self) -> Option<String>`, `nb_cell_split(&self) -> Option<String>`.
+
+2. **CLI parameters in `src/sphinxdocrs/src/build/parser.rs`, `args.rs`, and `bin/sphinx_build.rs`**:
+   - Add `--nb-markdown-format <myst|txt>` and `--nb-cell-split <POLICY>`
+     (reusing `nbconvertrs`'s `--transform-cell-split` semantics) to
+     `build_parser()` in `src/sphinxdocrs/src/build/parser.rs`, `BuildArgs` in
+     `src/sphinxdocrs/src/build/args.rs`, and inject them into `confoverrides`
+     alongside `-D` overrides in `src/sphinxdocrs/src/bin/sphinx_build.rs`
+     (so `-D nb_markdown_format=txt` and `--nb-markdown-format txt` behave
+     identically).
+
+3. **Core extension `src/sphinxdocrs/src/extensions/nbconvertrs.rs`** (gated by
+   `#[cfg(feature = "notebooks")]` and wired into `src/sphinxdocrs/src/extensions/mod.rs`
+   alongside `bibtex`, `docindex`, `lean_blueprint`, and `webmcp`):
+   - Define `pub const METADATA: BuiltinMetadata` (`name: "sphinxdocrs::extensions::nbconvertrs"`,
+     aliases `"sphinxdocrs.extensions.nbconvertrs"` and `"nbconvertrs"`,
+     toggleable via `SPHINXDOCRS_NBCONVERTRS` just like `SPHINXDOCRS_BIBTEX`).
+   - In `pub fn setup(app: &mut SphinxApp) -> Result<(), AppError>`:
+     - Call `docutilsrs::notebook_parser::register_notebook_parser()`.
+     - Register `"notebook"`, `"nbconvertrs"`, and supported `nbconvertrs`
+       format names (`"py:percent"`, `"py:light"`, `"r:percent"`, `"jl:percent"`,
+       `"m:percent"`, etc.) in `app.registry.add_source_parser(...)` and add
+       default `".ipynb" -> "notebook"` in `app.registry.add_source_suffix(..., false)`
+       (without overriding explicit `conf.py` `source_suffix` mappings).
+     - Register the pluggable Sphinx notebook parser handler (Phase 5.5) into
+       `BuildEnvironment` / `SphinxComponentRegistry`:
+       - Build `nbconvertrs::ParserSafetyOptions` and `TransformOptions` /
+         `ExportOptions` from `SphinxConfig` (`file_insertion_enabled()`,
+         `raw_enabled()`, `root_prefix()`, `source_root` = `if sphinx_compat { None } else { Some(srcdir.clone()) }`,
+         `include_outside_srcroot_patterns()`, `nb_cell_split()`).
+       - Convert source to `nbformat::v4::Notebook` using `nbconvertrs::source_to_notebook_with_options`
+         (detecting format from `nb_input_format`, `parser_name`, or `nbconvertrs::detect_input_format`).
+       - Branch on `config.nb_markdown_format().as_str()`:
+         - `"myst"` (default): export to MyST Markdown via
+           `nbconvertrs::export_notebook_with_options(&notebook, "myst", export_options)`
+           and parse with `myst_md_rs::parse_to_doctree_with_registered_roles_and_dependencies`
+           using `myst_doctree_options(&myst_parser_options)` (returning both
+           `tree` and `included_files`).
+         - `"txt"` | `"text"`: invoke `docutilsrs::plugins::invoke_native_parser`
+           (`NotebookSourceParser` with `NotebookMarkdownMode::Text` and
+           `myst_parser_options`).
+         - Anything else: return `Err(BuildError::Other(format!("unknown nb_markdown_format {other:?}; expected 'myst' or 'txt'")))`.
+   - In `SphinxApp::new` (`src/sphinxdocrs/src/application.rs:395`, right alongside
+     `webmcp`), load `"sphinxdocrs::extensions::nbconvertrs"` by default when
+     `cfg!(feature = "notebooks")` and `nbconvertrs_enabled()` are true (and
+     also resolve it via `extensions::metadata` / `extensions::setup` when
+     listed in `conf.py` `extensions`).
+   - Remove the hardcoded `if path.extension() == "ipynb"` branch in
+     `BuildEnvironment::parse_source_with_dependencies`
+     (`src/sphinxdocrs/src/environment.rs:1129-1143`) so `.ipynb` and all
+     `nbconvertrs` formats flow exclusively through Phase 5's pluggable parser
+     dispatch! When `notebooks` is disabled at compile time (or disabled via
+     `SPHINXDOCRS_NBCONVERTRS=0`), `.ipynb` cleanly falls through as an
+     unregistered/unknown parser error (or delegates to a `pip`-installed
+     Python parser if one is registered via `add_source_parser`).
+   - Update `register_yaml_notebooks` (`src/sphinxdocrs/src/environment.rs:943`)
+     so `_toc.yml` entries using `.ipynb` or configured `nbconvertrs` suffixes
+     are registered consistently when present inside `srcdir`.
+
+#### 6.5 Phase 6 verification commands
+
+```bash
+cargo check -p docutilsrs --no-default-features
+cargo check -p sphinxdocrs --no-default-features
+cargo test -p nbconvertrs
+cargo test -p docutilsrs --features notebooks
+cargo test -p sphinxdocrs --features notebooks --test environment --test builders_source_suffix --test config
+cargo test -p docindexrs-native
+cargo test -p docindexrs-cli
+```
 
 
 ## API shape
@@ -178,6 +637,17 @@ aligned and makes tests independent of an installed Python environment.
    traversal rejection, symlink canonicalization checks, comma-delimited and
    repeatable CLI flags, and `sphinxdocrs` `.ipynb` -> `myst-md-rs` /
    `docutilsrs` option forwarding).
+9. Extension discovery and pluggable-parser tests (Phase 5) covering
+   `PyAppFacade` `add_directive` / `add_role` / `add_domain` /
+   `add_source_parser` / `add_source_suffix`, `DomainsContainer` persistence
+   across `environment.json`, `sphinx-build-rs --list-themes`, and
+   `NativeSourceParser` / Python `Parser` dispatch under `ParserOptions`.
+10. `docutilsrs` and `sphinxdocrs` `nbconvertrs` core-extension tests (Phase 6)
+    covering `--no-default-features` compilation, `--features notebooks`,
+    `NotebookSourceParser` / `notebook_writer.rs` round-trips,
+    `sphinxdocrs::extensions::nbconvertrs` dispatch without hardcoded `.ipynb`
+    branches in `BuildEnvironment`, and `nb_markdown_format` (`myst` vs `txt`)
+    via `conf.py` and CLI flags.
 
 ## Non-goals
 

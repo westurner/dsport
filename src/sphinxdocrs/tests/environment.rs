@@ -446,10 +446,7 @@ fn check_consistency_empty_when_all_docs_in_toctree() {
 #[test]
 fn read_all_notes_existing_rst_include_and_literalinclude_and_suppresses_orphan_warning() {
     let (_src, _dt, mut env) = make_disk_env(&[
-        (
-            "index",
-            ".. toctree::\n\n   guide/page\n",
-        ),
+        ("index", ".. toctree::\n\n   guide/page\n"),
         (
             "guide/page",
             "Guide\n=====\n\n.. include:: partial.rst\n\n.. literalinclude:: code.rs\n",
@@ -468,9 +465,9 @@ fn read_all_notes_existing_rst_include_and_literalinclude_and_suppresses_orphan_
 
 #[test]
 fn myst_include_invalidates_including_document_incrementally_on_rebuild() {
+    use sphinxdocrs::application::SphinxApp;
     use std::collections::HashMap;
     use std::time::{Duration, SystemTime};
-    use sphinxdocrs::application::SphinxApp;
 
     let tmp = TempDir::new().unwrap();
     let srcdir = tmp.path().join("src");
@@ -545,9 +542,9 @@ fn myst_include_invalidates_including_document_incrementally_on_rebuild() {
 
 #[test]
 fn latex_input_and_listing_invalidate_including_document_incrementally_on_rebuild() {
+    use sphinxdocrs::application::SphinxApp;
     use std::collections::HashMap;
     use std::time::{Duration, SystemTime};
-    use sphinxdocrs::application::SphinxApp;
 
     let tmp = TempDir::new().unwrap();
     let srcdir = tmp.path().join("src");
@@ -635,7 +632,10 @@ fn rst_include_ignores_code_blocks_and_normalizes_parent_relative_missing_paths(
     env.read_all().unwrap();
 
     let deps = &env.dependencies["sub/page"];
-    assert!(!deps.iter().any(|d| d.contains("example_only.rst")), "{deps:?}");
+    assert!(
+        !deps.iter().any(|d| d.contains("example_only.rst")),
+        "{deps:?}"
+    );
     assert!(deps.contains("missing_shared.rst"), "{deps:?}");
 }
 
@@ -661,17 +661,17 @@ fn smartquotes_preserve_double_dashes_in_myst_and_rst_option_roles() {
         "source_suffix",
         ConfigVal::Map(
             [
-                (".rst".to_string(), ConfigVal::Str("restructuredtext".into())),
+                (
+                    ".rst".to_string(),
+                    ConfigVal::Str("restructuredtext".into()),
+                ),
                 (".md".to_string(), ConfigVal::Str("myst".into())),
             ]
             .into_iter()
             .collect(),
         ),
     );
-    let project = EnvProject::new(
-        src.path(),
-        &[(".rst", "restructuredtext"), (".md", "myst")],
-    );
+    let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext"), (".md", "myst")]);
     let mut env = BuildEnvironment::new(config, project, src.path(), dt.path());
 
     env.find_files().unwrap();
@@ -736,7 +736,10 @@ fn smartquotes_preserve_double_dashes_in_latex_verbatim_and_myst_raw_latex() {
         "source_suffix",
         ConfigVal::Map(
             [
-                (".rst".to_string(), ConfigVal::Str("restructuredtext".into())),
+                (
+                    ".rst".to_string(),
+                    ConfigVal::Str("restructuredtext".into()),
+                ),
                 (".md".to_string(), ConfigVal::Str("myst".into())),
                 (".tex".to_string(), ConfigVal::Str("latex".into())),
             ]
@@ -807,7 +810,10 @@ fn toctree_and_yaml_toc_resolve_tex_and_latex_source_suffixes() {
         "source_suffix",
         ConfigVal::Map(
             [
-                (".rst".to_string(), ConfigVal::Str("restructuredtext".into())),
+                (
+                    ".rst".to_string(),
+                    ConfigVal::Str("restructuredtext".into()),
+                ),
                 (".tex".to_string(), ConfigVal::Str("latex".into())),
                 (".latex".to_string(), ConfigVal::Str("latex".into())),
             ]
@@ -836,15 +842,25 @@ fn toctree_and_yaml_toc_resolve_tex_and_latex_source_suffixes() {
             "notes".to_string(),
         ])
     );
-    assert_eq!(env.longtitles.get("paper").map(String::as_str), Some("Paper Title"));
-    assert_eq!(env.longtitles.get("notes").map(String::as_str), Some("Notes Title"));
-    assert!(env.check_consistency().is_empty(), "{:?}", env.check_consistency());
+    assert_eq!(
+        env.longtitles.get("paper").map(String::as_str),
+        Some("Paper Title")
+    );
+    assert_eq!(
+        env.longtitles.get("notes").map(String::as_str),
+        Some("Notes Title")
+    );
+    assert!(
+        env.check_consistency().is_empty(),
+        "{:?}",
+        env.check_consistency()
+    );
 }
 
 #[test]
 fn latex_yaml_frontmatter_and_begin_toctree_integrate_with_sphinx_build() {
-    use std::collections::HashMap;
     use sphinxdocrs::application::SphinxApp;
+    use std::collections::HashMap;
 
     let tmp = TempDir::new().unwrap();
     let srcdir = tmp.path().join("src");
@@ -918,7 +934,9 @@ fn latex_yaml_frontmatter_and_begin_toctree_integrate_with_sphinx_build() {
             Some("reference")
         );
         assert_eq!(
-            env.metadata["chapters/intro"].get("date").map(String::as_str),
+            env.metadata["chapters/intro"]
+                .get("date")
+                .map(String::as_str),
             Some("2026-12-11")
         );
         assert_eq!(
@@ -940,18 +958,30 @@ fn latex_yaml_frontmatter_and_begin_toctree_integrate_with_sphinx_build() {
     }
 
     let index_html = std::fs::read_to_string(outdir.join("index.html")).unwrap();
-    let body_html = index_html.split("<div class=\"sphinxsidebar\"").next().unwrap();
-    assert!(body_html.contains("toctree-wrapper compound"), "{index_html}");
+    let body_html = index_html
+        .split("<div class=\"sphinxsidebar\"")
+        .next()
+        .unwrap();
+    assert!(
+        body_html.contains("toctree-wrapper compound"),
+        "{index_html}"
+    );
     assert!(body_html.contains("Custom Intro"), "{index_html}");
     assert!(body_html.contains("chapters/proofs.html"), "{index_html}");
-    assert!(!body_html.contains("chapters/appendix.html"), "{index_html}");
-    assert!(index_html.contains("chapters/appendix.html"), "{index_html}");
+    assert!(
+        !body_html.contains("chapters/appendix.html"),
+        "{index_html}"
+    );
+    assert!(
+        index_html.contains("chapters/appendix.html"),
+        "{index_html}"
+    );
 }
 
 #[test]
 fn source_role_and_rust_autodoc_viewcode_emit_line_and_symbol_anchors() {
-    use std::collections::HashMap;
     use sphinxdocrs::application::SphinxApp;
+    use std::collections::HashMap;
 
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
@@ -963,11 +993,7 @@ fn source_role_and_rust_autodoc_viewcode_emit_line_and_symbol_anchors() {
     std::fs::create_dir_all(&docs).unwrap();
 
     // Mark workspace root so `workspace_root_for_source_links` resolves relative paths under `root`.
-    std::fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nmembers = []\n",
-    )
-    .unwrap();
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
     std::fs::write(
         src_code.join("demo.rs"),
         concat!(
@@ -1037,12 +1063,22 @@ fn source_role_and_rust_autodoc_viewcode_emit_line_and_symbol_anchors() {
         "{index_html}"
     );
 
-    let view_source_html = std::fs::read_to_string(outdir.join("_sources/src/demo.rs.html")).unwrap();
+    let view_source_html =
+        std::fs::read_to_string(outdir.join("_sources/src/demo.rs.html")).unwrap();
     assert!(view_source_html.contains("id=\"L4\""), "{view_source_html}");
     assert!(view_source_html.contains("id=\"L6\""), "{view_source_html}");
-    assert!(view_source_html.contains("id=\"helper\""), "{view_source_html}");
-    assert!(view_source_html.contains("id=\"helper_works\""), "{view_source_html}");
-    assert!(view_source_html.contains("highlightRange"), "{view_source_html}");
+    assert!(
+        view_source_html.contains("id=\"helper\""),
+        "{view_source_html}"
+    );
+    assert!(
+        view_source_html.contains("id=\"helper_works\""),
+        "{view_source_html}"
+    );
+    assert!(
+        view_source_html.contains("highlightRange"),
+        "{view_source_html}"
+    );
 
     let api_html = std::fs::read_to_string(outdir.join("api.html")).unwrap();
     assert!(
@@ -1070,7 +1106,11 @@ fn file_insertion_and_raw_disabled_flags_are_enforced_across_rst_myst_and_latex(
     std::fs::write(srcdir.join("secret_code.rs"), "fn secret_fn() {}\n").unwrap();
     std::fs::write(srcdir.join("secret_md.md"), "SECRET_MD_TEXT\n").unwrap();
     std::fs::write(srcdir.join("secret_tex.tex"), "SECRET_TEX_TEXT\n").unwrap();
-    std::fs::write(srcdir.join("_toc.yml"), "format: jb-book\nroot: index\nchapters:\n  - file: secret_rst\n").unwrap();
+    std::fs::write(
+        srcdir.join("_toc.yml"),
+        "format: jb-book\nroot: index\nchapters:\n  - file: secret_rst\n",
+    )
+    .unwrap();
     std::fs::write(
         srcdir.join("conf.py"),
         concat!(
@@ -1151,21 +1191,45 @@ fn file_insertion_and_raw_disabled_flags_are_enforced_across_rst_myst_and_latex(
     assert!(!tex_html.contains("secret_fn"), "{tex_html}");
 
     let rst_xml = docutilsrs::pseudo_xml(&app.env.borrow().get_doctree("page_rst").unwrap());
-    assert!(rst_xml.contains("include") && rst_xml.contains("directive disabled."), "{rst_xml}");
-    assert!(rst_xml.contains("literalinclude") && rst_xml.contains("directive disabled."), "{rst_xml}");
-    assert!(rst_xml.contains("raw") && rst_xml.contains("directive disabled."), "{rst_xml}");
-    assert!(rst_xml.contains("raw (and derived) roles disabled"), "{rst_xml}");
+    assert!(
+        rst_xml.contains("include") && rst_xml.contains("directive disabled."),
+        "{rst_xml}"
+    );
+    assert!(
+        rst_xml.contains("literalinclude") && rst_xml.contains("directive disabled."),
+        "{rst_xml}"
+    );
+    assert!(
+        rst_xml.contains("raw") && rst_xml.contains("directive disabled."),
+        "{rst_xml}"
+    );
+    assert!(
+        rst_xml.contains("raw (and derived) roles disabled"),
+        "{rst_xml}"
+    );
 
     let myst_xml = docutilsrs::pseudo_xml(&app.env.borrow().get_doctree("page_myst").unwrap());
-    assert!(myst_xml.contains("include") && myst_xml.contains("directive disabled."), "{myst_xml}");
+    assert!(
+        myst_xml.contains("include") && myst_xml.contains("directive disabled."),
+        "{myst_xml}"
+    );
     assert!(myst_xml.contains("HTML disabled."), "{myst_xml}");
-    assert!(myst_xml.contains("raw (and derived) roles disabled"), "{myst_xml}");
+    assert!(
+        myst_xml.contains("raw (and derived) roles disabled"),
+        "{myst_xml}"
+    );
 
     let tex_xml = docutilsrs::pseudo_xml(&app.env.borrow().get_doctree("page_tex").unwrap());
-    assert!(tex_xml.contains("\\input file insertion disabled."), "{tex_xml}");
-    assert!(tex_xml.contains("\\lstinputlisting file insertion disabled."), "{tex_xml}");
-    assert!(tex_xml.contains("\\VerbatimInput file insertion disabled."), "{tex_xml}");
+    assert!(
+        tex_xml.contains("\\input file insertion disabled."),
+        "{tex_xml}"
+    );
+    assert!(
+        tex_xml.contains("\\lstinputlisting file insertion disabled."),
+        "{tex_xml}"
+    );
+    assert!(
+        tex_xml.contains("\\VerbatimInput file insertion disabled."),
+        "{tex_xml}"
+    );
 }
-
-
-

@@ -4198,3 +4198,6 @@ explicit `--input-encoding` is supplied.
 
 **Exit:** J1–J6 fixed and regression-tested; no accepted deviations remain
 for this source-encoding hardening phase.
+
+## 10. K-phase — nbconvertrs integration
+See ./docs/NBCONVERTRS_JUPYTEXT_PLAN.md

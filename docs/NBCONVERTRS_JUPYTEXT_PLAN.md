@@ -23,7 +23,7 @@ the `runtimed` `nbformat` crate rather than by a second notebook model.
 
 ## Jupytext compatibility phases
 
-### Phase 1: paired Markdown and MyST
+### Phase 1 (Tier Ka1): paired Markdown and MyST
 
 Port the behaviors needed by the current sustainablefactory corpus:
 
@@ -36,7 +36,7 @@ Port the behaviors needed by the current sustainablefactory corpus:
 - Round-trip tests against representative `.md`, `.myst.md`, and `.ipynb`
   fixtures from `src/jupytext/tests`.
 
-### Phase 2: script formats
+### Phase 2 (Tier Ka2): script formats
 
 Add parsers and writers for Jupytext's light and percent formats:
 
@@ -45,7 +45,7 @@ Add parsers and writers for Jupytext's light and percent formats:
 - Language-specific comment prefixes and notebook metadata.
 - `py`, `R`, `jl`, and `m` format selection in the CLI.
 
-### Phase 3: metadata and outputs
+### Phase 3 (Tier Ka3): metadata and outputs
 
 - Preserve notebook-level kernelspec and language metadata.
 - Preserve cell tags, names, attachments, execution counts, and outputs.
@@ -54,7 +54,7 @@ Add parsers and writers for Jupytext's light and percent formats:
 - Add fixture parity tests that compare normalized notebook structures rather
   than incidental JSON key order.
 
-### Phase 4: workflow parity
+### Phase 4 (Tier Ka4): workflow parity
 
 - Port incremental manifest fingerprints and atomic output replacement from
   `tools/workflow_transform.py`.
@@ -66,7 +66,7 @@ Add parsers and writers for Jupytext's light and percent formats:
   upstream Jupytext implementation.
 
 
-### Phase 5: docutilsrs and sphinxdocrs integration
+### Phase 5 (Tier Ka5): docutilsrs and sphinxdocrs integration
 
 - `nbconvertrs` is an implementation of `jupytext` and `jupyter nbconvert` built on `runtimed` in Rust.
 
@@ -124,7 +124,7 @@ loaders, and `sphinxdocrs` integration:
    - Update `BuildEnvironment::parse_source_with_dependencies` (`src/sphinxdocrs/src/environment.rs`) so `.ipynb` conversion passes `TransformOptions` / `ExportOptions` built from `SphinxConfig` (`file_insertion_enabled`, `raw_enabled`, `root_prefix`, `source_root` respecting `sphinx_compat`, `include_outside_srcroot_patterns`) instead of calling `notebook_to_markdown(&notebook)` with no safety options.
 
 
-### Phase 6 
+### Phase 6 (Tier Ka6) 
 - develop this phase 6 plan further
 - add support to docutilsrs and sphinxdocrs for non-core extensions which can be installed for example with pip or cargo.
 

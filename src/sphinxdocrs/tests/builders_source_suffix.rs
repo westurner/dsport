@@ -1,6 +1,9 @@
 //! Regression coverage for the source discovery exercised by Sphinx's
 //! `test_build_all.py` fixture: configured suffixes and non-ASCII docnames.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+
 use tempfile::TempDir;
 
 use sphinxdocrs::builders::Builder;
@@ -10,6 +13,42 @@ use sphinxdocrs::builders::text::TextBuilder;
 use sphinxdocrs::builders::xml::XmlBuilder;
 use sphinxdocrs::config::{ConfigVal, SphinxConfig};
 use sphinxdocrs::environment::{BuildEnvironment, EnvProject};
+
+struct FixtureNativeParser;
+
+impl docutilsrs::plugins::NativeSourceParser for FixtureNativeParser {
+    fn name(&self) -> &str {
+        "sphinxdocrs-test-native-parser"
+    }
+
+    fn supported_filetypes(&self) -> &[&str] {
+        &["fixture-native"]
+    }
+
+    fn suffixes(&self) -> &[&str] {
+        &[".fixture-native"]
+    }
+
+    fn parse(
+        &self,
+        source: &str,
+        source_path: &str,
+        options: &docutilsrs::ParserOptions,
+    ) -> Result<docutilsrs::plugins::ParsedSource, String> {
+        let mut tree = docutilsrs::Doctree::new_document(source_path);
+        let document = tree.root();
+        let paragraph = tree.append(document, docutilsrs::NodeKind::Paragraph);
+        tree.append(paragraph, docutilsrs::NodeKind::Text(source.to_owned()));
+        tree.append(
+            paragraph,
+            docutilsrs::NodeKind::Text(format!(" raw={}", options.raw_enabled)),
+        );
+        Ok(docutilsrs::plugins::ParsedSource {
+            tree,
+            included_files: vec![PathBuf::from("included.md")],
+        })
+    }
+}
 
 #[test]
 fn build_all_honors_configured_suffix_for_all_simple_builders() {
@@ -69,4 +108,35 @@ fn build_all_honors_configured_suffix_for_all_simple_builders() {
             builder.name()
         );
     }
+}
+
+#[test]
+fn sphinx_dispatches_configured_suffixes_to_registered_native_parsers() {
+    docutilsrs::plugins::register_native_parser(Box::new(FixtureNativeParser)).unwrap();
+    let src = TempDir::new().unwrap();
+    let doctrees = TempDir::new().unwrap();
+    let config = SphinxConfig::new(
+        HashMap::from([
+            (
+                "source_suffix".into(),
+                ConfigVal::Map(vec![(
+                    ".fixture-native".into(),
+                    ConfigVal::Str("fixture-native".into()),
+                )]),
+            ),
+            ("raw_enabled".into(), ConfigVal::Bool(false)),
+        ]),
+        HashMap::new(),
+    );
+    let project = EnvProject::new(src.path(), &[(".fixture-native", "fixture-native")]);
+    let env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
+
+    let tree = env.parse_source("page", "parsed by extension").unwrap();
+    let text = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            docutilsrs::NodeKind::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert_eq!(text, "parsed by extension raw=false");
 }

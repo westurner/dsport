@@ -42,6 +42,9 @@ pub struct StdDomain {
     /// definitions, which take precedence over the global term entry.
     #[serde(default, with = "crate::domains::tuple_key_map")]
     pub local_terms: HashMap<(String, String), String>,
+    /// Custom standard-domain directive type -> role type registrations.
+    #[serde(default)]
+    pub object_types: HashMap<String, String>,
 }
 
 impl Default for StdDomain {
@@ -67,6 +70,7 @@ impl Default for StdDomain {
             progoptions: HashMap::new(),
             terms: HashMap::new(),
             local_terms: HashMap::new(),
+            object_types: HashMap::new(),
         }
     }
 }
@@ -112,6 +116,22 @@ impl StdDomain {
         let name = name.into();
         self.objects
             .insert((objtype, name), (docname.into(), labelid.into()));
+    }
+
+    /// Register a custom standard-domain object directive and role pair.
+    pub fn note_object_type(
+        &mut self,
+        directivename: impl Into<String>,
+        rolename: impl Into<String>,
+    ) {
+        self.object_types.insert(directivename.into(), rolename.into());
+    }
+
+    /// Find a custom object type for its interpreted-text role name.
+    pub fn object_type_for_role(&self, rolename: &str) -> Option<&str> {
+        self.object_types
+            .iter()
+            .find_map(|(directive, role)| (role == rolename).then_some(directive.as_str()))
     }
 
     /// Note one spelling of a command-line option for a program.
@@ -300,7 +320,16 @@ impl Domain for StdDomain {
                     title,
                 })
             }
-            _ => None,
+            objtype => {
+                let (docname, anchor) = self
+                    .objects
+                    .get(&(objtype.to_string(), target.to_string()))?;
+                Some(XrefTarget {
+                    docname: docname.clone(),
+                    anchor: anchor.clone(),
+                    title: target.to_string(),
+                })
+            }
         }
     }
 

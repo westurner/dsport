@@ -33,27 +33,36 @@ def clear_registry() -> None:
     _REGISTRY.clear()
 
 
-def _entry_points() -> dict[str, Equivalent]:
+def _entry_points(target: str | None = None) -> dict[str, Equivalent]:
     try:
         entries = importlib.metadata.entry_points(group=GROUP)
     except TypeError:  # Python 3.9 compatibility
         entries = importlib.metadata.entry_points().get(GROUP, [])
     found = {}
     for entry in entries:
+        if target is not None and entry.name != target:
+            continue
+
         def factory(entry=entry):
             return entry.load()
 
-        try:
-            upstream_requires = getattr(entry.load(), "__upstream_requires__", None)
-        except Exception:
-            upstream_requires = None
+        upstream_requires = None
+        if target is not None:
+            try:
+                upstream_requires = getattr(entry.load(), "__upstream_requires__", None)
+            except Exception:
+                upstream_requires = None
         found[entry.name] = Equivalent(entry.name, factory, upstream_requires)
     return found
 
 
-def discover() -> dict[str, Equivalent]:
-    equivalents = _entry_points()
-    equivalents.update(_REGISTRY)
+def discover(target: str | None = None) -> dict[str, Equivalent]:
+    """Return equivalent metadata, loading only an explicitly requested target."""
+    equivalents = _entry_points(target)
+    if target is None:
+        equivalents.update(_REGISTRY)
+    elif target in _REGISTRY:
+        equivalents[target] = _REGISTRY[target]
     return equivalents
 
 

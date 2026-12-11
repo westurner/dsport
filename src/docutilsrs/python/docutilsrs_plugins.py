@@ -116,39 +116,46 @@ def clear_registry() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _entry_point_equivalents() -> Dict[str, Equivalent]:
-    """Discover equivalents from installed ``docutilsrs.equivalents`` entry points."""
+def _entry_point_equivalents(target: Optional[str] = None) -> Dict[str, Equivalent]:
+    """Discover entry-point metadata, loading only an explicitly requested target."""
     found: Dict[str, Equivalent] = {}
     try:
         eps = importlib.metadata.entry_points(group=GROUP)
     except TypeError:  # pragma: no cover - python <3.10 fallback
         eps = importlib.metadata.entry_points().get(GROUP, [])
     for ep in eps:
+        if target is not None and ep.name != target:
+            continue
+
         # Defer loading to factory() so a broken third-party entry point
         # cannot poison the registry just by being installed.
         def _factory(_ep=ep):
             return _ep.load()
 
-        # Try to read upstream_requires lazily as well.
-        def _upstream_requires(_ep=ep) -> Optional[str]:
+        # Inspect the requested entry point only; an unrequested extension
+        # must not execute while another document is being parsed.
+        upstream_requires = None
+        if target is not None:
             try:
-                obj = _ep.load()
+                upstream_requires = getattr(ep.load(), "__upstream_requires__", None)
             except Exception:
-                return None
-            return getattr(obj, "__upstream_requires__", None)
+                upstream_requires = None
 
         found[ep.name] = Equivalent(
             target=ep.name,
             factory=_factory,
-            upstream_requires=_upstream_requires(),
+            upstream_requires=upstream_requires,
         )
     return found
 
 
-def discover() -> Dict[str, Equivalent]:
-    """Return all known equivalents (in-memory registrations win)."""
-    merged = _entry_point_equivalents()
-    merged.update(_REGISTRY)
+def discover(target: Optional[str] = None) -> Dict[str, Equivalent]:
+    """Return equivalent metadata, optionally loading only the requested target."""
+    merged = _entry_point_equivalents(target)
+    if target is None:
+        merged.update(_REGISTRY)
+    elif target in _REGISTRY:
+        merged[target] = _REGISTRY[target]
     return merged
 
 
@@ -235,7 +242,7 @@ def resolve(target: str, *, prefer: str = "rust") -> Resolution:
        ``source="python"``.
     """
     if prefer == "rust":
-        eq = discover().get(target)
+        eq = discover(target).get(target)
         if eq is not None:
             if upstream_compatible(eq):
                 try:
@@ -280,10 +287,9 @@ def dispatch_plan(targets: list[str], *, prefer: str = "rust") -> Dict[str, str]
     available or the guard fails, the entry is ``"python"`` without an
     import. Useful for diagnostics dashboards.
     """
-    eqs = discover() if prefer == "rust" else {}
     plan: Dict[str, str] = {}
     for t in targets:
-        eq = eqs.get(t)
+        eq = discover(t).get(t) if prefer == "rust" else None
         if eq is not None and upstream_compatible(eq):
             plan[t] = "rust"
         else:

@@ -57,7 +57,9 @@ def event_manager(app: Any, *, prefer: str = "rust"):
         except Exception:
             _resolver = None
         if _resolver is not None:
-            eq = _resolver.discover().get("sphinx.events:EventManager")
+            eq = _resolver.discover("sphinx.events:EventManager").get(
+                "sphinx.events:EventManager"
+            )
             if eq is not None and _resolver.upstream_compatible(eq):
                 try:
                     return eq.factory()(app)

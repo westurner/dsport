@@ -52,24 +52,32 @@ pub use pdf::{
 };
 
 /// Input document formats supported by `docutilsrs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentFormat {
     Rst,
     Tex,
+    /// A native extension parser registered with [`plugins`].
+    Custom(String),
 }
 
 impl DocumentFormat {
     /// Detect document format from file path extension (`.tex`/`.latex` -> [`Self::Tex`],
-    /// otherwise [`Self::Rst`]).
+    /// otherwise [`Self::Rst`]). A registered parser may claim an
+    /// otherwise unknown suffix.
     pub fn from_path(path: &std::path::Path) -> Self {
-        match path
+        let extension = path
             .extension()
             .and_then(|ext| ext.to_str())
             .map(|ext| ext.to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("tex" | "latex") => Self::Tex,
-            _ => Self::Rst,
+            .unwrap_or_default();
+        match extension.as_str() {
+            "tex" | "latex" => Self::Tex,
+            _ => {
+                let suffix = format!(".{extension}");
+                plugins::discover_parser_for_suffix(&suffix)
+                    .map(Self::Custom)
+                    .unwrap_or(Self::Rst)
+            }
         }
     }
 }
@@ -97,7 +105,34 @@ pub fn parse_document_with_options(
             options,
         ),
         DocumentFormat::Tex => parse_tex_to_doctree_with_options(source, source_path, options),
+        DocumentFormat::Custom(filetype) => {
+            match plugins::invoke_native_parser(&filetype, source, source_path, options) {
+                Ok(Some(parsed)) => parsed.tree,
+                Ok(None) => custom_parser_error(
+                    source_path,
+                    format!("no native parser is registered for {filetype:?}"),
+                ),
+                Err(error) => custom_parser_error(source_path, error),
+            }
+        }
     }
+}
+
+fn custom_parser_error(source_path: &str, message: String) -> Doctree {
+    let mut tree = Doctree::new_document(source_path);
+    let system = tree.append(
+        tree.root(),
+        doctree::NodeKind::SystemMessage {
+            level: 3,
+            line: None,
+            ty: "ERROR",
+            ids: String::new(),
+            backrefs: String::new(),
+        },
+    );
+    let paragraph = tree.append(system, doctree::NodeKind::Paragraph);
+    tree.append(paragraph, doctree::NodeKind::Text(message));
+    tree
 }
 pub use text_writer::text;
 pub use writer::pseudo_xml;

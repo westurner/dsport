@@ -1247,8 +1247,68 @@ fn parse_blocks_with_opts(
     merge_pending_classes(blocks)
 }
 
-pub(crate) fn parse_plugin_blocks(lines: &[&str]) -> Vec<Block> {
-    parse_blocks(lines, 0, 0)
+pub(crate) fn parse_plugin_blocks(
+    lines: &[&str],
+    security: &crate::cli::ParserOptions,
+    base_dir: &std::path::Path,
+    include_depth: usize,
+) -> Vec<Block> {
+    if include_depth >= 16 {
+        return vec![Block::Warning {
+            line: 0,
+            message: "extension directive nesting depth limit exceeded".into(),
+        }];
+    }
+    parse_blocks_with_opts(
+        lines,
+        0,
+        0,
+        BlockParseOpts {
+            security,
+            base_dir,
+            include_depth,
+        },
+    )
+}
+
+pub(crate) fn lower_plugin_blocks(
+    blocks: Vec<Block>,
+    source_path: &str,
+    security: &crate::cli::ParserOptions,
+) -> Doctree {
+    let _role_lock = crate::roles::lock_global();
+    let mut tree = Doctree::new_document(source_path);
+    let base_dir = std::path::Path::new(source_path)
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .to_path_buf();
+    let mut ctx = ParseCtx {
+        subs: HashMap::new(),
+        anon_target_count: 0,
+        anon_target_uris: Vec::new(),
+        footnote_count: 0,
+        citation_count: 0,
+        current_program: None,
+        current_line: 0,
+        show_docutils_links: true,
+        sphinx_compat: false,
+        unknown_cite_roles_are_errors: false,
+        unknown_roles: Vec::new(),
+        inline_ref_sites: Vec::new(),
+        security: security.clone(),
+        base_dir,
+    };
+    let document = tree.root();
+    for block in blocks {
+        emit_block(&mut tree, document, &mut ctx, block);
+    }
+    normalize_target_placement(&mut tree);
+    assign_generated_ids(&mut tree, false);
+    resolve_references(&mut tree, &ctx);
+    emit_unresolved_system_messages(&mut tree, &ctx);
+    crate::plugins::apply_transforms(&mut tree);
+    tree
 }
 
 /// Merges `Block::PendingClass` markers (from `.. class::`/`.. cssclass::`
@@ -2329,13 +2389,27 @@ fn parse_directive(
         Vec::new()
     };
     let content_refs: Vec<&str> = content.iter().map(String::as_str).collect();
-    if let Some(blocks) = crate::plugins::invoke_native_directive(&name, &args, &content_refs) {
+    if let Some(blocks) = crate::plugins::invoke_native_directive(
+        &name,
+        &args,
+        &content_refs,
+        opts.security,
+        opts.base_dir,
+        opts.include_depth,
+    ) {
         *i_ref = content_index;
         return Block::PluginResult(blocks);
     }
     if crate::plugins::has_plugin(&name)
-        && let Some(blocks) =
-            crate::plugins::invoke_python_directive(&name, &args, &content, *i_ref + 1)
+        && let Some(blocks) = crate::plugins::invoke_python_directive(
+            &name,
+            &args,
+            &content,
+            *i_ref + 1,
+            opts.security,
+            opts.base_dir,
+            opts.include_depth,
+        )
     {
         *i_ref = content_index;
         return Block::PluginResult(blocks);
@@ -3789,8 +3863,14 @@ fn parse_directive(
             *i_ref += 1;
             let inner = consume_indented_text(lines, i_ref, base_indent);
             let content_refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-            if let Some(blocks) =
-                crate::plugins::invoke_native_directive(&name, &args, &content_refs)
+            if let Some(blocks) = crate::plugins::invoke_native_directive(
+                &name,
+                &args,
+                &content_refs,
+                opts.security,
+                opts.base_dir,
+                opts.include_depth,
+            )
             {
                 return Block::PluginResult(blocks);
             }
@@ -6584,8 +6664,22 @@ fn emit_role(
     show_docutils_links: bool,
     ctx: &mut ParseCtx,
 ) {
-    if let Some(nodes) = crate::plugins::invoke_python_role(role, content) {
+    // Resolve language-dependent aliases before extension dispatch so an
+    // alias for `raw` cannot let a plugin bypass the parser's raw policy.
+    let registered_role = crate::roles::role(role);
+    let canonical = registered_role
+        .clone()
+        .unwrap_or_else(|| role.to_lowercase());
+    if canonical == "raw" && !ctx.security.raw_enabled {
+        emit_disabled_raw_role(tree, parent, raw_markup, ctx.current_line);
+        return;
+    }
+    if let Some(nodes) = crate::plugins::invoke_python_role(role, content, &ctx.security) {
         for replacement in nodes.nodes {
+            if !ctx.security.raw_enabled && matches!(&replacement.kind, NodeKind::Raw { .. }) {
+                emit_disabled_raw_role(tree, parent, raw_markup, ctx.current_line);
+                continue;
+            }
             let node = tree.append(parent, replacement.kind);
             push_text(tree, node, &replacement.text);
         }
@@ -6605,38 +6699,14 @@ fn emit_role(
         }
         return;
     }
-    // Resolve language-dependent aliases (`:t:` → `title-reference`) through
-    // the registry, mirroring `roles.role()`. An unregistered name is kept
-    // as-is and rendered as a generic `<inline>`, as before.
-    let registered_role = crate::roles::role(role);
-    let canonical = registered_role
-        .clone()
-        .unwrap_or_else(|| role.to_lowercase());
-    if let Some(node_kind) = crate::plugins::invoke_native_role(&canonical, role, content) {
+    if let Some(node_kind) =
+        crate::plugins::invoke_native_role(&canonical, role, content, &ctx.security)
+    {
+        if !ctx.security.raw_enabled && matches!(&node_kind, NodeKind::Raw { .. }) {
+            emit_disabled_raw_role(tree, parent, raw_markup, ctx.current_line);
+            return;
+        }
         tree.append(parent, node_kind);
-        return;
-    }
-    if canonical == "raw" && !ctx.security.raw_enabled {
-        let node = tree.append(
-            parent,
-            NodeKind::Problematic {
-                ids: String::new(),
-                refid: String::new(),
-            },
-        );
-        push_text(tree, node, raw_markup);
-        let system = tree.append(
-            parent,
-            NodeKind::SystemMessage {
-                level: 2,
-                line: (ctx.current_line > 0).then_some(ctx.current_line),
-                ty: "WARNING",
-                ids: String::new(),
-                backrefs: String::new(),
-            },
-        );
-        let paragraph = tree.append(system, NodeKind::Paragraph);
-        push_text(tree, paragraph, "raw (and derived) roles disabled");
         return;
     }
     if ctx.unknown_cite_roles_are_errors && canonical == "cite" {
@@ -6867,6 +6937,34 @@ fn emit_role(
             );
             push_text(tree, n, content);
         }
+    }
+
+    fn emit_disabled_raw_role(
+        tree: &mut Doctree,
+        parent: NodeId,
+        raw_markup: &str,
+        line: u32,
+    ) {
+        let node = tree.append(
+            parent,
+            NodeKind::Problematic {
+                ids: String::new(),
+                refid: String::new(),
+            },
+        );
+        push_text(tree, node, raw_markup);
+        let system = tree.append(
+            parent,
+            NodeKind::SystemMessage {
+                level: 2,
+                line: (line > 0).then_some(line),
+                ty: "WARNING",
+                ids: String::new(),
+                backrefs: String::new(),
+            },
+        );
+        let paragraph = tree.append(system, NodeKind::Paragraph);
+        push_text(tree, paragraph, "raw (and derived) roles disabled");
     }
 }
 

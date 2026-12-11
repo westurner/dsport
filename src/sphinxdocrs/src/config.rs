@@ -855,6 +855,8 @@ pub struct SphinxConfig {
     /// HTML themes registered by loaded extensions. This is runtime state,
     /// not a conf.py option, and is populated by `SphinxApp` after setup.
     registered_themes: Vec<(String, std::path::PathBuf)>,
+    /// Source suffixes registered by loaded Python extensions.
+    registered_source_suffixes: HashMap<String, String>,
 }
 
 impl SphinxConfig {
@@ -866,6 +868,7 @@ impl SphinxConfig {
             options: HashMap::new(),
             extensions: Vec::new(),
             registered_themes: Vec::new(),
+            registered_source_suffixes: HashMap::new(),
         };
         cfg.register_builtin_options();
         cfg
@@ -899,6 +902,7 @@ impl SphinxConfig {
             options: HashMap::new(),
             extensions,
             registered_themes: Vec::new(),
+            registered_source_suffixes: HashMap::new(),
         };
         cfg.register_builtin_options();
         cfg
@@ -912,6 +916,13 @@ impl SphinxConfig {
     /// Return HTML themes registered by extensions, in registration order.
     pub(crate) fn registered_themes(&self) -> &[(String, std::path::PathBuf)] {
         &self.registered_themes
+    }
+
+    pub(crate) fn add_registered_source_suffixes(
+        &mut self,
+        suffixes: &HashMap<String, String>,
+    ) {
+        self.registered_source_suffixes.extend(suffixes.clone());
     }
 
     // ── option registry ───────────────────────────────────────────────────────
@@ -2176,7 +2187,7 @@ impl SphinxConfig {
     ///
     /// Defaults to `{".rst": "restructuredtext"}`.
     pub fn source_suffix(&self) -> HashMap<String, String> {
-        match self.get("source_suffix") {
+        let mut suffixes = match self.get("source_suffix") {
             Some(ConfigVal::Map(pairs)) => pairs
                 .into_iter()
                 .map(|(k, v)| (k, v.as_str().map(String::from).unwrap_or_default()))
@@ -2198,7 +2209,9 @@ impl SphinxConfig {
                 m.insert(".rst".into(), "restructuredtext".into());
                 m
             }
-        }
+        };
+        suffixes.extend(self.registered_source_suffixes.clone());
+        suffixes
     }
 
     /// `intersphinx_mapping` — map of project name → `(base_url, inv_url)`.

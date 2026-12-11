@@ -24,7 +24,7 @@
 //! succeeds (only the theme assets are absent).
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use pyo3::prelude::*;
@@ -33,6 +33,135 @@ use pyo3::types::PyDict;
 use crate::builders::html::HtmlOutputLayout;
 
 use crate::config::SphinxConfig;
+
+/// One available HTML theme and its discovery origin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeInfo {
+    /// Theme name accepted by `html_theme`.
+    pub name: String,
+    /// Discovery source (`native`, `registered`, `html_theme_path`, `sphinx`,
+    /// or `entry-point`).
+    pub source: String,
+    /// Theme directory when it exists on disk.
+    pub path: Option<PathBuf>,
+}
+
+/// List available themes without importing unrequested entry-point modules.
+pub fn list_available_themes(
+    config: Option<&SphinxConfig>,
+    registered: &[(String, PathBuf)],
+    confdir: Option<&Path>,
+) -> Vec<ThemeInfo> {
+    let mut themes = BTreeMap::new();
+    themes.insert(
+        "sphinxdocrs_basic".to_owned(),
+        ThemeInfo {
+            name: "sphinxdocrs_basic".into(),
+            source: "native".into(),
+            path: None,
+        },
+    );
+    for (name, path) in registered {
+        themes.entry(name.clone()).or_insert_with(|| ThemeInfo {
+            name: name.clone(),
+            source: "registered".into(),
+            path: Some(path.clone()),
+        });
+    }
+
+    let confdir = confdir.unwrap_or_else(|| Path::new("."));
+    let confdir_canonical = confdir.canonicalize().ok();
+    let roots = config
+        .map(|config| resolve_theme_path_dirs(confdir, &config.html_theme_path()))
+        .unwrap_or_default();
+    for root in roots {
+        let root = PathBuf::from(root);
+        let Ok(canonical_root) = root.canonicalize() else {
+            continue;
+        };
+        let Ok(entries) = std::fs::read_dir(&canonical_root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let candidate = entry.path();
+            let Ok(path) = candidate.canonicalize() else {
+                continue;
+            };
+            if !path.starts_with(&canonical_root)
+                || config.is_some_and(|config| {
+                    !config.sphinx_compat()
+                        && confdir_canonical
+                            .as_ref()
+                            .is_some_and(|source_root| !path.starts_with(source_root))
+                })
+                || !(path.join("theme.conf").is_file() || path.join("theme.toml").is_file())
+            {
+                continue;
+            }
+            if let Some(name) = candidate.file_name().and_then(|name| name.to_str()) {
+                themes.entry(name.to_owned()).or_insert_with(|| ThemeInfo {
+                    name: name.to_owned(),
+                    source: "html_theme_path".into(),
+                    path: Some(path),
+                });
+            }
+        }
+    }
+
+    for theme in python_available_themes() {
+        themes.entry(theme.name.clone()).or_insert(theme);
+    }
+    themes.into_values().collect()
+}
+
+fn python_available_themes() -> Vec<ThemeInfo> {
+    Python::attach(|py| -> PyResult<Vec<ThemeInfo>> {
+        let globals = PyDict::new(py);
+        py.run(
+            c"import importlib.metadata
+from pathlib import Path
+
+themes = []
+try:
+    import sphinx
+    builtin_root = Path(sphinx.__file__).parent / 'themes'
+    if builtin_root.is_dir():
+        for child in builtin_root.iterdir():
+            if child.is_dir() and ((child / 'theme.conf').is_file() or (child / 'theme.toml').is_file()):
+                themes.append((child.name, 'sphinx', str(child)))
+except ImportError:
+    pass
+
+try:
+    entries = importlib.metadata.entry_points(group='sphinx.html_themes')
+except TypeError:
+    entries = importlib.metadata.entry_points().get('sphinx.html_themes', [])
+for entry in entries:
+    distribution = getattr(entry, 'dist', None)
+    if distribution is None:
+        continue
+    for package_file in distribution.files or []:
+        if str(package_file).endswith(('theme.conf', 'theme.toml')):
+            theme_file = Path(distribution.locate_file(package_file))
+            if theme_file.is_file():
+                themes.append((entry.name, 'entry-point', str(theme_file.parent)))
+",
+            Some(&globals),
+            None,
+        )?;
+        let values = globals.get_item("themes")?.unwrap();
+        let values = values.extract::<Vec<(String, String, String)>>()?;
+        Ok(values
+            .into_iter()
+            .map(|(name, source, path)| ThemeInfo {
+                name,
+                source,
+                path: Some(PathBuf::from(path)),
+            })
+            .collect())
+    })
+    .unwrap_or_default()
+}
 
 /// One theme in the resolved inheritance chain.
 #[derive(Debug, Clone)]
@@ -769,6 +898,8 @@ impl ThemeAssetRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ConfigVal;
+    use std::collections::HashMap;
 
     #[test]
     fn template_suffix_detection() {
@@ -783,6 +914,114 @@ mod tests {
         assert_eq!(strip_template_suffix("basic.css.jinja"), "basic.css");
         assert_eq!(strip_template_suffix("alabaster.css_t"), "alabaster.css");
         assert_eq!(strip_template_suffix("plain.css"), "plain.css");
+    }
+
+    #[test]
+    fn theme_listing_includes_native_registered_and_confined_local_themes() {
+        let confdir = tempfile::tempdir().unwrap();
+        let local = confdir.path().join("themes/local");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("theme.conf"), "[theme]\ninherit = basic\n").unwrap();
+        let registered_path = confdir.path().join("registered");
+        std::fs::create_dir_all(&registered_path).unwrap();
+
+        let config = SphinxConfig::new(
+            HashMap::from([(
+                "html_theme_path".into(),
+                ConfigVal::List(vec![ConfigVal::Str("themes".into())]),
+            )]),
+            HashMap::new(),
+        );
+        let themes = list_available_themes(
+            Some(&config),
+            &[("registered-theme".into(), registered_path.clone())],
+            Some(confdir.path()),
+        );
+        let source = themes
+            .iter()
+            .map(|theme| (theme.name.as_str(), theme.source.as_str()))
+            .collect::<HashMap<_, _>>();
+        assert_eq!(source.get("sphinxdocrs_basic"), Some(&"native"));
+        assert_eq!(source.get("registered-theme"), Some(&"registered"));
+        assert_eq!(source.get("local"), Some(&"html_theme_path"));
+        assert!(!source.contains_key("registered"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn theme_listing_rejects_symlink_escapes_from_project_theme_roots() {
+        use std::os::unix::fs::symlink;
+
+        let confdir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let themes = confdir.path().join("themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        std::fs::write(outside.path().join("theme.conf"), "[theme]\n").unwrap();
+        symlink(outside.path(), themes.join("escape")).unwrap();
+        let config = SphinxConfig::new(
+            HashMap::from([(
+                "html_theme_path".into(),
+                ConfigVal::List(vec![ConfigVal::Str("themes".into())]),
+            )]),
+            HashMap::new(),
+        );
+
+        let listed = list_available_themes(Some(&config), &[], Some(confdir.path()));
+        assert!(!listed.iter().any(|theme| theme.name == "escape"));
+    }
+
+    #[test]
+    fn theme_entry_point_listing_uses_distribution_metadata_without_loading() {
+        let package = tempfile::tempdir().unwrap();
+        std::fs::write(package.path().join("theme.conf"), "[theme]\n").unwrap();
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            globals
+                .set_item("_theme_dir", package.path().to_string_lossy().as_ref())
+                .unwrap();
+            py.run(
+                c"import importlib.metadata
+from pathlib import Path
+original_entry_points = importlib.metadata.entry_points
+
+class Distribution:
+    files = [Path('theme.conf')]
+    def locate_file(self, value):
+        return Path(_theme_dir) / value
+
+class Entry:
+    name = 'metadata-only-theme'
+    dist = Distribution()
+    loads = 0
+    def load(self):
+        self.loads += 1
+        raise AssertionError('theme entry point modules must not be loaded')
+
+entry = Entry()
+importlib.metadata.entry_points = lambda *, group: [entry] if group == 'sphinx.html_themes' else []
+",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+
+            let themes = list_available_themes(None, &[], None);
+            let entry = globals.get_item("entry").unwrap().unwrap();
+            assert_eq!(entry.getattr("loads").unwrap().extract::<usize>().unwrap(), 0);
+            py.import("importlib.metadata")
+                .unwrap()
+                .setattr(
+                    "entry_points",
+                    globals
+                        .get_item("original_entry_points")
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap();
+            assert!(themes.iter().any(|theme| {
+                theme.name == "metadata-only-theme" && theme.source == "entry-point"
+            }));
+        });
     }
 
     #[test]

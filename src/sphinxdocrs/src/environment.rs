@@ -34,8 +34,7 @@
 //! | `get_doctree` | [`BuildEnvironment::get_doctree`] | doctree store |
 //! | `resolve_references` | [`BuildEnvironment::resolve_references`], [`BuildEnvironment::resolve_xref_nodes`] | in-place xref/toctree/intersphinx resolution |
 //!
-//! **Deferred**: dynamic `DomainsContainer` for extension-registered domains;
-//! `missing-reference` / `warn-missing-reference` event callbacks and a
+//! **Deferred**: `missing-reference` / `warn-missing-reference` event callbacks and a
 //! universal `doctree-resolved` hook; `numfig` / per-section heading numbering
 //! and `:glob:` / `:includehidden:` toctree filtering (**H5c/H5d**); doctree
 //! UID versioning integration during reads (**H8e**); parallel read sharding
@@ -55,8 +54,9 @@ use serde::{Deserialize, Serialize};
 use crate::builders::BuildError;
 use crate::config::{ConfigVal, SphinxConfig};
 use crate::domains::{
-    CDomain, CPPDomain, IndexEntry, JsDomain, LeanDomain, ObjectEntry, PendingXref, PyDomain,
-    RstDomain, RustDomain, SourceObjectEntry, StdDomain, XrefResolution, scan,
+    CDomain, CPPDomain, DynamicDomainHandle, IndexEntry, JsDomain, LeanDomain, ObjectEntry,
+    PendingXref, PyDomain, RstDomain, RustDomain, SourceObjectEntry, StdDomain, XrefResolution,
+    scan,
 };
 use crate::source_docs::{
     AnalysisError, AnalysisSnapshot, SourceAnalysisRequest, SourceLanguage, SourceSnapshotProvider,
@@ -405,6 +405,12 @@ pub struct BuildEnvironment {
     /// domainname → domain-specific data (free-form string map).
     pub domaindata: HashMap<String, HashMap<String, String>>,
 
+    /// Active extension domains registered by the current configuration.
+    pub custom_domains: HashMap<String, DynamicDomainHandle>,
+    /// Passive JSON state from `environment.json`; only active extensions
+    /// may hydrate entries from this map.
+    pub custom_domain_data: BTreeMap<String, serde_json::Value>,
+
     /// Diagnostics collected while registering family-domain declarations
     /// during the current read pass; drained by `SphinxApp` after `read_docs`.
     pub domain_warnings: Vec<String>,
@@ -528,6 +534,8 @@ impl BuildEnvironment {
             glob_toctrees: HashSet::new(),
             numbered_toctrees: HashSet::new(),
             domaindata: HashMap::new(),
+            custom_domains: HashMap::new(),
+            custom_domain_data: BTreeMap::new(),
             external_inventories: std::sync::OnceLock::new(),
             temp_data: HashMap::new(),
             ref_context: HashMap::new(),
@@ -1114,7 +1122,7 @@ impl BuildEnvironment {
             file_insertion_enabled,
             raw_enabled,
             root_prefix: root_prefix.clone(),
-            source_root: None,
+            source_root: myst_source_root.clone(),
             include_outside_srcroot_patterns: include_outside_srcroot_patterns.clone(),
         };
         let myst_parser_options = docutilsrs::ParserOptions {
@@ -1142,7 +1150,8 @@ impl BuildEnvironment {
             return Ok((parsed.tree, parsed.included_files));
         }
         let mut parsed_includes = Vec::new();
-        let mut tree = match self.parser_for_path(&path).as_str() {
+        let parser_name = self.parser_for_path(&path);
+        let mut tree = match parser_name.as_str() {
             "rst" | "rest" | "restructuredtext" => {
                 crate::roles::register_builtin_roles();
                 Ok(docutilsrs::parse_rst_for_sphinx_with_options(
@@ -1180,9 +1189,41 @@ impl BuildEnvironment {
                     .collect();
                 Ok(tree)
             }
-            parser => Err(BuildError::Other(format!(
-                "unknown source parser {parser:?} configured for {docname:?}"
-            ))),
+            parser => {
+                let source_path = path.to_string_lossy().into_owned();
+                let native = docutilsrs::plugins::invoke_native_parser(
+                    parser,
+                    source,
+                    &source_path,
+                    &myst_parser_options,
+                )
+                .map_err(BuildError::Other)?;
+                let parsed = match native {
+                    Some(parsed) => Some(parsed),
+                    None => docutilsrs::plugins::invoke_python_source_parser(
+                        parser,
+                        source,
+                        &source_path,
+                        &myst_parser_options,
+                    )
+                    .map_err(BuildError::Other)?,
+                };
+                if let Some(parsed) = parsed {
+                    parsed_includes = parsed
+                        .included_files
+                        .into_iter()
+                        .map(|path| myst_md_rs::IncludedFile {
+                            path,
+                            is_literal: false,
+                        })
+                        .collect();
+                    Ok(parsed.tree)
+                } else {
+                    Err(BuildError::Other(format!(
+                        "unknown source parser {parser:?} configured for {docname:?}"
+                    )))
+                }
+            }
         }?;
         if self.config.strip_signature_backslash() {
             strip_signature_backslash_escapes(&mut tree);
@@ -3799,6 +3840,9 @@ impl BuildEnvironment {
         self.py_domain.clear_doc(docname);
         self.rst_domain.clear_doc(docname);
         self.rust_domain.clear_doc(docname);
+        for domain in self.custom_domains.values() {
+            domain.clear_doc(docname);
+        }
         self.std_domain.clear_doc(docname);
         self.source_snapshots.remove(docname);
 
@@ -3873,6 +3917,21 @@ impl BuildEnvironment {
         source: &str,
         tree: &Doctree,
     ) -> Result<(), BuildError> {
+        for node in 0..tree.nodes_len() {
+            if let NodeKind::ObjectDescription {
+                classes,
+                ids,
+                sig_text,
+                ..
+            } = &tree.node(node).kind
+                && let Some(objtype) = classes
+                    .split_whitespace()
+                    .find_map(|class| class.strip_prefix("std-object-"))
+            {
+                self.std_domain
+                    .note_object(objtype, sig_text.trim(), docname, ids);
+            }
+        }
         let (c_id_attributes, c_paren_attributes, c_extra_keywords) =
             configured_c_attributes(&self.config)?;
         self.domain_warnings.extend(self.c_domain.note_tree(
@@ -3921,6 +3980,15 @@ impl BuildEnvironment {
         }
         for entry in self.rust_domain.get_objects() {
             out.push(("rust".to_string(), entry));
+        }
+        let mut custom_domains: Vec<_> = self.custom_domains.keys().collect();
+        custom_domains.sort();
+        for name in custom_domains {
+            if let Some(domain) = self.custom_domains.get(name) {
+                for entry in domain.get_objects() {
+                    out.push((name.clone(), entry));
+                }
+            }
         }
         out
     }
@@ -3997,7 +4065,9 @@ impl BuildEnvironment {
                         self.rust_domain
                             .resolve_xref(self, docname, &xref.reftype, &xref.target)
                     }
-                    _ => None,
+                    domain => self.custom_domains.get(domain).and_then(|custom| {
+                        custom.resolve_xref(self, docname, &xref.reftype, &xref.target)
+                    }),
                 };
                 match resolved {
                     Some(mut target) => {
@@ -5247,6 +5317,20 @@ impl BuildEnvironment {
                             explicit_title,
                             None,
                         )
+                    } else if let Some(objtype) =
+                        self.std_domain.object_type_for_role(role_class)
+                    {
+                        let content = flatten_text(tree, id);
+                        let (raw_target, explicit_title) =
+                            crate::domains::scan::split_phrase(&content);
+                        (
+                            false,
+                            "std".to_string(),
+                            objtype.to_string(),
+                            raw_target,
+                            explicit_title,
+                            None,
+                        )
                     } else {
                         match role_class.split_once(':') {
                             Some(("rst", rt)) if KNOWN_RST_REFTYPES.contains(&rt) => {
@@ -5520,7 +5604,9 @@ impl BuildEnvironment {
                 "rust" => self
                     .rust_domain
                     .resolve_xref(self, docname, &reftype, &target),
-                _ => None,
+                custom_domain => self.custom_domains.get(custom_domain).and_then(|custom| {
+                    custom.resolve_xref(self, docname, &reftype, &target)
+                }),
             };
             let external = resolved
                 .is_none()
@@ -5535,6 +5621,9 @@ impl BuildEnvironment {
                 "rust" => format!("xref rust rust-{reftype}"),
                 "c" => format!("xref c c-{reftype}"),
                 "cpp" => format!("xref cpp cpp-{reftype}"),
+                custom_domain if self.custom_domains.contains_key(custom_domain) => {
+                    format!("xref {custom_domain} {custom_domain}-{reftype}")
+                }
                 _ if reftype == "doc" => {
                     if resolved.is_some() || external.is_some() {
                         "doc".to_string()
@@ -5600,6 +5689,9 @@ impl BuildEnvironment {
                 ("py", _) => format!("py py-{reftype}"),
                 ("rst", _) => format!("rst rst-{reftype}"),
                 ("rust", _) => format!("rust rust-{reftype}"),
+                (custom_domain, _) if self.custom_domains.contains_key(custom_domain) => {
+                    format!("{custom_domain} {custom_domain}-{reftype}")
+                }
                 ("std", "any") if generic_any_classes.is_some() => {
                     generic_any_classes.unwrap_or_default()
                 }
@@ -6189,6 +6281,9 @@ impl BuildEnvironment {
         self.py_domain.clear_doc(docname);
         self.rst_domain.clear_doc(docname);
         self.rust_domain.clear_doc(docname);
+        for domain in self.custom_domains.values() {
+            domain.clear_doc(docname);
+        }
         self.source_snapshots.remove(docname);
         if let Ok(path) = self.doctree_path(docname) {
             let _ = std::fs::remove_file(path);
@@ -6200,6 +6295,10 @@ impl BuildEnvironment {
     /// Snapshot the persistable subset of this environment. See
     /// [`EnvPersisted`] for exactly what is (and isn't) included.
     pub fn to_persisted(&self) -> EnvPersisted {
+        let mut custom_domain_data = self.custom_domain_data.clone();
+        for (name, domain) in &self.custom_domains {
+            custom_domain_data.insert(name.clone(), domain.snapshot_json());
+        }
         EnvPersisted {
             version: ENV_PERSISTED_VERSION,
             config_hash: self.config.stable_hash(),
@@ -6218,6 +6317,7 @@ impl BuildEnvironment {
             glob_toctrees: self.glob_toctrees.clone(),
             numbered_toctrees: self.numbered_toctrees.clone(),
             domaindata: self.domaindata.clone(),
+            custom_domain_data,
             std_domain: self.std_domain.clone(),
             js_domain: self.js_domain.clone(),
             c_domain: self.c_domain.clone(),
@@ -6255,6 +6355,12 @@ impl BuildEnvironment {
         self.glob_toctrees = p.glob_toctrees;
         self.numbered_toctrees = p.numbered_toctrees;
         self.domaindata = p.domaindata;
+        self.custom_domain_data = p.custom_domain_data;
+        for (name, domain) in &self.custom_domains {
+            if let Some(data) = self.custom_domain_data.get(name) {
+                domain.restore_json(data);
+            }
+        }
         self.std_domain = p.std_domain;
         self.rst_domain = p.rst_domain;
         self.py_domain = p.py_domain;
@@ -6524,7 +6630,7 @@ fn smartquote_text(text: &str) -> String {
 /// version is detected as stale (treated as absent) rather than
 /// misinterpreted by `serde_json` (which would otherwise silently accept
 /// a structurally-compatible-but-semantically-different old file).
-pub const ENV_PERSISTED_VERSION: u32 = 4;
+pub const ENV_PERSISTED_VERSION: u32 = 5;
 
 /// On-disk snapshot of the parts of [`BuildEnvironment`] that must
 /// survive between separate `sphinx-build-rs` invocations for
@@ -6561,6 +6667,9 @@ pub struct EnvPersisted {
     pub glob_toctrees: HashSet<String>,
     pub numbered_toctrees: HashSet<String>,
     pub domaindata: HashMap<String, HashMap<String, String>>,
+    /// JSON-only custom-domain snapshots. Keys never trigger code loading.
+    #[serde(default)]
+    pub custom_domain_data: BTreeMap<String, serde_json::Value>,
     pub std_domain: StdDomain,
     pub js_domain: JsDomain,
     #[serde(default)]

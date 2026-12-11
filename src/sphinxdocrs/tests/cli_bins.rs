@@ -401,6 +401,47 @@ fn build_covers_parse_scan_native_success_and_native_error() {
 }
 
 #[test]
+fn build_list_themes_avoids_cwd_conf_and_includes_explicitly_registered_themes() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(
+        tmp.path().join("conf.py"),
+        "raise AssertionError('CWD configuration must not run')\n",
+    )
+    .unwrap();
+    let no_config = run(BUILD_RS, &["--list-themes"], tmp.path());
+    assert_exit(&no_config, 0);
+    assert!(
+        String::from_utf8_lossy(&no_config.stdout).contains("sphinxdocrs_basic\tnative")
+    );
+
+    let confdir = tmp.path().join("configured");
+    std::fs::create_dir(&confdir).unwrap();
+    std::fs::write(
+        confdir.join("list_theme_extension.py"),
+        "def setup(app):\n    app.add_html_theme('registered-theme', '/tmp/registered-theme')\n    return {'version': '1'}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        confdir.join("conf.py"),
+        "extensions = ['list_theme_extension']\n",
+    )
+    .unwrap();
+    let configured = run(
+        BUILD_RS,
+        &["--list-themes", "-c", confdir.to_str().unwrap()],
+        tmp.path(),
+    );
+    assert_exit(&configured, 0);
+    assert!(
+        String::from_utf8_lossy(&configured.stdout)
+            .contains("registered-theme\tregistered"),
+        "expected the explicitly registered theme, stdout={} stderr={}",
+        String::from_utf8_lossy(&configured.stdout),
+        String::from_utf8_lossy(&configured.stderr)
+    );
+}
+
+#[test]
 fn build_diff_flags_and_diff_subcommand_report_generated_changes() {
     let tmp = TempDir::new().unwrap();
     let source = tmp.path().join("docs");

@@ -11,13 +11,13 @@ pub fn build_parser() -> Command {
         .arg(
             Arg::new("sourcedir")
                 .value_name("SOURCE_DIR")
-                .required(true)
+                .required_unless_present("list_themes")
                 .help("path to documentation source files"),
         )
         .arg(
             Arg::new("outputdir")
                 .value_name("OUTPUT_DIR")
-                .required(true)
+                .required_unless_present("list_themes")
                 .help("path to output directory"),
         )
         .arg(
@@ -234,5 +234,18 @@ pub fn build_parser() -> Command {
                 .long("scan-requirements")
                 .action(ArgAction::SetTrue)
                 .help("scan conf.py and more for required Python packages"),
+        )
+        .arg(
+            Arg::new("list_themes")
+                .long("list-themes")
+                .action(ArgAction::SetTrue)
+                .help("list available HTML themes and exit"),
+        )
+        .arg(
+            Arg::new("plugins")
+                .long("plugin")
+                .value_name("NAME")
+                .action(ArgAction::Append)
+                .help("explicitly load a named Python/Rust extension"),
         )
 }

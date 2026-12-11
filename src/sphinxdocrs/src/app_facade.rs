@@ -1,26 +1,15 @@
 //! `PyAppFacade` — the `app`-shaped object passed to a Python extension's
 //! `setup(app)` function by [`crate::application::SphinxApp::load_extension`].
 //!
-//! This is the **H4c** slice: enough of the upstream `Sphinx` surface for a
-//! typical extension's `setup()` to register a `config-inited` (or other
-//! core event) listener without crashing. It is intentionally a thin
-//! bridge — `connect()` wraps the Python callable as a native
-//! [`crate::app_events::AppEventManager`] listener (constructing a fresh
-//! `PyAppFacade` to pass as the callback's `app` argument, mirroring
-//! upstream's `emit(name, self, *args)`).
+//! The facade connects Python extension registration to the shared component,
+//! parser, and domain registries. `connect()` wraps Python callables as native
+//! [`crate::app_events::AppEventManager`] listeners, constructing a fresh
+//! facade for each callback as upstream does.
 //!
-//! **Accepted deviation:** `add_directive` / `add_role` / `add_domain` /
-//! `add_builder` / `add_node` / `add_post_transform` /
-//! `add_autodocumenter` are no-op stubs that only prevent `AttributeError`
-//! from simple `setup()` functions that call them; wiring them through to
-//! [`crate::registry::SphinxComponentRegistry`] /
-//! `docutilsrs`'s directive-and-role registries is deferred to H5a/H5b
-//! (directive/role execution) since those registries don't exist as
-//! Python-callable surfaces yet. **`add_config_value`/`app.config`
-//! ([`PyConfigFacade`]) and `add_css_file`/`add_js_file` ([`SharedAssets`])
-//! are real** — a typical `setup()` reads/writes `app.config.*` and
-//! registers page assets before any of the still-stubbed registries would
-//! even matter, so these slices are implemented ahead of them.
+//! Directives, roles, domains, source suffixes, source parsers, object types,
+//! themes, config values, and page assets are wired into their runtime
+//! registries. Builder/node registration and post-transform/autodocumenter
+//! hooks remain limited stubs.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -34,6 +23,12 @@ use crate::app_events::{EventArg, EventError, SharedEvents};
 use crate::config::ConfigVal;
 use crate::environment::SharedEnv;
 use crate::registry::{CssFile, JsFile, SharedRegistry};
+
+fn python_class_name(value: &Bound<'_, PyAny>) -> PyResult<String> {
+    let module = value.getattr("__module__")?.extract::<String>()?;
+    let name = value.getattr("__name__")?.extract::<String>()?;
+    Ok(format!("{module}.{name}"))
+}
 
 fn json_value_to_py(py: Python<'_>, value: &serde_json::Value) -> PyResult<Py<PyAny>> {
     Ok(match value {
@@ -635,31 +630,360 @@ impl PyAppFacade {
         self.config.borrow_mut().entry(name).or_insert(default);
     }
 
-    /// No-op stub — see module docs.
-    #[pyo3(signature = (*_args, **_kwargs))]
+    /// Register and make a Python directive executable in native rST parses.
+    #[pyo3(signature = (name, directive_cls, override_=false))]
     fn add_directive(
         &self,
-        _args: &Bound<'_, PyTuple>,
-        _kwargs: Option<Bound<'_, pyo3::types::PyDict>>,
-    ) {
+        py: Python<'_>,
+        name: String,
+        directive_cls: Py<PyAny>,
+        override_: bool,
+    ) -> PyResult<()> {
+        if self.registry.borrow().has_directive(&name) && !override_ {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "directive {name:?} is already registered"
+            )));
+        }
+        let class_name = python_class_name(directive_cls.bind(py))?;
+        self.registry
+            .borrow_mut()
+            .add_directive(name.clone(), class_name);
+        docutilsrs::plugins::register_python_directive(&name, directive_cls);
+        Ok(())
     }
 
-    /// No-op stub — see module docs.
-    #[pyo3(signature = (*_args, **_kwargs))]
+    /// Register and make a Python interpreted-text role executable.
+    #[pyo3(signature = (name, role_fn, override_=false))]
     fn add_role(
         &self,
-        _args: &Bound<'_, PyTuple>,
-        _kwargs: Option<Bound<'_, pyo3::types::PyDict>>,
-    ) {
+        py: Python<'_>,
+        name: String,
+        role_fn: Py<PyAny>,
+        override_: bool,
+    ) -> PyResult<()> {
+        if self.registry.borrow().has_role(&name) && !override_ {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "role {name:?} is already registered"
+            )));
+        }
+        let class_name = python_class_name(role_fn.bind(py))?;
+        self.registry.borrow_mut().add_role(name.clone(), class_name);
+        docutilsrs::plugins::register_python_role(&name, role_fn);
+        self.env.borrow_mut().registered_roles.insert(name);
+        Ok(())
     }
 
-    /// No-op stub — see module docs.
-    #[pyo3(signature = (*_args, **_kwargs))]
+    /// Register a generic role using a docutils node class.
+    #[pyo3(signature = (name, nodeclass, override_=false))]
+    fn add_generic_role(
+        &self,
+        py: Python<'_>,
+        name: String,
+        nodeclass: Py<PyAny>,
+        override_: bool,
+    ) -> PyResult<()> {
+        if self.registry.borrow().has_role(&name) && !override_ {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "role {name:?} is already registered"
+            )));
+        }
+        let class_name = python_class_name(nodeclass.bind(py))?;
+        let globals = PyDict::new(py);
+        globals.set_item("nodeclass", nodeclass.bind(py))?;
+        let role_fn = py
+            .eval(
+                c"lambda text: nodeclass(text, text)",
+                Some(&globals),
+                Some(&globals),
+            )?
+            .unbind();
+        self.registry.borrow_mut().add_role(name.clone(), class_name);
+        docutilsrs::plugins::register_python_role(&name, role_fn);
+        self.env.borrow_mut().registered_roles.insert(name);
+        Ok(())
+    }
+
+    /// Register a Python domain and its parser-visible directives and roles.
+    #[pyo3(signature = (domain_cls, override_=false))]
     fn add_domain(
         &self,
-        _args: &Bound<'_, PyTuple>,
-        _kwargs: Option<Bound<'_, pyo3::types::PyDict>>,
-    ) {
+        py: Python<'_>,
+        domain_cls: Py<PyAny>,
+        override_: bool,
+    ) -> PyResult<()> {
+        let domain = domain_cls.bind(py);
+        let name = domain.getattr("name")?.extract::<String>()?;
+        if self.registry.borrow().has_domain(&name) && !override_ {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "domain {name:?} is already registered"
+            )));
+        }
+        let class_name = python_class_name(domain)?;
+        let directives = domain
+            .getattr("directives")
+            .ok()
+            .and_then(|value| value.cast::<PyDict>().ok().cloned())
+            .map(|directives| {
+                directives
+                    .iter()
+                    .map(|(directive_name, directive_class)| {
+                        let directive_name = directive_name.extract::<String>()?;
+                        let qualified_name = format!("{name}:{directive_name}");
+                        Ok((
+                            qualified_name,
+                            python_class_name(&directive_class)?,
+                            directive_class.clone().unbind(),
+                        ))
+                    })
+                    .collect::<PyResult<Vec<_>>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        let roles = domain
+            .getattr("roles")
+            .ok()
+            .and_then(|value| value.cast::<PyDict>().ok().cloned())
+            .map(|roles| {
+                roles
+                    .iter()
+                    .map(|(role_name, role_fn)| {
+                        let role_name = role_name.extract::<String>()?;
+                        let qualified_name = format!("{name}:{role_name}");
+                        Ok((
+                            qualified_name,
+                            python_class_name(&role_fn)?,
+                            role_fn.clone().unbind(),
+                        ))
+                    })
+                    .collect::<PyResult<Vec<_>>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        {
+            let registry = self.registry.borrow();
+            if !override_
+                && let Some((qualified_name, ..)) = directives
+                    .iter()
+                    .find(|(qualified_name, ..)| registry.has_directive(qualified_name))
+            {
+                return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                    "directive {qualified_name:?} is already registered"
+                )));
+            }
+            if !override_
+                && let Some((qualified_name, ..)) = roles
+                    .iter()
+                    .find(|(qualified_name, ..)| registry.has_role(qualified_name))
+            {
+                return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                    "role {qualified_name:?} is already registered"
+                )));
+            }
+        }
+        {
+            let mut registry = self.registry.borrow_mut();
+            registry.add_domain(name.clone(), class_name);
+            for (qualified_name, class_name, _) in &directives {
+                registry.add_directive(qualified_name.clone(), class_name.clone());
+            }
+            for (qualified_name, class_name, _) in &roles {
+                registry.add_role(qualified_name.clone(), class_name.clone());
+            }
+        }
+        for (qualified_name, _, directive_class) in &directives {
+            docutilsrs::plugins::register_python_directive(
+                qualified_name,
+                directive_class.clone_ref(py),
+            );
+        }
+        for (qualified_name, _, role_fn) in &roles {
+            docutilsrs::plugins::register_python_role(
+                qualified_name,
+                role_fn.clone_ref(py),
+            );
+            self.env
+                .borrow_mut()
+                .registered_roles
+                .insert(qualified_name.clone());
+        }
+        let env_facade = Py::new(
+            py,
+            PyEnvironmentFacade::new(
+                self.env.clone(),
+                self.config.clone(),
+                self.env_attributes.clone(),
+            ),
+        )?;
+        let instance = domain.call1((env_facade,))?.unbind();
+        let directive_names = directives
+            .iter()
+            .map(|(name, ..)| name.clone())
+            .collect();
+        let role_names = roles.iter().map(|(name, ..)| name.clone()).collect();
+        let handle = crate::domains::DynamicDomainHandle::new(Box::new(
+            crate::domains::python_adapter::PythonDomainAdapter::new(
+                name.clone(),
+                instance,
+                self.config.clone(),
+                self.env_attributes.clone(),
+                directive_names,
+                role_names,
+            ),
+        ));
+        if let Some(data) = self.env.borrow().custom_domain_data.get(&name).cloned() {
+            handle.restore_json(&data);
+        }
+        self.env.borrow_mut().custom_domains.insert(name, handle);
+        Ok(())
+    }
+
+    /// Register a generic standard-domain object directive and role.
+    #[pyo3(signature = (*args, **kwargs))]
+    fn add_object_type(
+        &self,
+        args: &Bound<'_, PyTuple>,
+        kwargs: Option<Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        if args.len() < 2 {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "add_object_type requires directivename and rolename",
+            ));
+        }
+        let directivename = args.get_item(0)?.extract::<String>()?;
+        let rolename = args.get_item(1)?.extract::<String>()?;
+        let override_ = kwargs
+            .as_ref()
+            .map(|kwargs| kwargs.get_item("override"))
+            .transpose()?
+            .flatten()
+            .map(|value| value.extract::<bool>())
+            .transpose()?
+            .unwrap_or(false);
+        {
+            let registry = self.registry.borrow();
+            if !override_
+                && (registry.has_object_type(&directivename)
+                    || registry.has_directive(&directivename)
+                    || registry.has_role(&rolename))
+            {
+                return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                    "standard object type {directivename:?} or role {rolename:?} is already registered"
+                )));
+            }
+        }
+        {
+            let mut registry = self.registry.borrow_mut();
+            registry.add_object_type(directivename.clone(), rolename.clone());
+            registry.add_directive(
+                directivename.clone(),
+                format!("sphinxdocrs::generic_object::{directivename}"),
+            );
+            registry.add_role(
+                rolename.clone(),
+                format!("sphinxdocrs::generic_role::{rolename}"),
+            );
+        }
+        self.env
+            .borrow_mut()
+            .std_domain
+            .note_object_type(directivename.clone(), rolename.clone());
+        self.env.borrow_mut().registered_roles.insert(rolename.clone());
+
+        let directive_type = directivename.clone();
+        docutilsrs::plugins::register_native_directive(
+            &directivename,
+            move |arguments, _content, _options, _base_dir, _include_depth| {
+                let signature = arguments.trim().to_owned();
+                let fragment = signature
+                    .chars()
+                    .map(|character| {
+                        if character.is_ascii_alphanumeric() {
+                            character.to_ascii_lowercase()
+                        } else {
+                            '-'
+                        }
+                    })
+                    .collect::<String>()
+                    .trim_matches('-')
+                    .to_owned();
+                Some(vec![docutilsrs::parser::Block::ObjectDescription {
+                    classes: format!("std-object-{directive_type}"),
+                    ids: format!("{directive_type}-{}", if fragment.is_empty() { "object" } else { &fragment }),
+                    no_contents_entry: false,
+                    sig_text: signature,
+                    aliases: Vec::new(),
+                    children: Vec::new(),
+                }])
+            },
+        );
+        let xref_type = directivename;
+        docutilsrs::plugins::register_native_role(&rolename, move |_role, content, _options| {
+            Some(docutilsrs::NodeKind::PendingXref {
+                reftype: xref_type.clone(),
+                reftarget: content.to_owned(),
+                refdoc: String::new(),
+                refdomain: "std".into(),
+                refprogram: None,
+                refexplicit: false,
+                warn_missing: true,
+            })
+        });
+        Ok(())
+    }
+
+    /// Register a source suffix and parser mapping.
+    #[pyo3(signature = (suffix, filetype, override_=false))]
+    fn add_source_suffix(
+        &self,
+        suffix: String,
+        filetype: String,
+        override_: bool,
+    ) -> PyResult<()> {
+        self.registry
+            .borrow_mut()
+            .add_source_suffix(suffix, filetype, override_)
+            .map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))
+    }
+
+    /// Register a Python source parser for its declared `supported` file types.
+    #[pyo3(signature = (parser_cls, override_=false))]
+    fn add_source_parser(
+        &self,
+        py: Python<'_>,
+        parser_cls: Py<PyAny>,
+        override_: bool,
+    ) -> PyResult<()> {
+        let parser_class = parser_cls.bind(py);
+        let filetypes = parser_class.getattr("supported")?.extract::<Vec<String>>()?;
+        if filetypes.is_empty() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "source parser must declare at least one supported file type",
+            ));
+        }
+        let class_name = python_class_name(parser_class)?;
+        {
+            let registry = self.registry.borrow();
+            if !override_
+                && let Some(filetype) = filetypes
+                    .iter()
+                    .find(|filetype| registry.source_parsers.contains_key(*filetype))
+            {
+                return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                    "source_parser for {filetype:?} is already registered"
+                )));
+            }
+        }
+        for filetype in &filetypes {
+            docutilsrs::plugins::register_python_source_parser(
+                filetype,
+                parser_cls.clone_ref(py),
+            )
+            .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+        }
+        self.registry
+            .borrow_mut()
+            .add_source_parser(class_name, &filetypes, override_)
+            .map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))
     }
 
     /// Register an HTML theme on the application-shared component registry.

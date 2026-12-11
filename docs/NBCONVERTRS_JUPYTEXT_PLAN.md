@@ -21,6 +21,26 @@ the `runtimed` `nbformat` crate rather than by a second notebook model.
 - Existing `.ipynb` files are directly ingestible by DocIndex, including
   runtimed's legacy and v3 upgrade paths.
 
+## Implementation status
+
+Phase 5 implementation checkpoint: native and Python parser registries and
+dispatch; fail-closed, request-scoped Python entry-point loading; Python facade
+registration for directives, roles, domains, source suffixes, source parsers,
+and standard object types; dynamic-domain xref/search dispatch and passive
+JSON persistence; metadata-only theme discovery and `--list-themes`; MyST
+fallback to registered plugins; and plugin parser-safety forwarding/filtering
+are implemented. Focused tests pass, including Python extension integration,
+dynamic domains, MyST, themes, and parser safety.
+
+The 100% full-crate branch-coverage requirement remains unmet: the measured
+`docutilsrs` branch coverage was 27.62%, and the full `sphinxdocrs` coverage
+run was stopped at the user's urgency request. `cargo fmt --all -- --check`
+also reports pre-existing formatting differences outside this change; the
+new Rust files pass targeted rustfmt checks. Treat Phase 5 as still in
+progress until the coverage requirement is addressed. Phase 6 has not started;
+its crate consolidation, notebook safety options, `docutilsrs` notebook
+parser/writer, and `sphinxdocrs` core extension remain outstanding.
+
 ## Jupytext compatibility phases
 
 ### Phase 1 (Tier Ka1): paired Markdown and MyST

@@ -19,10 +19,8 @@
 //! | `Sphinx.registry` | `SphinxApp::registry` | `SphinxComponentRegistry` |
 //!
 //! **Deferred**: parallel read/write (`-j`, **H8d**); full Sphinx i18n
-//! document translation lifecycle; app-facing Python extension registration
-//! in [`crate::app_facade::PyAppFacade`] (`add_directive`, `add_role`,
-//! `add_domain`, `add_builder`, `add_node`, `add_post_transform`,
-//! `add_autodocumenter` remain no-op stubs); doctree UID versioning (**H8e**);
+//! document translation lifecycle; app-facing builder/node registration and
+//! post-transform/autodocumenter hooks; doctree UID versioning (**H8e**);
 //! and native help-project builders (`qthelp`, `devhelp`, `htmlhelp`,
 //! `applehelp`, **H7f**). `doctest` and `coverage` remain **keep-python**
 //! (**H7e**).
@@ -33,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 use crate::app_events::{AppEventManager, EventArg, EventError, SharedEvents};
 use crate::app_facade::{
@@ -413,7 +412,7 @@ impl SphinxApp {
     /// **plus** the plugin-discovery resolver from
     /// [ADR 0005](../../../docs/adr/0005-plugin-discovery.md): before
     /// importing `name` as a Python module, this checks whether a Rust
-    /// equivalent is registered for it (`docutilsrs_plugins.discover()`,
+    /// equivalent is registered for it (`docutilsrs_plugins.discover(name)`,
     /// entry-point group `docutilsrs.equivalents`, keyed by `name`). If one
     /// is found and passes its upstream-version guard
     /// (`docutilsrs_plugins.upstream_compatible`), its `factory()` result is
@@ -469,6 +468,7 @@ impl SphinxApp {
                 Ok(())
             })
             .map_err(AppError::from)?;
+            self.sync_registered_source_suffixes();
             return Ok(());
         }
         let mut version_guard_warning = None;
@@ -489,9 +489,15 @@ impl SphinxApp {
                         (module.into_any(), setup, "python")
                     }
                     EquivalentLookup::None => {
-                        let module = py.import(name)?;
-                        let setup = module.getattr("setup")?;
-                        (module.into_any(), setup, "python")
+                        if let Some((module, setup)) =
+                            load_explicit_python_plugin_entrypoint(py, name)?
+                        {
+                            (module, setup, "python-entry-point")
+                        } else {
+                            let module = py.import(name)?;
+                            let setup = module.getattr("setup")?;
+                            (module.into_any(), setup, "python")
+                        }
                     }
                 };
 
@@ -527,6 +533,7 @@ impl SphinxApp {
         .map_err(AppError::from);
         if result.is_ok() {
             self.sync_registered_themes();
+            self.sync_registered_source_suffixes();
         }
         if let Some(warning) = version_guard_warning {
             self.warnings.push(warning);
@@ -540,6 +547,15 @@ impl SphinxApp {
         let themes = self.registry.borrow().get_html_themes();
         self.config.set_registered_themes(themes.clone());
         self.env.borrow_mut().config.set_registered_themes(themes);
+    }
+
+    fn sync_registered_source_suffixes(&mut self) {
+        let suffixes = self.registry.borrow().source_suffix.clone();
+        self.config.add_registered_source_suffixes(&suffixes);
+        self.env
+            .borrow_mut()
+            .config
+            .add_registered_source_suffixes(&suffixes);
     }
 
     /// Verify `config.needs_extensions` against the currently loaded
@@ -1119,6 +1135,63 @@ pub(crate) fn display_sphinx_version() -> String {
     .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned())
 }
 
+fn load_explicit_python_plugin_entrypoint<'py>(
+    py: Python<'py>,
+    requested_name: &str,
+) -> PyResult<Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
+    let metadata = match py.import("importlib.metadata") {
+        Ok(metadata) => metadata,
+        Err(_) => return Ok(None),
+    };
+    for group in [
+        "docutilsrs.parsers",
+        "sphinxdocrs.domains",
+        "sphinxdocrs.directives",
+        "sphinxdocrs.roles",
+    ] {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("group", group)?;
+        let entries = match metadata.call_method("entry_points", (), Some(&kwargs)) {
+            Ok(entries) => entries,
+            Err(error) if error.is_instance_of::<pyo3::exceptions::PyTypeError>(py) => {
+                let legacy_entries = metadata.call_method0("entry_points")?;
+                let mapping = legacy_entries.cast::<PyDict>()?;
+                let Some(entries) = mapping.get_item(group)? else {
+                    continue;
+                };
+                entries
+            }
+            Err(error) => return Err(error),
+        };
+        let entries = if let Ok(mapping) = entries.cast::<PyDict>() {
+            let Some(entries) = mapping.get_item(group)? else {
+                continue;
+            };
+            entries
+        } else {
+            entries
+        };
+        for entry in entries.try_iter()? {
+            let entry = entry?;
+            if entry.getattr("name")?.extract::<String>()? != requested_name {
+                continue;
+            }
+            let plugin = entry.call_method0("load")?;
+            let globals = PyDict::new(py);
+            globals.set_item("_plugin", &plugin)?;
+            globals.set_item("_group", group)?;
+            globals.set_item("_name", requested_name)?;
+            let setup = py.eval(
+                c"lambda app: (app.add_source_parser(_plugin) if _group == 'docutilsrs.parsers' else app.add_domain(_plugin) if _group == 'sphinxdocrs.domains' else app.add_directive(_name, _plugin) if _group == 'sphinxdocrs.directives' else app.add_role(_name, _plugin))",
+                Some(&globals),
+                Some(&globals),
+            )?;
+            return Ok(Some((plugin, setup)));
+        }
+    }
+    Ok(None)
+}
+
 // ── plugin-discovery resolver (ADR 0005) ──────────────────────────────────────
 
 /// Outcome of consulting the `docutilsrs_plugins` resolver for a given
@@ -1151,7 +1224,7 @@ fn resolve_rust_equivalent<'py>(py: Python<'py>, name: &str) -> PyResult<Equival
             Ok(module) => module,
             Err(_) => continue,
         };
-        let discovered = resolver.call_method0("discover")?;
+        let discovered = resolver.call_method1("discover", (name,))?;
         let equivalent = discovered.call_method1("get", (name,))?;
         if equivalent.is_none() {
             continue;
@@ -1200,6 +1273,174 @@ mod tests {
         for value in ["0", "false", "no", "off", " OFF "] {
             assert!(!webmcp_extension_enabled(Some(value)), "{value}");
         }
+    }
+
+    #[test]
+    fn explicitly_requested_extension_entry_points_register_only_the_selected_plugin() {
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(
+                c"import importlib.metadata
+original_entry_points = importlib.metadata.entry_points
+
+class FixtureParser:
+    supported = ('entry-point-parser',)
+class FixtureDomain:
+    name = 'entry-point-domain'
+    directives = {}
+    roles = {}
+class FixtureDirective:
+    pass
+def fixture_role(text):
+    return text
+
+class Entry:
+    def __init__(self, name, value):
+        self.name = name
+        self.value = value
+        self.loads = 0
+    def load(self):
+        self.loads += 1
+        return self.value
+
+groups = {
+    'docutilsrs.parsers': [Entry('entry-point-parser', FixtureParser), Entry('parser-not-requested', FixtureParser)],
+    'sphinxdocrs.domains': [Entry('entry-point-domain', FixtureDomain), Entry('domain-not-requested', FixtureDomain)],
+    'sphinxdocrs.directives': [Entry('entry-point-directive', FixtureDirective), Entry('directive-not-requested', FixtureDirective)],
+    'sphinxdocrs.roles': [Entry('entry-point-role', fixture_role), Entry('role-not-requested', fixture_role)],
+}
+importlib.metadata.entry_points = lambda *, group: groups[group]
+
+class FakeApp:
+    def add_source_parser(self, value): self.registered = ('parser', value)
+    def add_domain(self, value): self.registered = ('domain', value)
+    def add_directive(self, name, value): self.registered = ('directive', name, value)
+    def add_role(self, name, value): self.registered = ('role', name, value)
+",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+
+            for (name, expected_group) in [
+                ("entry-point-parser", "parser"),
+                ("entry-point-domain", "domain"),
+                ("entry-point-directive", "directive"),
+                ("entry-point-role", "role"),
+            ] {
+                let (_plugin, setup) =
+                    load_explicit_python_plugin_entrypoint(py, name).unwrap().unwrap();
+                let app = globals
+                    .get_item("FakeApp")
+                    .unwrap()
+                    .unwrap()
+                    .call0()
+                    .unwrap();
+                setup.call1((app.clone(),)).unwrap();
+                assert_eq!(
+                    app.getattr("registered")
+                        .unwrap()
+                        .get_item(0)
+                        .unwrap()
+                        .extract::<String>()
+                        .unwrap(),
+                    expected_group
+                );
+            }
+            assert!(
+                load_explicit_python_plugin_entrypoint(py, "not-requested")
+                    .unwrap()
+                    .is_none()
+            );
+            let groups_value = globals
+                .get_item("groups")
+                .unwrap()
+                .unwrap();
+            let groups = groups_value
+                .cast::<PyDict>()
+                .unwrap();
+            for (group, requested) in [
+                ("docutilsrs.parsers", "entry-point-parser"),
+                ("sphinxdocrs.domains", "entry-point-domain"),
+                ("sphinxdocrs.directives", "entry-point-directive"),
+                ("sphinxdocrs.roles", "entry-point-role"),
+            ] {
+                let entries = groups.get_item(group).unwrap().unwrap();
+                for entry in entries.try_iter().unwrap() {
+                    let entry = entry.unwrap();
+                    let name = entry.getattr("name").unwrap().extract::<String>().unwrap();
+                    let loads = entry.getattr("loads").unwrap().extract::<usize>().unwrap();
+                    assert_eq!(loads, usize::from(name == requested), "{group}: {name}");
+                }
+            }
+            py.import("importlib.metadata")
+                .unwrap()
+                .setattr(
+                    "entry_points",
+                    globals
+                        .get_item("original_entry_points")
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn explicit_extension_entry_point_supports_legacy_metadata_api() {
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(
+                c"import importlib.metadata
+original_entry_points = importlib.metadata.entry_points
+class FixtureDomain:
+    name = 'legacy-domain'
+    directives = {}
+    roles = {}
+class Entry:
+    name = 'legacy-domain'
+    loads = 0
+    def load(self):
+        self.loads += 1
+        return FixtureDomain
+entry = Entry()
+def legacy_entry_points(*, group=None):
+    if group is not None:
+        raise TypeError('group keyword unavailable')
+    return {'sphinxdocrs.domains': [entry]}
+importlib.metadata.entry_points = legacy_entry_points
+",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+            assert!(
+                load_explicit_python_plugin_entrypoint(py, "legacy-domain")
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(
+                globals
+                    .get_item("entry")
+                    .unwrap()
+                    .unwrap()
+                    .getattr("loads")
+                    .unwrap()
+                    .extract::<usize>()
+                    .unwrap(),
+                1
+            );
+            py.import("importlib.metadata")
+                .unwrap()
+                .setattr(
+                    "entry_points",
+                    globals
+                        .get_item("original_entry_points")
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap();
+        });
     }
 
     // ── is_native_builder ─────────────────────────────────────────────────────

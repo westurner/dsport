@@ -3,6 +3,9 @@
 //! Mirrors `sphinx/tests/test_environment/` (pure-algorithm subset).
 
 use sphinxdocrs::config::SphinxConfig;
+use sphinxdocrs::domains::{
+    DynamicDomain, DynamicDomainHandle, ObjectEntry, PendingXref, XrefTarget,
+};
 use sphinxdocrs::environment::{
     BuildEnvironment, CONFIG_CHANGED, CONFIG_EXTENSIONS_CHANGED, CONFIG_NEW, CONFIG_OK,
     CONFIG_UNSET, EnvProject, default_settings,
@@ -13,6 +16,70 @@ fn make_env() -> BuildEnvironment {
     let config = SphinxConfig::new_defaults();
     let project = EnvProject::new("/tmp/src", &[(".rst", "restructuredtext")]);
     BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees")
+}
+
+struct FixtureDynamicDomain {
+    state: serde_json::Value,
+    cleared: Vec<String>,
+}
+
+impl DynamicDomain for FixtureDynamicDomain {
+    fn name(&self) -> &str {
+        "fixture"
+    }
+
+    fn directive_names(&self) -> Vec<String> {
+        vec!["fixture:object".into()]
+    }
+
+    fn role_names(&self) -> Vec<String> {
+        vec!["fixture:ref".into()]
+    }
+
+    fn resolve_xref(
+        &self,
+        _env: &BuildEnvironment,
+        _fromdocname: &str,
+        _reftype: &str,
+        target: &str,
+    ) -> Option<XrefTarget> {
+        (target == "known").then(|| XrefTarget {
+            docname: "index".into(),
+            anchor: "fixture-known".into(),
+            title: "Known fixture object".into(),
+        })
+    }
+
+    fn get_objects(&self) -> Vec<ObjectEntry> {
+        vec![ObjectEntry {
+            obj_type: "object".into(),
+            name: "fixture-known".into(),
+            docname: "index".into(),
+            anchor: "fixture-known".into(),
+        }]
+    }
+
+    fn clear_doc(&mut self, docname: &str) {
+        self.cleared.push(docname.into());
+    }
+
+    fn snapshot_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "state": self.state,
+            "cleared": self.cleared,
+        })
+    }
+
+    fn restore_json(&mut self, data: &serde_json::Value) {
+        self.state = data["state"].clone();
+        self.cleared = data["cleared"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .collect();
+    }
 }
 
 // ── construction ─────────────────────────────────────────────────────────────
@@ -40,6 +107,71 @@ fn new_env_paths() {
 fn new_env_project_srcdir() {
     let env = make_env();
     assert_eq!(env.project.srcdir.to_str().unwrap(), "/tmp/src");
+}
+
+#[test]
+fn dynamic_domains_resolve_index_and_persist_only_passive_json_state() {
+    let mut env = make_env();
+    env.custom_domains.insert(
+        "fixture".into(),
+        DynamicDomainHandle::new(Box::new(FixtureDynamicDomain {
+            state: serde_json::json!({"generation": 2}),
+            cleared: Vec::new(),
+        })),
+    );
+    env.custom_domain_data
+        .insert("untrusted-cache-key".into(), serde_json::json!({"active": true}));
+    env.pending_xrefs.insert(
+        "index".into(),
+        vec![PendingXref {
+            domain: "fixture".into(),
+            reftype: "ref".into(),
+            target: "known".into(),
+            program: None,
+            explicit_title: None,
+            line: 1,
+            shorten: false,
+        }],
+    );
+
+    let resolved = env.resolve_references("index");
+    assert!(matches!(
+        resolved.as_slice(),
+        [sphinxdocrs::domains::XrefResolution::Resolved { target, .. }]
+            if target.anchor == "fixture-known"
+    ));
+    assert!(
+        env.domain_objects()
+            .iter()
+            .any(|(domain, object)| domain == "fixture" && object.name == "fixture-known")
+    );
+
+    let persisted = env.to_persisted();
+    assert_eq!(
+        persisted.custom_domain_data["fixture"]["state"]["generation"],
+        2
+    );
+    assert!(persisted.custom_domain_data.contains_key("untrusted-cache-key"));
+
+    let mut fresh = make_env();
+    fresh.custom_domains.insert(
+        "fixture".into(),
+        DynamicDomainHandle::new(Box::new(FixtureDynamicDomain {
+            state: serde_json::Value::Null,
+            cleared: Vec::new(),
+        })),
+    );
+    fresh.apply_persisted(persisted);
+    assert_eq!(
+        fresh.custom_domains["fixture"].snapshot_json()["state"]["generation"],
+        2
+    );
+    assert!(!fresh.custom_domains.contains_key("untrusted-cache-key"));
+    fresh.remove_doc("index");
+    assert_eq!(
+        fresh.custom_domains["fixture"].snapshot_json()["cleared"],
+        serde_json::json!(["index"])
+    );
 }
 
 // ── default settings ──────────────────────────────────────────────────────────

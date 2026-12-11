@@ -9,7 +9,8 @@
 //!
 //! | upstream | Rust target | notes |
 //! | --- | --- | --- |
-//! | `sphinx.domains.Domain` (shape) | [`Domain`] trait | documents the contract; `BuildEnvironment` holds concrete fields rather than a `dyn Domain` registry |
+//! | `sphinx.domains.Domain` | [`DynamicDomain`] trait | runtime dispatch for extension domains alongside typed built-ins |
+//! | Python domain classes | [`python_adapter::PythonDomainAdapter`] | adapts explicitly loaded domains and passive JSON state |
 //! | `sphinx.domains.c.CDomain` | [`c_domain::CDomain`] | **H3f** — native C declaration/parameter registry, attributes, and xref resolution (active port) |
 //! | `sphinx.domains.cpp.CPPDomain` | [`cpp_domain::CPPDomain`] | **H3f** — native C++ declaration/overload/template/namespace registry and xref resolution (active port) |
 //! | `sphinx.domains.javascript.JavaScriptDomain` | [`js_domain::JsDomain`] | **H3e** — `js:function`/`class`/`method`/`data`/`module` |
@@ -43,6 +44,7 @@ pub(crate) use signature::{
 
 pub mod scan;
 
+pub mod python_adapter;
 pub mod c_domain;
 pub mod cpp_domain;
 pub(crate) use cpp_domain::cpp_template_parameter_names;
@@ -63,6 +65,8 @@ pub use std_domain::StdDomain;
 use serde::{Deserialize, Serialize};
 
 use crate::environment::BuildEnvironment;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 // ── (de)serialization helper for tuple-keyed maps (H8b) ──────────────────
 
@@ -245,9 +249,8 @@ pub struct IndexEntry {
 /// Shape shared by all domains (see the Tier H3 design note in
 /// `docs/sphinxdocrs-port-plan.md`).
 ///
-/// This trait documents the contract for domains; it is not used for `dyn`
-/// dispatch today. [`BuildEnvironment`] holds concrete domain fields, the
-/// same way upstream's `env.domains` maps names to concrete implementations.
+/// This trait documents the contract shared by built-in domain implementations.
+/// Extension domains use [`DynamicDomain`] for object-safe runtime dispatch.
 pub trait Domain {
     /// The domain's registration name (`"std"`, `"rst"`, `"py"`, ...).
     fn name(&self) -> &'static str;
@@ -269,6 +272,89 @@ pub trait Domain {
     /// Forget everything registered for `docname` (called before a
     /// document is re-read, mirroring `Domain.clear_doc`).
     fn clear_doc(&mut self, docname: &str);
+}
+
+/// Object-safe contract for extension-registered domains.
+pub trait DynamicDomain {
+    /// The domain's Sphinx registration name.
+    fn name(&self) -> &str;
+    /// Directive names owned by this domain.
+    fn directive_names(&self) -> Vec<String>;
+    /// Role names owned by this domain.
+    fn role_names(&self) -> Vec<String>;
+    /// Resolve one domain cross-reference.
+    fn resolve_xref(
+        &self,
+        env: &BuildEnvironment,
+        fromdocname: &str,
+        reftype: &str,
+        target: &str,
+    ) -> Option<XrefTarget>;
+    /// Return the objects available to search and index builders.
+    fn get_objects(&self) -> Vec<ObjectEntry>;
+    /// Forget objects contributed by `docname`.
+    fn clear_doc(&mut self, docname: &str);
+    /// Return passive JSON state suitable for `environment.json`.
+    fn snapshot_json(&self) -> serde_json::Value;
+    /// Restore passive JSON state after the active extension registered.
+    fn restore_json(&mut self, data: &serde_json::Value);
+}
+
+/// Shared handle to a dynamically registered domain.
+#[derive(Clone)]
+pub struct DynamicDomainHandle(Rc<RefCell<Box<dyn DynamicDomain>>>);
+
+impl DynamicDomainHandle {
+    /// Wrap one dynamic domain implementation.
+    pub fn new(domain: Box<dyn DynamicDomain>) -> Self {
+        Self(Rc::new(RefCell::new(domain)))
+    }
+
+    /// The registered domain name.
+    pub fn name(&self) -> String {
+        self.0.borrow().name().to_owned()
+    }
+
+    /// Resolve one domain cross-reference.
+    pub fn resolve_xref(
+        &self,
+        env: &BuildEnvironment,
+        fromdocname: &str,
+        reftype: &str,
+        target: &str,
+    ) -> Option<XrefTarget> {
+        self.0
+            .borrow()
+            .resolve_xref(env, fromdocname, reftype, target)
+    }
+
+    /// Return objects contributed by this domain.
+    pub fn get_objects(&self) -> Vec<ObjectEntry> {
+        self.0.borrow().get_objects()
+    }
+
+    /// Clear objects from one document.
+    pub fn clear_doc(&self, docname: &str) {
+        self.0.borrow_mut().clear_doc(docname);
+    }
+
+    /// Snapshot extension state as passive JSON.
+    pub fn snapshot_json(&self) -> serde_json::Value {
+        self.0.borrow().snapshot_json()
+    }
+
+    /// Restore extension state from passive JSON.
+    pub fn restore_json(&self, data: &serde_json::Value) {
+        self.0.borrow_mut().restore_json(data);
+    }
+}
+
+impl std::fmt::Debug for DynamicDomainHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("DynamicDomainHandle")
+            .field(&self.name())
+            .finish()
+    }
 }
 
 // ── docname_join ──────────────────────────────────────────────────────────────

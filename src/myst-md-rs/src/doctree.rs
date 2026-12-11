@@ -594,7 +594,7 @@ fn parse_to_doctree_inner(
                     role_line,
                     source_path,
                     registered_roles,
-                    options.raw_enabled,
+                    options,
                 );
                 for id in start..tree.nodes_len() {
                     tree.set_line(id, role_line);
@@ -646,7 +646,7 @@ fn parse_to_doctree_inner(
                         line,
                         source_path,
                         registered_roles,
-                        options.raw_enabled,
+                        options,
                     );
                     pending_role = Some((name.to_owned(), line));
                 } else {
@@ -659,7 +659,7 @@ fn parse_to_doctree_inner(
                         line,
                         source_path,
                         registered_roles,
-                        options.raw_enabled,
+                        options,
                     );
                 }
             }
@@ -675,7 +675,7 @@ fn parse_to_doctree_inner(
                         role_line,
                         source_path,
                         registered_roles,
-                        options.raw_enabled,
+                        options,
                     );
                 } else {
                     let id = tree.append(parent, NodeKind::Literal);
@@ -709,7 +709,7 @@ fn parse_to_doctree_inner(
                 line,
                 source_path,
                 registered_roles,
-                options.raw_enabled,
+                options,
             ),
             Event::Html(html) | Event::InlineHtml(html) => {
                 let parent = current_parent(&frames, &sections, root);
@@ -792,7 +792,7 @@ fn parse_to_doctree_inner(
             role_line,
             source_path,
             registered_roles,
-            options.raw_enabled,
+            options,
         );
         for id in start..tree.nodes_len() {
             tree.set_line(id, role_line);
@@ -1292,19 +1292,32 @@ fn end_tag(
                         ),
                     );
                 }
-                CodeKind::Directive { name, .. } if !known_directive(&name) => {
+                CodeKind::Directive { name, argument } if !known_directive(&name) => {
                     let line = tree.node(id).line.unwrap_or(1);
-                    tree.append(
-                        id,
-                        NodeKind::Text(format!(
-                            "Unknown directive type: '{name}' [myst.directive_unknown]"
-                        )),
-                    );
-                    if !body.is_empty() {
-                        let paragraph = tree.append(id, NodeKind::Paragraph);
-                        tree.append(paragraph, NodeKind::Text(body));
+                    if let Some(plugin_tree) =
+                        parse_registered_directive(&name, &argument, &body, source_path, options)
+                    {
+                        tree.set_kind(
+                            id,
+                            NodeKind::Container {
+                                classes: "myst-extension".into(),
+                            },
+                        );
+                        tree.set_line(id, line);
+                        append_tree_children(&plugin_tree, plugin_tree.root(), tree, id);
+                    } else {
+                        tree.append(
+                            id,
+                            NodeKind::Text(format!(
+                                "Unknown directive type: '{name}' [myst.directive_unknown]"
+                            )),
+                        );
+                        if !body.is_empty() {
+                            let paragraph = tree.append(id, NodeKind::Paragraph);
+                            tree.append(paragraph, NodeKind::Text(body));
+                        }
+                        tree.set_line(id, line);
                     }
-                    tree.set_line(id, line);
                 }
                 CodeKind::Directive { name, argument } => {
                     let body_lines = body.lines().collect::<Vec<_>>();
@@ -1415,7 +1428,7 @@ fn end_tag(
                                 line,
                                 source_path,
                                 registered_roles,
-                                options.raw_enabled,
+                                options,
                             );
                         }
                     } else if !parse_failed
@@ -1532,7 +1545,7 @@ fn end_tag(
                                         ""
                                     },
                                     registered_roles,
-                                    options.raw_enabled,
+                                    options,
                                 );
                             }
                         }
@@ -1609,7 +1622,7 @@ fn append_text(
     line: u32,
     source_path: &str,
     registered_roles: &[String],
-    raw_enabled: bool,
+    options: &DoctreeOptions,
 ) {
     if let Some(Frame::Code { body, .. }) = frames.last_mut() {
         body.push_str(text);
@@ -1631,7 +1644,7 @@ fn append_text(
         line,
         source_path,
         registered_roles,
-        raw_enabled,
+        options,
     );
 }
 
@@ -1642,7 +1655,7 @@ fn append_inline_text(
     line: u32,
     source_path: &str,
     registered_roles: &[String],
-    raw_enabled: bool,
+    options: &DoctreeOptions,
 ) {
     for piece in role::split_text(text) {
         match piece {
@@ -1660,7 +1673,7 @@ fn append_inline_text(
                     line,
                     source_path,
                     registered_roles,
-                    raw_enabled,
+                    options,
                 );
             }
             role::Piece::InlineMath(content) => {
@@ -1684,9 +1697,9 @@ fn append_role(
     line: u32,
     source_path: &str,
     registered_roles: &[String],
-    raw_enabled: bool,
+    options: &DoctreeOptions,
 ) {
-    if name == "raw" && !raw_enabled {
+    if name == "raw" && !options.raw_enabled {
         let prob = tree.append(
             parent,
             NodeKind::Problematic {
@@ -1701,6 +1714,43 @@ fn append_role(
             line,
             "raw (and derived) roles disabled".to_string(),
         );
+        return;
+    }
+    let parser_options = options.parser_options();
+    if let Some(result) =
+        docutilsrs::plugins::invoke_python_role(name, content, &parser_options)
+    {
+        for replacement in result.nodes {
+            if !options.raw_enabled && matches!(&replacement.kind, NodeKind::Raw { .. }) {
+                append_include_warning(
+                    tree,
+                    parent,
+                    line,
+                    "raw (and derived) roles disabled".into(),
+                );
+                continue;
+            }
+            let node = tree.append(parent, replacement.kind);
+            tree.append(node, NodeKind::Text(replacement.text));
+        }
+        for message in result.messages {
+            append_include_warning(tree, parent, line, message);
+        }
+        return;
+    }
+    if let Some(kind) =
+        docutilsrs::plugins::invoke_native_role(name, name, content, &parser_options)
+    {
+        if !options.raw_enabled && matches!(&kind, NodeKind::Raw { .. }) {
+            append_include_warning(
+                tree,
+                parent,
+                line,
+                "raw (and derived) roles disabled".into(),
+            );
+            return;
+        }
+        tree.append(parent, kind);
         return;
     }
     let id = tree.append(
@@ -1722,6 +1772,63 @@ fn append_role(
             line,
             format!("Unknown interpreted text role {name:?}{source_context}. [myst.role_unknown]"),
         );
+    }
+}
+
+fn parse_registered_directive(
+    name: &str,
+    argument: &str,
+    body: &str,
+    source_path: &str,
+    options: &DoctreeOptions,
+) -> Option<Doctree> {
+    if !docutilsrs::plugins::has_native_directive(name)
+        && !docutilsrs::plugins::has_plugin(name)
+    {
+        return None;
+    }
+
+    let mut rst = format!(".. {name}:: {argument}\n");
+    if !body.is_empty() {
+        rst.push('\n');
+        for line in body.lines() {
+            rst.push_str("   ");
+            rst.push_str(line);
+            rst.push('\n');
+        }
+    }
+    Some(docutilsrs::parse_rst_with_security_options(
+        &rst,
+        source_path,
+        docutilsrs::TitlePromotion::Preserve,
+        true,
+        options.sphinx_eval_rst,
+        &options.parser_options(),
+    ))
+}
+
+fn append_tree_children(
+    source: &Doctree,
+    source_parent: NodeId,
+    target: &mut Doctree,
+    target_parent: NodeId,
+) {
+    fn append_node(source: &Doctree, source_id: NodeId, target: &mut Doctree, parent: NodeId) {
+        let source_node = source.node(source_id);
+        let kind = source_node.kind.clone();
+        let line = source_node.line;
+        let children = source_node.children.clone();
+        let target_node = target.append(parent, kind);
+        if let Some(line) = line {
+            target.set_line(target_node, line);
+        }
+        for child in children {
+            append_node(source, child, target, target_node);
+        }
+    }
+
+    for child in source.node(source_parent).children.clone() {
+        append_node(source, child, target, target_parent);
     }
 }
 

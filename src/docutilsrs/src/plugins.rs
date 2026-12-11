@@ -13,12 +13,238 @@
 #![allow(clippy::type_complexity)]
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, OnceLock};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
 use crate::doctree::{Doctree, NodeAttributeValue, NodeId, NodeKind};
+
+/// A parsed source document and the files it included while parsing.
+#[derive(Debug)]
+pub struct ParsedSource {
+    /// The resulting native document tree.
+    pub tree: Doctree,
+    /// Files included or read during parsing.
+    pub included_files: Vec<PathBuf>,
+}
+
+/// Native parser extension point shared by `docutilsrs` and Sphinx.
+pub trait NativeSourceParser: Send + Sync {
+    /// Stable parser name, used by extension diagnostics.
+    fn name(&self) -> &str;
+    /// Source suffix mappings understood by this parser.
+    fn supported_filetypes(&self) -> &[&str];
+    /// File suffixes that may be used for automatic parser discovery.
+    fn suffixes(&self) -> &[&str];
+    /// Parse in-memory source using the caller's centralized safety options.
+    fn parse(
+        &self,
+        source: &str,
+        source_path: &str,
+        parser_options: &crate::ParserOptions,
+    ) -> Result<ParsedSource, String>;
+}
+
+#[derive(Default)]
+struct NativeParserRegistry {
+    filetypes: HashMap<String, Arc<dyn NativeSourceParser>>,
+    suffixes: HashMap<String, String>,
+}
+
+fn native_parser_registry() -> &'static RwLock<NativeParserRegistry> {
+    static REGISTRY: OnceLock<RwLock<NativeParserRegistry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| RwLock::new(NativeParserRegistry::default()))
+}
+
+fn python_parser_registry() -> &'static Mutex<HashMap<String, Py<PyAny>>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<String, Py<PyAny>>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Register a native source parser for its declared file types and suffixes.
+///
+/// Registering a second parser for an existing file type is an error unless
+/// it has the same stable parser name, in which case the registration is
+/// refreshed. Parser callbacks run after the registry lock has been released.
+pub fn register_native_parser(parser: Box<dyn NativeSourceParser>) -> Result<(), String> {
+    let name = parser.name().to_owned();
+    let filetypes = parser
+        .supported_filetypes()
+        .iter()
+        .map(|filetype| (*filetype).to_owned())
+        .collect::<Vec<_>>();
+    let suffixes = parser
+        .suffixes()
+        .iter()
+        .map(|suffix| (*suffix).to_owned())
+        .collect::<Vec<_>>();
+    if filetypes.is_empty() {
+        return Err(format!("native parser {name:?} supports no file types"));
+    }
+    if suffixes
+        .iter()
+        .any(|suffix| !suffix.starts_with('.') || suffix.len() < 2)
+    {
+        return Err(format!(
+            "native parser {name:?} declares an invalid file suffix"
+        ));
+    }
+
+    let parser: Arc<dyn NativeSourceParser> = Arc::from(parser);
+    let mut registry = native_parser_registry()
+        .write()
+        .map_err(|_| "native parser registry lock is poisoned".to_owned())?;
+    for filetype in &filetypes {
+        if let Some(existing) = registry.filetypes.get(filetype)
+            && existing.name() != name
+        {
+            return Err(format!(
+                "native parser for file type {filetype:?} is already registered as {:?}",
+                existing.name()
+            ));
+        }
+    }
+    for filetype in &filetypes {
+        registry
+            .filetypes
+            .insert(filetype.clone(), Arc::clone(&parser));
+    }
+    for suffix in suffixes {
+        registry.suffixes.insert(suffix, filetypes[0].clone());
+    }
+    Ok(())
+}
+
+/// Return whether a native parser is registered for `filetype`.
+pub fn has_native_parser(filetype: &str) -> bool {
+    native_parser_registry()
+        .read()
+        .map(|registry| registry.filetypes.contains_key(filetype))
+        .unwrap_or(false)
+}
+
+/// Invoke the parser registered for `filetype`.
+///
+/// `Ok(None)` means no parser is registered. Parse and lock errors are
+/// returned explicitly rather than being converted into a fallback parse.
+pub fn invoke_native_parser(
+    filetype: &str,
+    source: &str,
+    source_path: &str,
+    options: &crate::ParserOptions,
+) -> Result<Option<ParsedSource>, String> {
+    let parser = native_parser_registry()
+        .read()
+        .map_err(|_| "native parser registry lock is poisoned".to_owned())?
+        .filetypes
+        .get(filetype)
+        .cloned();
+    parser
+        .map(|parser| parser.parse(source, source_path, options))
+        .transpose()
+}
+
+/// Find the registered file type for a source suffix such as `.ipynb`.
+pub fn discover_parser_for_suffix(suffix: &str) -> Option<String> {
+    native_parser_registry()
+        .read()
+        .ok()?
+        .suffixes
+        .get(suffix)
+        .cloned()
+}
+
+/// Register a Python parser class for an explicitly opted-in file type.
+pub fn register_python_source_parser(
+    filetype: &str,
+    parser_class: Py<PyAny>,
+) -> Result<(), String> {
+    if filetype.trim().is_empty() {
+        return Err("Python source parser file type must not be empty".into());
+    }
+    python_parser_registry()
+        .lock()
+        .map_err(|_| "Python parser registry lock is poisoned".to_owned())?
+        .insert(filetype.to_owned(), parser_class);
+    Ok(())
+}
+
+/// Invoke the explicitly registered Python parser for `filetype`.
+///
+/// Python receives the same parser safety settings as native parsers. When a
+/// source root is configured, Python file insertion is disabled because
+/// upstream docutils cannot enforce the Rust root-confinement callback.
+pub fn invoke_python_source_parser(
+    filetype: &str,
+    source: &str,
+    source_path: &str,
+    options: &crate::ParserOptions,
+) -> Result<Option<ParsedSource>, String> {
+    Python::attach(|py| -> Result<Option<ParsedSource>, String> {
+        let parser_class = python_parser_registry()
+            .lock()
+            .map_err(|_| "Python parser registry lock is poisoned".to_owned())?
+            .get(filetype)
+            .map(|parser| parser.clone_ref(py));
+        let Some(parser_class) = parser_class else {
+            return Ok(None);
+        };
+        let parser = parser_class
+            .bind(py)
+            .call0()
+            .map_err(|error| error.to_string())?;
+        let frontend = py
+            .import("docutils.frontend")
+            .map_err(|error| error.to_string())?;
+        let settings = frontend
+            .call_method1("get_default_settings", (&parser,))
+            .map_err(|error| error.to_string())?;
+        settings
+            .setattr(
+                "file_insertion_enabled",
+                options.file_insertion_enabled && options.source_root.is_none(),
+            )
+            .map_err(|error| error.to_string())?;
+        settings
+            .setattr("raw_enabled", options.raw_enabled)
+            .map_err(|error| error.to_string())?;
+        let root_prefix = options
+            .root_prefix
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned());
+        settings
+            .setattr("root_prefix", root_prefix)
+            .map_err(|error| error.to_string())?;
+        let kwargs = PyDict::new(py);
+        kwargs
+            .set_item("settings", settings)
+            .map_err(|error| error.to_string())?;
+        let document = py
+            .import("docutils.utils")
+            .and_then(|utils| {
+                utils.call_method("new_document", (source_path,), Some(&kwargs))
+            })
+            .map_err(|error| error.to_string())?;
+        parser
+            .call_method1("parse", (source, &document))
+            .map_err(|error| error.to_string())?;
+
+        let mut blocks = Vec::new();
+        for node in python_children(&document) {
+            if let Some(block) = python_node_to_block(node.bind(py)) {
+                blocks.push(block);
+            }
+        }
+        let blocks = enforce_raw_policy(blocks, options.raw_enabled);
+        let tree = crate::parser::lower_plugin_blocks(blocks, source_path, options);
+        Ok(Some(ParsedSource {
+            tree,
+            included_files: Vec::new(),
+        }))
+    })
+}
 
 fn registry() -> &'static Mutex<HashMap<String, Py<PyAny>>> {
     static R: OnceLock<Mutex<HashMap<String, Py<PyAny>>>> = OnceLock::new();
@@ -30,10 +256,14 @@ fn transform_registry() -> &'static Mutex<Vec<(String, Py<PyAny>)>> {
     R.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-pub type NativeDirectiveHandler =
-    Box<dyn Fn(&str, &[&str]) -> Option<Vec<crate::parser::Block>> + Send + Sync>;
+pub type NativeDirectiveHandler = Arc<
+    dyn Fn(&str, &[&str], &crate::ParserOptions, &std::path::Path, usize) -> Option<Vec<crate::parser::Block>>
+        + Send
+        + Sync,
+>;
 
-pub type NativeRoleHandler = Box<dyn Fn(&str, &str) -> Option<NodeKind> + Send + Sync>;
+pub type NativeRoleHandler =
+    Box<dyn Fn(&str, &str, &crate::ParserOptions) -> Option<NodeKind> + Send + Sync>;
 
 fn native_directives() -> &'static Mutex<HashMap<String, NativeDirectiveHandler>> {
     static R: OnceLock<Mutex<HashMap<String, NativeDirectiveHandler>>> = OnceLock::new();
@@ -48,10 +278,19 @@ fn native_roles() -> &'static Mutex<HashMap<String, NativeRoleHandler>> {
 /// Register a native Rust directive handler for `name`.
 pub fn register_native_directive<F>(name: &str, handler: F)
 where
-    F: Fn(&str, &[&str]) -> Option<Vec<crate::parser::Block>> + Send + Sync + 'static,
+    F: Fn(
+            &str,
+            &[&str],
+            &crate::ParserOptions,
+            &std::path::Path,
+            usize,
+        ) -> Option<Vec<crate::parser::Block>>
+        + Send
+        + Sync
+        + 'static,
 {
     if let Ok(mut map) = native_directives().lock() {
-        map.insert(name.to_string(), Box::new(handler));
+        map.insert(name.to_string(), Arc::new(handler));
     }
 }
 
@@ -60,19 +299,98 @@ pub fn invoke_native_directive(
     name: &str,
     args: &str,
     content: &[&str],
+    options: &crate::ParserOptions,
+    base_dir: &std::path::Path,
+    include_depth: usize,
 ) -> Option<Vec<crate::parser::Block>> {
-    if let Ok(map) = native_directives().lock() {
-        if let Some(handler) = map.get(name) {
-            return handler(args, content);
-        }
+    if is_security_sensitive_directive(name) {
+        return None;
     }
-    None
+    let handler = native_directives().lock().ok()?.get(name)?.clone();
+    let blocks = handler(args, content, options, base_dir, include_depth)?;
+    Some(enforce_raw_policy(blocks, options.raw_enabled))
+}
+
+/// Return whether a native directive handler is registered for `name`.
+pub fn has_native_directive(name: &str) -> bool {
+    native_directives()
+        .lock()
+        .map(|registry| registry.contains_key(name))
+        .unwrap_or(false)
+}
+
+fn is_security_sensitive_directive(name: &str) -> bool {
+    matches!(
+        name.rsplit(':').next().unwrap_or(name),
+        "include" | "literalinclude" | "raw" | "csv-table"
+    )
+}
+
+fn enforce_raw_policy(
+    blocks: Vec<crate::parser::Block>,
+    raw_enabled: bool,
+) -> Vec<crate::parser::Block> {
+    use crate::parser::Block;
+
+    fn filter(blocks: Vec<Block>) -> Vec<Block> {
+        blocks
+            .into_iter()
+            .map(|mut block| {
+                match &mut block {
+                    Block::Raw { .. } => {
+                        block = Block::Warning {
+                            line: 0,
+                            message: "raw content is disabled".into(),
+                        };
+                    }
+                    Block::BulletList { items, .. }
+                    | Block::EnumeratedList { items, .. } => {
+                        for item in items {
+                            *item = filter(std::mem::take(item));
+                        }
+                    }
+                    Block::DefinitionList { items } => {
+                        for item in items {
+                            item.definition = filter(std::mem::take(&mut item.definition));
+                        }
+                    }
+                    Block::FieldList { items } => {
+                        for item in items {
+                            item.body = filter(std::mem::take(&mut item.body));
+                        }
+                    }
+                    Block::BlockQuote(children)
+                    | Block::Section { children, .. }
+                    | Block::Admonition { children, .. }
+                    | Block::Container { children, .. }
+                    | Block::GenericAdmonition { children, .. }
+                    | Block::Epigraph { children, .. }
+                    | Block::ObjectDescription { children, .. }
+                    | Block::VersionModified { children, .. }
+                    | Block::PluginResult(children)
+                    | Block::Extension { children, .. } => {
+                        *children = filter(std::mem::take(children));
+                    }
+                    Block::Figure { legend, .. } => {
+                        *legend = filter(std::mem::take(legend));
+                    }
+                    Block::Footnote { body, .. } | Block::Citation { body, .. } => {
+                        *body = filter(std::mem::take(body));
+                    }
+                    _ => {}
+                }
+                block
+            })
+            .collect()
+    }
+
+    if raw_enabled { blocks } else { filter(blocks) }
 }
 
 /// Register a native Rust role handler for `name`.
 pub fn register_native_role<F>(name: &str, handler: F)
 where
-    F: Fn(&str, &str) -> Option<NodeKind> + Send + Sync + 'static,
+    F: Fn(&str, &str, &crate::ParserOptions) -> Option<NodeKind> + Send + Sync + 'static,
 {
     if let Ok(mut map) = native_roles().lock() {
         map.insert(name.to_string(), Box::new(handler));
@@ -80,10 +398,15 @@ where
 }
 
 /// Invoke a registered native role handler for `name`.
-pub fn invoke_native_role(name: &str, role_name: &str, content: &str) -> Option<NodeKind> {
+pub fn invoke_native_role(
+    name: &str,
+    role_name: &str,
+    content: &str,
+    options: &crate::ParserOptions,
+) -> Option<NodeKind> {
     if let Ok(map) = native_roles().lock() {
         if let Some(handler) = map.get(name) {
-            return handler(role_name, content);
+            return handler(role_name, content, options);
         }
     }
     None
@@ -188,8 +511,20 @@ pub fn invoke_python_directive(
     args: &str,
     content: &[String],
     source_line: usize,
+    parser_options: &crate::ParserOptions,
+    base_dir: &std::path::Path,
+    include_depth: usize,
 ) -> Option<Vec<crate::parser::Block>> {
     Python::try_attach(|py| -> Option<Vec<crate::parser::Block>> {
+        if is_security_sensitive_directive(name) {
+            return None;
+        }
+        if include_depth >= 16 {
+            return Some(vec![crate::parser::Block::Warning {
+                line: source_line as u32,
+                message: "extension directive nesting depth limit exceeded".into(),
+            }]);
+        }
         let callable = {
             let guard = registry().lock().ok()?;
             guard.get(name)?.clone_ref(py)
@@ -197,7 +532,12 @@ pub fn invoke_python_directive(
         let body = content.join("\n");
         if let Ok(result) = callable.bind(py).call1((args, body.as_str())) {
             if let Ok(rst) = result.extract::<String>() {
-                return Some(parse_plugin_rst(&rst));
+                return Some(parse_plugin_rst(
+                    &rst,
+                    parser_options,
+                    base_dir,
+                    include_depth.saturating_add(1),
+                ));
             }
         }
 
@@ -229,15 +569,62 @@ pub fn invoke_python_directive(
             args.split_whitespace().map(str::to_owned).collect()
         };
         let content_list = PyList::new(py, &body_lines).ok()?;
-        let state_machine = py
-            .eval(
-                c"type('DocutilsRsStateMachine', (), {'reporter': None, 'get_source_and_line': lambda self, lineno=None: (self.source, self.line), 'nested_parse': lambda self, content, offset, node: (lambda document: (__import__('docutils.parsers.rst', fromlist=['Parser']).Parser().parse('\\n'.join(content), document), node.extend(document.children))[1])(__import__('docutils.utils', fromlist=['new_document']).new_document(self.source, settings=__import__('docutils.frontend', fromlist=['get_default_settings']).get_default_settings(__import__('docutils.parsers.rst', fromlist=['Parser']).Parser)))})()",
-                None,
-                None,
+        let state_machine_globals = PyDict::new(py);
+        state_machine_globals
+            .set_item(
+                "_file_insertion_enabled",
+                parser_options.file_insertion_enabled,
             )
             .ok()?;
-        state_machine.setattr("source", format!("<{name}>")).ok()?;
-        state_machine.setattr("line", source_line).ok()?;
+        state_machine_globals
+            .set_item("_raw_enabled", parser_options.raw_enabled)
+            .ok()?;
+        state_machine_globals
+            .set_item(
+                "_root_prefix",
+                parser_options
+                    .root_prefix
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
+            )
+            .ok()?;
+        state_machine_globals
+            .set_item("_source_root_set", parser_options.source_root.is_some())
+            .ok()?;
+        py.run(
+            c"from docutils.frontend import get_default_settings
+from docutils.parsers.rst import Parser
+from docutils.utils import new_document
+
+class DocutilsRsStateMachine:
+    reporter = None
+    def __init__(self, source, line):
+        self.source = source
+        self.line = line
+    def get_source_and_line(self, lineno=None):
+        return self.source, self.line
+    def nested_parse(self, content, offset, node):
+        parser = Parser()
+        settings = get_default_settings(parser)
+        settings.file_insertion_enabled = _file_insertion_enabled and not _source_root_set
+        settings.raw_enabled = _raw_enabled
+        settings.root_prefix = _root_prefix
+        document = new_document(self.source, settings=settings)
+        parser.parse('\\n'.join(content), document)
+        node.extend(document.children)
+",
+            Some(&state_machine_globals),
+            Some(&state_machine_globals),
+        )
+        .ok()?;
+        let state_machine = state_machine_globals
+            .get_item("DocutilsRsStateMachine")
+            .ok()??
+            .call1((
+                base_dir.join(format!("<{name}>")).to_string_lossy().as_ref(),
+                source_line,
+            ))
+            .ok()?;
         let instance = callable
             .bind(py)
             .call1((
@@ -260,13 +647,18 @@ pub fn invoke_python_directive(
                 blocks.push(block);
             }
         }
-        Some(blocks)
+        Some(enforce_raw_policy(blocks, parser_options.raw_enabled))
     })?
 }
 
-fn parse_plugin_rst(rst: &str) -> Vec<crate::parser::Block> {
+fn parse_plugin_rst(
+    rst: &str,
+    options: &crate::ParserOptions,
+    base_dir: &std::path::Path,
+    include_depth: usize,
+) -> Vec<crate::parser::Block> {
     let lines: Vec<&str> = rst.lines().collect();
-    crate::parser::parse_plugin_blocks(&lines)
+    crate::parser::parse_plugin_blocks(&lines, options, base_dir, include_depth)
 }
 
 fn python_node_attributes(node: &Bound<'_, PyAny>) -> BTreeMap<String, NodeAttributeValue> {
@@ -590,7 +982,11 @@ fn role_registry() -> &'static Mutex<HashMap<String, Py<PyAny>>> {
 }
 
 /// Invoke a registered Python role and return replacement inline text.
-pub fn invoke_python_role(name: &str, content: &str) -> Option<PythonRoleResult> {
+pub fn invoke_python_role(
+    name: &str,
+    content: &str,
+    options: &crate::ParserOptions,
+) -> Option<PythonRoleResult> {
     Python::try_attach(|py| -> Option<PythonRoleResult> {
         let callable = {
             let guard = role_registry().lock().ok()?;
@@ -602,6 +998,31 @@ pub fn invoke_python_role(name: &str, content: &str) -> Option<PythonRoleResult>
                 return Some(result);
             }
         }
+        let role_options = PyDict::new(py);
+        role_options
+            .set_item("file_insertion_enabled", options.file_insertion_enabled)
+            .ok()?;
+        role_options.set_item("raw_enabled", options.raw_enabled).ok()?;
+        role_options
+            .set_item(
+                "root_prefix",
+                options
+                    .root_prefix
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
+            )
+            .ok()?;
+        role_options
+            .set_item("source_root", options.source_root.as_ref().map(|path| {
+                path.to_string_lossy().into_owned()
+            }))
+            .ok()?;
+        role_options
+            .set_item(
+                "include_outside_srcroot_patterns",
+                &options.include_outside_srcroot_patterns,
+            )
+            .ok()?;
         let result = callable.bind(py).call(
             (
                 name,
@@ -609,7 +1030,7 @@ pub fn invoke_python_role(name: &str, content: &str) -> Option<PythonRoleResult>
                 content,
                 0,
                 py.None(),
-                None::<Py<PyAny>>,
+                role_options,
                 Vec::<String>::new(),
             ),
             None,
@@ -922,6 +1343,7 @@ p += nodes.emphasis(text='inside')
                     assert!(matches!(children[1], InlineBlock::Emphasis(ref nested)
                         if matches!(nested.as_slice(), [InlineBlock::Text(text)] if text == "inside")));
                 }
+
                 _ => panic!("expected rich paragraph"),
             }
         });
@@ -1007,5 +1429,508 @@ e.children.append(Bogus())
                 _ => panic!("expected emphasis"),
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod native_source_parser_tests {
+    use super::{NativeSourceParser, ParsedSource, has_native_parser, invoke_native_parser};
+    use crate::ParserOptions;
+    use crate::doctree::Doctree;
+    use pyo3::prelude::*;
+    use pyo3::types::PyDict;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    struct FixtureParser {
+        name: &'static str,
+        filetypes: &'static [&'static str],
+        suffixes: &'static [&'static str],
+        fail: bool,
+    }
+
+    impl NativeSourceParser for FixtureParser {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn supported_filetypes(&self) -> &[&str] {
+            self.filetypes
+        }
+
+        fn suffixes(&self) -> &[&str] {
+            self.suffixes
+        }
+
+        fn parse(
+            &self,
+            source: &str,
+            source_path: &str,
+            options: &ParserOptions,
+        ) -> Result<ParsedSource, String> {
+            if self.fail {
+                return Err("fixture parser failure".into());
+            }
+            assert!(!source.is_empty());
+            assert!(options.raw_enabled);
+            Ok(ParsedSource {
+                tree: Doctree::new_document(source_path),
+                included_files: vec![PathBuf::from("included.txt")],
+            })
+        }
+    }
+
+    #[test]
+    fn native_parser_registration_validation_dispatch_and_errors() {
+        assert!(
+            super::register_native_parser(Box::new(FixtureParser {
+                name: "empty",
+                filetypes: &[],
+                suffixes: &[],
+                fail: false,
+            }))
+            .is_err()
+        );
+        assert!(
+            super::register_native_parser(Box::new(FixtureParser {
+                name: "bad-suffix",
+                filetypes: &["bad-suffix"],
+                suffixes: &["ipynb"],
+                fail: false,
+            }))
+            .is_err()
+        );
+
+        let parser = || {
+            Box::new(FixtureParser {
+                name: "fixture-native",
+                filetypes: &["fixture-native"],
+                suffixes: &[".fixture-native"],
+                fail: false,
+            }) as Box<dyn NativeSourceParser>
+        };
+        super::register_native_parser(parser()).unwrap();
+        super::register_native_parser(parser()).unwrap();
+
+        assert!(has_native_parser("fixture-native"));
+        assert!(!has_native_parser("missing-fixture"));
+        assert_eq!(
+            super::discover_parser_for_suffix(".fixture-native").as_deref(),
+            Some("fixture-native")
+        );
+        assert_eq!(
+            super::discover_parser_for_suffix(".missing-fixture"),
+            None
+        );
+
+        let options = ParserOptions::default();
+        let parsed = invoke_native_parser(
+            "fixture-native",
+            "source",
+            "example.fixture-native",
+            &options,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            &parsed.tree.node(parsed.tree.root()).kind,
+            crate::doctree::NodeKind::Document { source, .. }
+                if source == "example.fixture-native"
+        ));
+        assert_eq!(parsed.included_files, [PathBuf::from("included.txt")]);
+        assert!(
+            invoke_native_parser("missing-fixture", "source", "missing", &options)
+                .unwrap()
+                .is_none()
+        );
+
+        assert!(
+            super::register_native_parser(Box::new(FixtureParser {
+                name: "different-fixture",
+                filetypes: &["fixture-native"],
+                suffixes: &[".different-fixture"],
+                fail: false,
+            }))
+            .is_err()
+        );
+        super::register_native_parser(Box::new(FixtureParser {
+            name: "fixture-native-error",
+            filetypes: &["fixture-native-error"],
+            suffixes: &[".fixture-native-error"],
+            fail: true,
+        }))
+        .unwrap();
+        assert_eq!(
+            invoke_native_parser(
+                "fixture-native-error",
+                "source",
+                "example.fixture-native-error",
+                &options
+            )
+            .unwrap_err(),
+            "fixture parser failure"
+        );
+
+        assert_eq!(
+            crate::DocumentFormat::from_path(std::path::Path::new("input.fixture-native")),
+            crate::DocumentFormat::Custom("fixture-native".into())
+        );
+        assert_eq!(
+            crate::DocumentFormat::from_path(std::path::Path::new("input.tex")),
+            crate::DocumentFormat::Tex
+        );
+        assert_eq!(
+            crate::DocumentFormat::from_path(std::path::Path::new("input.unknown")),
+            crate::DocumentFormat::Rst
+        );
+        let parsed = crate::parse_document_with_options(
+            "source",
+            "input.fixture-native",
+            crate::DocumentFormat::Custom("fixture-native".into()),
+            &options,
+        );
+        assert_eq!(parsed.nodes_len(), 1);
+        for (filetype, expected) in [
+            ("missing-fixture", "no native parser is registered"),
+            ("fixture-native-error", "fixture parser failure"),
+        ] {
+            let failed = crate::parse_document_with_options(
+                "source",
+                "input.custom",
+                crate::DocumentFormat::Custom(filetype.into()),
+                &options,
+            );
+            assert!(matches!(
+                &failed.node(failed.root()).kind,
+                crate::doctree::NodeKind::Document { .. }
+            ));
+            assert!(
+                (0..failed.nodes_len()).any(|node| matches!(
+                    &failed.node(node).kind,
+                    crate::doctree::NodeKind::Text(text) if text.contains(expected)
+                )),
+                "custom parser errors must be represented in the returned tree"
+            );
+        }
+    }
+
+    #[test]
+    fn native_directives_inherit_safety_options_and_filter_raw_nodes() {
+        use crate::parser::Block;
+
+        super::register_native_directive(
+            "fixture-native-directive",
+            |args, content, options, base_dir, include_depth| {
+                assert_eq!(args, "argument");
+                assert_eq!(content, ["body"]);
+                assert_eq!(base_dir, std::path::Path::new("/fixture"));
+                assert_eq!(include_depth, 7);
+                assert!(!options.file_insertion_enabled);
+                let raw = || Block::Raw {
+                    format: "html".into(),
+                    text: "<script>unsafe()</script>".into(),
+                };
+                Some(vec![
+                    Block::BlockQuote(vec![raw()]),
+                    Block::BulletList {
+                        bullet: '*',
+                        items: vec![vec![raw()]],
+                    },
+                    Block::EnumeratedList {
+                        enumtype: "arabic",
+                        prefix: "1".into(),
+                        suffix: ".".into(),
+                        start: Some(1),
+                        items: vec![vec![raw()]],
+                    },
+                    Block::DefinitionList {
+                        items: vec![crate::parser::DefItem {
+                            terms: Vec::new(),
+                            definition: vec![raw()],
+                        }],
+                    },
+                    Block::FieldList {
+                        items: vec![crate::parser::FieldItem {
+                            name: "field".into(),
+                            body: vec![raw()],
+                            body_text: String::new(),
+                        }],
+                    },
+                    Block::Section {
+                        title: "section".into(),
+                        level: 1,
+                        classes: String::new(),
+                        children: vec![raw()],
+                    },
+                    Block::Admonition {
+                        kind: "note",
+                        children: vec![raw()],
+                    },
+                    Block::Container {
+                        classes: String::new(),
+                        children: vec![raw()],
+                    },
+                    Block::GenericAdmonition {
+                        title: "title".into(),
+                        classes: String::new(),
+                        children: vec![raw()],
+                    },
+                    Block::Epigraph {
+                        classes: String::new(),
+                        children: vec![raw()],
+                    },
+                    Block::ObjectDescription {
+                        classes: String::new(),
+                        ids: String::new(),
+                        no_contents_entry: false,
+                        sig_text: String::new(),
+                        aliases: Vec::new(),
+                        children: vec![raw()],
+                    },
+                    Block::VersionModified {
+                        kind: "versionadded",
+                        version: "1".into(),
+                        children: vec![raw()],
+                    },
+                    Block::PluginResult(vec![raw()]),
+                    Block::Extension {
+                        class_name: "FixtureNode".into(),
+                        attrs: BTreeMap::new(),
+                        children: vec![raw()],
+                    },
+                    Block::Figure {
+                        uri: "image.png".into(),
+                        alt: None,
+                        width: None,
+                        height: None,
+                        classes: String::new(),
+                        target: None,
+                        caption: None,
+                        legend: vec![raw()],
+                    },
+                    Block::Footnote {
+                        label: "1".into(),
+                        body: vec![raw()],
+                    },
+                    Block::Citation {
+                        label: "key".into(),
+                        body: vec![raw()],
+                    },
+                    Block::Paragraph {
+                        text: "preserved text".into(),
+                        line: 0,
+                    },
+                ])
+            },
+        );
+        let mut options = ParserOptions::default();
+        options.file_insertion_enabled = false;
+        options.raw_enabled = false;
+        let blocks = super::invoke_native_directive(
+            "fixture-native-directive",
+            "argument",
+            &["body"],
+            &options,
+            std::path::Path::new("/fixture"),
+            7,
+        )
+        .unwrap();
+        let is_warning = |blocks: &[Block]| {
+            matches!(blocks, [Block::Warning { message, .. }] if message == "raw content is disabled")
+        };
+        assert!(matches!(&blocks[0], Block::BlockQuote(children) if is_warning(children)));
+        assert!(matches!(&blocks[1], Block::BulletList { items, .. } if is_warning(&items[0])));
+        assert!(matches!(&blocks[2], Block::EnumeratedList { items, .. } if is_warning(&items[0])));
+        assert!(matches!(&blocks[3], Block::DefinitionList { items } if is_warning(&items[0].definition)));
+        assert!(matches!(&blocks[4], Block::FieldList { items } if is_warning(&items[0].body)));
+        assert!(matches!(&blocks[5], Block::Section { children, .. } if is_warning(children)));
+        assert!(matches!(&blocks[6], Block::Admonition { children, .. } if is_warning(children)));
+        assert!(matches!(&blocks[7], Block::Container { children, .. } if is_warning(children)));
+        assert!(matches!(&blocks[8], Block::GenericAdmonition { children, .. } if is_warning(children)));
+        assert!(matches!(&blocks[9], Block::Epigraph { children, .. } if is_warning(children)));
+        assert!(matches!(&blocks[10], Block::ObjectDescription { children, .. } if is_warning(children)));
+        assert!(matches!(&blocks[11], Block::VersionModified { children, .. } if is_warning(children)));
+        assert!(matches!(&blocks[12], Block::PluginResult(children) if is_warning(children)));
+        assert!(matches!(&blocks[13], Block::Extension { children, .. } if is_warning(children)));
+        assert!(matches!(&blocks[14], Block::Figure { legend, .. } if is_warning(legend)));
+        assert!(matches!(&blocks[15], Block::Footnote { body, .. } if is_warning(body)));
+        assert!(matches!(&blocks[16], Block::Citation { body, .. } if is_warning(body)));
+        assert!(matches!(&blocks[17], Block::Paragraph { text, .. } if text == "preserved text"));
+
+        options.raw_enabled = true;
+        let blocks = super::invoke_native_directive(
+            "fixture-native-directive",
+            "argument",
+            &["body"],
+            &options,
+            std::path::Path::new("/fixture"),
+            7,
+        )
+        .unwrap();
+        assert!(matches!(
+            &blocks[0],
+            Block::BlockQuote(children) if matches!(children.as_slice(), [Block::Raw { .. }])
+        ));
+        assert!(
+            super::invoke_native_directive(
+                "include",
+                "outside.rst",
+                &[],
+                &options,
+                std::path::Path::new("/fixture"),
+                0,
+            )
+            .is_none()
+        );
+        assert!(super::is_security_sensitive_directive("custom:literalinclude"));
+        assert!(super::is_security_sensitive_directive("raw"));
+        assert!(!super::is_security_sensitive_directive("fixture-native-directive"));
+    }
+
+    #[test]
+    fn python_parser_receives_fail_closed_safety_options_and_raw_nodes_are_filtered() {
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(
+                c"from docutils import nodes
+from docutils.parsers.rst import Parser
+
+class FixtureParser(Parser):
+    supported = ('fixture-python-safety',)
+    def parse(self, source, document):
+        settings = document.settings
+        document += nodes.paragraph(
+            text=f'file={settings.file_insertion_enabled};raw={settings.raw_enabled};root={settings.root_prefix}'
+        )
+        document += nodes.raw('', '<script>unsafe()</script>', format='html')
+
+FixtureParser",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+            let parser = globals
+                .get_item("FixtureParser")
+                .unwrap()
+                .unwrap()
+                .unbind();
+            super::register_python_source_parser("fixture-python-safety", parser).unwrap();
+        });
+
+        let options = ParserOptions {
+            file_insertion_enabled: true,
+            raw_enabled: false,
+            root_prefix: Some(PathBuf::from("/root-prefix")),
+            source_root: Some(PathBuf::from("/source-root")),
+            include_outside_srcroot_patterns: vec!["../README.md".into()],
+        };
+        let parsed = super::invoke_python_source_parser(
+            "fixture-python-safety",
+            "fixture source",
+            "/source-root/example.fixture",
+            &options,
+        )
+        .unwrap()
+        .unwrap();
+        let text = (0..parsed.tree.nodes_len())
+            .filter_map(|id| match &parsed.tree.node(id).kind {
+                crate::doctree::NodeKind::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(text.contains("file=False;raw=False;root=/root-prefix"));
+        assert!(text.contains("raw content is disabled"));
+        assert!(
+            !(0..parsed.tree.nodes_len())
+                .any(|id| matches!(&parsed.tree.node(id).kind, crate::doctree::NodeKind::Raw { .. }))
+        );
+    }
+
+    #[test]
+    fn python_directive_nested_parse_disables_file_reads_under_source_root() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "docutilsrs-plugin-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("secret.txt"), "outside parser boundary").unwrap();
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(
+                c"from docutils import nodes
+from docutils.parsers.rst import Directive
+
+class FixtureDirective(Directive):
+    has_content = True
+    def run(self):
+        container = nodes.container()
+        self.state.nested_parse(self.content, 0, container)
+        return [nodes.paragraph(text=container.astext())]
+
+FixtureDirective",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+            let directive = globals
+                .get_item("FixtureDirective")
+                .unwrap()
+                .unwrap()
+                .unbind();
+            super::register_python_directive("fixture-nested-sandbox", directive);
+        });
+
+        let options = ParserOptions {
+            file_insertion_enabled: true,
+            raw_enabled: false,
+            root_prefix: None,
+            source_root: Some(directory.clone()),
+            include_outside_srcroot_patterns: Vec::new(),
+        };
+        let blocks = super::invoke_python_directive(
+            "fixture-nested-sandbox",
+            "",
+            &[
+                ".. include:: secret.txt".into(),
+                ".. raw:: html".into(),
+                "   <script>unsafe()</script>".into(),
+            ],
+            1,
+            &options,
+            &directory,
+            0,
+        )
+        .unwrap();
+        let tree = crate::parser::lower_plugin_blocks(
+            blocks,
+            &directory.join("document.rst").to_string_lossy(),
+            &options,
+        );
+        let text = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                crate::doctree::NodeKind::Text(value) => Some(value.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(text.contains("include"));
+        assert!(text.contains("raw"));
+        assert!(!text.contains("outside parser boundary"));
+        assert!(
+            !(0..tree.nodes_len())
+                .any(|id| matches!(&tree.node(id).kind, crate::doctree::NodeKind::Raw { .. }))
+        );
+        let rendered = crate::html5_writer::html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+        assert!(!rendered.contains("<script>unsafe()"));
+        assert!(rendered.contains("&lt;script&gt;unsafe()&lt;/script&gt;"));
+        std::fs::remove_file(directory.join("secret.txt")).unwrap();
+        std::fs::remove_dir(directory).unwrap();
     }
 }

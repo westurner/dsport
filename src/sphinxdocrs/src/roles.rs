@@ -24,7 +24,8 @@
 //! `:file:`) into doctree/HTML5 `<var>` nodes, structural `PendingXref`
 //! lowering for `:numref:` / `:keyword:` / `:any:` (currently resolved from
 //! `Inline` nodes), and app-facing Python extension registration
-//! (`PyAppFacade.add_role` remains a no-op stub).
+//! Extension roles registered by `PyAppFacade.add_role` use the same
+//! docutilsrs plugin registry as native roles.
 
 // use crate::addnodes::{DownloadReference, LiteralEmphasis, LiteralStrong, PendingXref};
 

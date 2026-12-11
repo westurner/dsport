@@ -12,18 +12,10 @@
 //! * Builder, domain, directive, role, object-type, node (`add_node`),
 //!   translator, and HTML math-renderer maps.
 //!
-//! **Deferred**: `translation_handlers` and `enumerable_nodes` maps;
-//! dynamic factory methods (`create_source_parser`, `create_builder`,
-//! `create_domains`) — `SphinxApp` currently constructs native builders,
-//! domains, and parsers directly rather than instantiating Python classes from
-//! registry maps; and app-facing Python extension registration in
-//! [`crate::app_facade::PyAppFacade`] (`add_directive`, `add_role`,
-//! `add_domain`, `add_builder`, `add_node`, `add_post_transform`, and
-//! `add_autodocumenter` remain no-op stubs). 
-//! Note that [`SphinxComponentRegistry::directives`],
-//! [`SphinxComponentRegistry::roles`], and
-//! [`SphinxComponentRegistry::object_types`] are bookkeeping-only maps, while
-//! runtime extension loading lives in [`crate::application::SphinxApp::load_extension`].
+//! **Deferred**: `translation_handlers` and `enumerable_nodes` maps; dynamic
+//! factory methods for builders/nodes and post-transform/autodocumenter hooks.
+//! Directives, roles, domains, object types, and parsers registered through
+//! [`crate::app_facade::PyAppFacade`] are connected to their runtime handlers.
 //!
 //! The Rust `source_parsers` map stores **parser class names** (`String`)
 //! rather than Python class objects; native parser dispatch maps configured

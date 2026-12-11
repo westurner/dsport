@@ -98,7 +98,7 @@ pub fn register_parser_components() {
         "footcite:cts",
     ] {
         docutilsrs::roles::register_canonical_role(role);
-        docutilsrs::plugins::register_native_role(role, |role_name, content| {
+        docutilsrs::plugins::register_native_role(role, |role_name, content, _options| {
             let mut attrs = BTreeMap::new();
             attrs.insert(
                 "role".to_string(),
@@ -115,7 +115,9 @@ pub fn register_parser_components() {
         });
     }
 
-    docutilsrs::plugins::register_native_directive("bibliography", |_arguments, content| {
+    docutilsrs::plugins::register_native_directive(
+        "bibliography",
+        |_arguments, content, _options, _base_dir, _include_depth| {
         let mut attrs = BTreeMap::new();
         attrs.insert(
             "include_all".to_string(),
@@ -128,14 +130,18 @@ pub fn register_parser_components() {
             attrs,
             children: Vec::new(),
         }])
-    });
-    docutilsrs::plugins::register_native_directive("footbibliography", |_arguments, _content| {
-        Some(vec![docutilsrs::parser::Block::Extension {
-            class_name: "BibtexFootBibliography".to_string(),
-            attrs: BTreeMap::new(),
-            children: Vec::new(),
-        }])
-    });
+        },
+    );
+    docutilsrs::plugins::register_native_directive(
+        "footbibliography",
+        |_arguments, _content, _options, _base_dir, _include_depth| {
+            Some(vec![docutilsrs::parser::Block::Extension {
+                class_name: "BibtexFootBibliography".to_string(),
+                attrs: BTreeMap::new(),
+                children: Vec::new(),
+            }])
+        },
+    );
 }
 
 pub fn setup(_app: &mut crate::application::SphinxApp) -> Result<(), crate::application::AppError> {

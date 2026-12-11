@@ -36,6 +36,10 @@ pub struct BuildArgs {
     pub exception_on_warning: bool,
     /// When `true`, scan `conf.py` for required packages and exit.
     pub scan_requirements: bool,
+    /// When `true`, list available themes without starting a build.
+    pub list_themes: bool,
+    /// Explicitly opted-in extension names from `--plugin`.
+    pub plugins: Vec<String>,
     /// Print Git-style diffstat for generated output changes.
     pub stat: bool,
     /// Print unified diffs for generated output changes.
@@ -73,8 +77,14 @@ pub fn parse_args(argv: &[String]) -> Result<BuildArgs, ParseError> {
         .try_get_matches_from(&full_argv)
         .map_err(|e| ParseError::Clap(e.to_string()))?;
 
-    let sourcedir = PathBuf::from(m.get_one::<String>("sourcedir").unwrap());
-    let outputdir = PathBuf::from(m.get_one::<String>("outputdir").unwrap());
+    let sourcedir = m
+        .get_one::<String>("sourcedir")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let outputdir = m
+        .get_one::<String>("outputdir")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     let filenames: Vec<String> = m
         .get_many::<String>("filenames")
         .unwrap_or_default()
@@ -92,7 +102,16 @@ pub fn parse_args(argv: &[String]) -> Result<BuildArgs, ParseError> {
         &outputdir,
     );
     let confdir_raw = m.get_one::<String>("confdir").map(|s| s.as_str());
-    let confdir = parse_confdir(noconfig, confdir_raw, &sourcedir);
+    let list_themes = m.get_flag("list_themes");
+    let confdir = if list_themes
+        && sourcedir.as_os_str().is_empty()
+        && confdir_raw.is_none()
+        && !noconfig
+    {
+        None
+    } else {
+        parse_confdir(noconfig, confdir_raw, &sourcedir)
+    };
 
     validate_filenames(force_all, &filenames)?;
 
@@ -116,6 +135,11 @@ pub fn parse_args(argv: &[String]) -> Result<BuildArgs, ParseError> {
 
     let tags: Vec<String> = m
         .get_many::<String>("tags")
+        .unwrap_or_default()
+        .cloned()
+        .collect();
+    let plugins: Vec<String> = m
+        .get_many::<String>("plugins")
         .unwrap_or_default()
         .cloned()
         .collect();
@@ -147,6 +171,8 @@ pub fn parse_args(argv: &[String]) -> Result<BuildArgs, ParseError> {
         pdb: m.get_flag("pdb"),
         exception_on_warning: m.get_flag("exception_on_warning"),
         scan_requirements: m.get_flag("scan_requirements"),
+        list_themes,
+        plugins,
         stat: m.get_flag("stat"),
         diff: m.get_flag("diff"),
         diff_output: m.get_one::<String>("diff_output").map(PathBuf::from),
@@ -441,6 +467,39 @@ mod tests {
         .unwrap();
         assert!(parsed.stat && parsed.diff);
         assert_eq!(parsed.diff_output, Some(PathBuf::from("changes.diff")));
+    }
+
+    #[test]
+    fn list_themes_does_not_require_build_paths_or_implicitly_select_cwd_config() {
+        let parsed = parse_args(&["--list-themes".into()]).unwrap();
+        assert!(parsed.list_themes);
+        assert!(parsed.sourcedir.as_os_str().is_empty());
+        assert!(parsed.outputdir.as_os_str().is_empty());
+        assert_eq!(parsed.confdir, None);
+
+        let explicit = parse_args(&[
+            "--list-themes".into(),
+            "-c".into(),
+            "docs".into(),
+        ])
+        .unwrap();
+        assert_eq!(explicit.confdir, Some(PathBuf::from("docs")));
+    }
+
+    #[test]
+    fn plugin_flags_are_repeatable_explicit_opt_ins() {
+        let parsed = parse_args(&[
+            "--plugin".into(),
+            "first.extension".into(),
+            "--plugin=second.extension".into(),
+            "src".into(),
+            "out".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed.plugins,
+            vec!["first.extension", "second.extension"]
+        );
     }
 
     #[test]

@@ -182,12 +182,330 @@ def setup(app):
     });
 }
 
+#[test]
+fn python_domain_extension_registers_resolves_and_persists_passive_state() {
+    let pydir = TempDir::new().unwrap();
+    std::fs::write(
+        pydir.path().join("h5_dynamic_domain_ext.py"),
+        r#"
+class FixtureDomain:
+    name = "fixture"
+    directives = {}
+    roles = {}
+    def __init__(self, env):
+        self.data = {"generation": 1}
+    def resolve_xref(self, env, fromdocname, reftype, target):
+        assert env is not None
+        assert env.srcdir is not None
+        if target == "known":
+            return ("index", "fixture-known", "Known fixture object")
+        if target == "dict":
+            return {"docname": "index", "anchor": "fixture-dict", "title": "Dict fixture object"}
+        return None
+    def get_objects(self):
+        return [
+            ("known", "Known fixture object", "object", "index", "fixture-known", 1),
+            ("short", "object", "index", "fixture-short"),
+        ]
+    def clear_doc(self, docname):
+        self.data["cleared"] = docname
+
+def setup(app):
+    app.add_domain(FixtureDomain)
+    return {"version": "0.1"}
+"#,
+    )
+    .unwrap();
+    pyo3::Python::attach(|py| {
+        let sys = py.import("sys").unwrap();
+        sys.getattr("path")
+            .unwrap()
+            .call_method1("insert", (0, pydir.path().to_str().unwrap()))
+            .unwrap();
+    });
+
+    let src = TempDir::new().unwrap();
+    std::fs::write(src.path().join("index.rst"), "Index\n=====\n").unwrap();
+    std::fs::write(
+        src.path().join("conf.py"),
+        "extensions = ['h5_dynamic_domain_ext']\n",
+    )
+    .unwrap();
+    let out = TempDir::new().unwrap();
+    let doctrees = TempDir::new().unwrap();
+    let app = SphinxApp::new(src.path(), out.path(), doctrees.path(), "html", HashMap::new())
+        .unwrap();
+
+    let mut tree = docutilsrs::Doctree::new_document("index");
+    let document = tree.root();
+    let xref = tree.append(
+        document,
+        docutilsrs::NodeKind::PendingXref {
+            reftype: "ref".into(),
+            reftarget: "known".into(),
+            refdoc: "index".into(),
+            refdomain: "fixture".into(),
+            refprogram: None,
+            refexplicit: false,
+            warn_missing: true,
+        },
+    );
+    tree.append(xref, docutilsrs::NodeKind::Text("known".into()));
+    app.env.borrow().resolve_xref_nodes(&mut tree, "index");
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            docutilsrs::NodeKind::Reference { refuri, .. } if refuri == "#fixture-known"
+        ))
+    );
+
+    {
+        let mut env = app.env.borrow_mut();
+        env.pending_xrefs.insert(
+            "index".into(),
+            vec![sphinxdocrs::domains::PendingXref {
+                domain: "fixture".into(),
+                reftype: "ref".into(),
+                target: "known".into(),
+                program: None,
+                explicit_title: None,
+                line: 1,
+                shorten: false,
+            }],
+        );
+        assert!(matches!(
+            env.resolve_references("index").as_slice(),
+            [sphinxdocrs::domains::XrefResolution::Resolved { target, .. }]
+                if target.anchor == "fixture-known"
+        ));
+        assert!(
+            env.domain_objects()
+                .iter()
+                .any(|(domain, object)| domain == "fixture" && object.name == "known")
+        );
+        assert!(
+            env.domain_objects()
+                .iter()
+                .any(|(domain, object)| domain == "fixture" && object.name == "short")
+        );
+        let domain = &env.custom_domains["fixture"];
+        assert_eq!(
+            domain
+                .resolve_xref(&env, "index", "ref", "dict")
+                .unwrap()
+                .anchor,
+            "fixture-dict"
+        );
+        assert!(
+            domain
+                .resolve_xref(&env, "index", "ref", "missing")
+                .is_none()
+        );
+        assert_eq!(
+            env.to_persisted().custom_domain_data["fixture"]["generation"],
+            1
+        );
+        env.custom_domains["fixture"].restore_json(&serde_json::json!({"generation": 9}));
+        assert_eq!(
+            env.custom_domains["fixture"].snapshot_json()["generation"],
+            9
+        );
+        env.remove_doc("index");
+        assert_eq!(
+            env.custom_domains["fixture"].snapshot_json()["cleared"],
+            "index"
+        );
+    }
+
+    pyo3::Python::attach(|py| {
+        let sys = py.import("sys").unwrap();
+        let path = sys.getattr("path").unwrap();
+        path.call_method1("remove", (pydir.path().to_str().unwrap(),))
+            .unwrap();
+        let _ = sys
+            .getattr("modules")
+            .unwrap()
+            .del_item("h5_dynamic_domain_ext");
+    });
+}
+
 /// **H4c** round trip: `app.config` reads/writes, `add_config_value`
 /// establishing a default only when absent, and `add_css_file`/
 /// `add_js_file` registrations actually reaching the rendered HTML output
 /// (via the real `alabaster` theme -- the default `html_theme` -- since
 /// the embedded placeholder theme fallback does not consult registered
 /// assets at all).
+#[test]
+fn python_extension_directives_roles_and_parsers_run_in_rst_and_myst() {
+    let pydir = TempDir::new().unwrap();
+    std::fs::write(
+        pydir.path().join("h5_facade_extension.py"),
+        r#"
+from docutils import nodes
+from docutils.parsers.rst import Directive, Parser
+
+class FixtureDirective(Directive):
+    def run(self):
+        return [nodes.paragraph(text="python directive executed")]
+
+def fixture_role(name, rawtext, text, lineno, inliner, options=None, content=None):
+    return [nodes.emphasis(text, text)], []
+
+class FixtureParser(Parser):
+    supported = ("fixture-parser",)
+    def parse(self, inputstring, document):
+        document += nodes.paragraph(text="python parser: " + inputstring)
+
+def setup(app):
+    app.add_directive("fixture-directive", FixtureDirective)
+    app.add_role("fixture-role", fixture_role)
+    app.add_generic_role("fixture-generic", nodes.strong)
+    app.add_object_type("fixture-object", "fixture-object-role")
+    app.add_source_suffix(".fixture", "fixture-parser")
+    app.add_source_parser(FixtureParser)
+    return {"version": "0.1"}
+"#,
+    )
+    .unwrap();
+    pyo3::Python::attach(|py| {
+        let sys = py.import("sys").unwrap();
+        sys.getattr("path")
+            .unwrap()
+            .call_method1("insert", (0, pydir.path().to_str().unwrap()))
+            .unwrap();
+    });
+
+    let src = TempDir::new().unwrap();
+    std::fs::write(
+        src.path().join("index.rst"),
+        ".. fixture-object:: thing\n\n:fixture-object-role:`thing`\n",
+    )
+    .unwrap();
+    std::fs::write(src.path().join("guide.md"), "").unwrap();
+    std::fs::write(src.path().join("data.fixture"), "").unwrap();
+    std::fs::write(
+        src.path().join("conf.py"),
+        "extensions = ['h5_facade_extension']\nsource_suffix = {'.rst': 'restructuredtext', '.md': 'myst'}\n",
+    )
+    .unwrap();
+    let out = TempDir::new().unwrap();
+    let doctrees = TempDir::new().unwrap();
+    let mut app = SphinxApp::new(src.path(), out.path(), doctrees.path(), "html", HashMap::new())
+        .unwrap();
+    {
+        let mut env = app.env.borrow_mut();
+        env.project
+            .docname_to_path
+            .insert("index".into(), "index.rst".into());
+        env.project
+            .docname_to_path
+            .insert("guide".into(), "guide.md".into());
+        env.project
+            .docname_to_path
+            .insert("data".into(), "data.fixture".into());
+        assert_eq!(
+            env.config.source_suffix().get(".fixture").map(String::as_str),
+            Some("fixture-parser")
+        );
+        assert!(env.registered_roles.contains("fixture-role"));
+        assert!(env.registered_roles.contains("fixture-generic"));
+        assert_eq!(
+            env.std_domain.object_type_for_role("fixture-object-role"),
+            Some("fixture-object")
+        );
+    }
+
+    let rst = app
+        .env
+        .borrow()
+        .parse_source(
+            "index",
+            ".. fixture-directive::\n\n:fixture-role:`role text`\n",
+        )
+        .unwrap();
+    let rst_text = (0..rst.nodes_len())
+        .filter_map(|id| match &rst.node(id).kind {
+            docutilsrs::NodeKind::Text(value) => Some(value.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert!(rst_text.contains("python directive executed"));
+    assert!(rst_text.contains("role text"));
+
+    let myst = app
+        .env
+        .borrow()
+        .parse_source(
+            "guide",
+            "```{fixture-directive}\n```\n\n{fixture-generic}`bold text`\n\n{fixture-object-role}`thing`\n",
+        )
+        .unwrap();
+    let myst_text = (0..myst.nodes_len())
+        .filter_map(|id| match &myst.node(id).kind {
+            docutilsrs::NodeKind::Text(value) => Some(value.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert!(myst_text.contains("python directive executed"));
+    assert!(myst_text.contains("bold text"));
+    assert!(
+        (0..myst.nodes_len()).any(|id| matches!(
+            &myst.node(id).kind,
+            docutilsrs::NodeKind::PendingXref {
+                refdomain,
+                reftype,
+                reftarget,
+                ..
+            } if refdomain == "std" && reftype == "fixture-object" && reftarget == "thing"
+        ))
+    );
+
+    let custom = app
+        .env
+        .borrow()
+        .parse_source("data", "custom source")
+        .unwrap();
+    let custom_text = (0..custom.nodes_len())
+        .filter_map(|id| match &custom.node(id).kind {
+            docutilsrs::NodeKind::Text(value) => Some(value.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert!(custom_text.contains("python parser: custom source"));
+
+    app.read().unwrap();
+    let mut persisted_tree = app.env.borrow().get_doctree("index").unwrap();
+    assert!(
+        app.env
+            .borrow()
+            .std_domain
+            .objects
+            .contains_key(&("fixture-object".into(), "thing".into()))
+    );
+    app.env
+        .borrow()
+        .resolve_xref_nodes(&mut persisted_tree, "index");
+    assert!(
+        (0..persisted_tree.nodes_len()).any(|id| matches!(
+            &persisted_tree.node(id).kind,
+            docutilsrs::NodeKind::Reference { refuri, .. }
+                if refuri == "#fixture-object-thing"
+        ))
+    );
+
+    pyo3::Python::attach(|py| {
+        let sys = py.import("sys").unwrap();
+        sys.getattr("path")
+            .unwrap()
+            .call_method1("remove", (pydir.path().to_str().unwrap(),))
+            .unwrap();
+        let _ = sys
+            .getattr("modules")
+            .unwrap()
+            .del_item("h5_facade_extension");
+    });
+}
+
 #[test]
 fn load_extension_config_and_assets_round_trip() {
     let pydir = TempDir::new().unwrap();

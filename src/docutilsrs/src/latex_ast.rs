@@ -52,36 +52,72 @@ pub struct LatexDocumentAst {
     pub input_files: Vec<PathBuf>,
 }
 
-/// Parse a `.tex` file (recursively resolving `\input{...}` relative to each
-/// file's directory with cycle protection) into a typed [`LatexDocumentAst`].
+/// An included file encountered while parsing LaTeX `\input`, `\include`,
+/// `\lstinputlisting`, `\VerbatimInput`, or `\verbatiminput` commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TexIncludedFile {
+    pub path: PathBuf,
+    /// `true` for literal source inclusions (`\lstinputlisting`, `\VerbatimInput`,
+    /// `\verbatiminput`) that are file dependencies only, not Sphinx document inclusions.
+    pub is_literal: bool,
+}
+
+/// Parse a `.tex` file (recursively resolving `\input{...}` / `\include{...}`
+/// relative to each file's directory with cycle protection) into a typed
+/// [`LatexDocumentAst`].
 pub fn parse_tex_file(path: &Path) -> Result<LatexDocumentAst, std::io::Error> {
     let mut visited = BTreeSet::new();
     let mut ast = LatexDocumentAst::default();
     let mut current_stack = Vec::new();
-    parse_tex_file_into(path, &mut visited, &mut current_stack, &mut ast)?;
+    let mut deps = Vec::new();
+    parse_tex_file_into(path, &mut visited, &mut current_stack, &mut ast, &mut deps)?;
     pop_to_level(0, &mut current_stack, &mut ast.sections);
     Ok(ast)
 }
 
 /// Parse an in-memory `.tex` source string into a [`LatexDocumentAst`],
-/// resolving any `\input{...}` directives relative to `base_dir`.
+/// resolving any `\input{...}` / `\include{...}` directives relative to `base_dir`.
 pub fn parse_tex_str(source: &str, base_dir: &Path) -> Result<LatexDocumentAst, std::io::Error> {
+    Ok(parse_tex_str_with_dependencies(source, base_dir)?.0)
+}
+
+fn parse_tex_str_with_dependencies(
+    source: &str,
+    base_dir: &Path,
+) -> Result<(LatexDocumentAst, Vec<TexIncludedFile>), std::io::Error> {
     let mut visited = BTreeSet::new();
     let mut ast = LatexDocumentAst::default();
     let mut current_stack = Vec::new();
-    parse_tex_str_into(source, base_dir, &mut visited, &mut current_stack, &mut ast)?;
+    let mut deps = Vec::new();
+    parse_tex_str_into(
+        source,
+        base_dir,
+        &mut visited,
+        &mut current_stack,
+        &mut ast,
+        &mut deps,
+    )?;
     pop_to_level(0, &mut current_stack, &mut ast.sections);
-    Ok(ast)
+    Ok((ast, deps))
 }
 
 /// Parse `.tex` source directly into a `docutilsrs` [`Doctree`] so `.tex` works
 /// as a first-class document input format alongside `.rst`.
 pub fn parse_tex_to_doctree(source: &str, source_path: &str) -> Doctree {
+    parse_tex_to_doctree_with_dependencies(source, source_path).0
+}
+
+/// Parse `.tex` source into a `docutilsrs` [`Doctree`] and return all
+/// included/literal-included file dependencies resolved relative to `source_path`.
+pub fn parse_tex_to_doctree_with_dependencies(
+    source: &str,
+    source_path: &str,
+) -> (Doctree, Vec<TexIncludedFile>) {
     let base_dir = Path::new(source_path)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let ast = parse_tex_str(source, base_dir).unwrap_or_default();
+    let (ast, deps) = parse_tex_str_with_dependencies(source, base_dir).unwrap_or_default();
     let mut tree = Doctree::new_document(source_path);
     let root = tree.root();
 
@@ -97,7 +133,7 @@ pub fn parse_tex_to_doctree(source: &str, source_path: &str) -> Doctree {
     for section in &ast.sections {
         append_section(&mut tree, root, section);
     }
-    tree
+    (tree, deps)
 }
 
 fn append_section(tree: &mut Doctree, parent: NodeId, section: &LatexSectionNode) {
@@ -229,6 +265,7 @@ fn parse_tex_file_into(
     visited: &mut BTreeSet<PathBuf>,
     current_stack: &mut Vec<LatexSectionNode>,
     ast: &mut LatexDocumentAst,
+    deps: &mut Vec<TexIncludedFile>,
 ) -> Result<(), std::io::Error> {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if !visited.insert(canonical.clone()) {
@@ -237,7 +274,14 @@ fn parse_tex_file_into(
     ast.input_files.push(canonical);
     let text = fs::read_to_string(path)?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    parse_tex_str_into(&text, base_dir, visited, current_stack, ast)
+    parse_tex_str_into(&text, base_dir, visited, current_stack, ast, deps)
+}
+
+fn record_tex_dependency(deps: &mut Vec<TexIncludedFile>, path: PathBuf, is_literal: bool) {
+    let entry = TexIncludedFile { path, is_literal };
+    if !deps.contains(&entry) {
+        deps.push(entry);
+    }
 }
 
 fn parse_tex_str_into(
@@ -246,6 +290,7 @@ fn parse_tex_str_into(
     visited: &mut BTreeSet<PathBuf>,
     current_stack: &mut Vec<LatexSectionNode>,
     ast: &mut LatexDocumentAst,
+    deps: &mut Vec<TexIncludedFile>,
 ) -> Result<(), std::io::Error> {
     let mut prose_buf = Vec::new();
     let lines: Vec<&str> = source.lines().collect();
@@ -371,15 +416,45 @@ fn parse_tex_str_into(
                         ast.metadata.date = Some(val.clone());
                     }
                 }
-                "input" => {
-                    if let Some(rel_input) = args.first() {
+                "input" | "include" => {
+                    if let Some(rel_input) = args.first().map(|s| s.trim()).filter(|s| !s.is_empty())
+                    {
                         flush_prose(&mut prose_buf, current_stack, &mut ast.preamble_items);
                         let mut candidate = base_dir.join(rel_input);
                         if !candidate.exists() && candidate.extension().is_none() {
                             candidate.set_extension("tex");
                         }
+                        let dep_path = candidate.canonicalize().unwrap_or_else(|_| candidate.clone());
+                        record_tex_dependency(deps, dep_path, false);
                         if candidate.is_file() {
-                            parse_tex_file_into(&candidate, visited, current_stack, ast)?;
+                            parse_tex_file_into(&candidate, visited, current_stack, ast, deps)?;
+                        }
+                    }
+                }
+                "lstinputlisting" | "VerbatimInput" | "verbatiminput" => {
+                    if let Some(rel_input) = args.first().map(|s| s.trim()).filter(|s| !s.is_empty())
+                    {
+                        flush_prose(&mut prose_buf, current_stack, &mut ast.preamble_items);
+                        let candidate = base_dir.join(rel_input);
+                        let dep_path = candidate.canonicalize().unwrap_or_else(|_| candidate.clone());
+                        record_tex_dependency(deps, dep_path, true);
+                        if let Ok(contents) = fs::read_to_string(&candidate) {
+                            push_item(
+                                LatexItem::Environment {
+                                    name: "verbatim".to_string(),
+                                    optional_arg: None,
+                                    label: None,
+                                    body: contents,
+                                },
+                                current_stack,
+                                &mut ast.preamble_items,
+                            );
+                        } else {
+                            push_item(
+                                LatexItem::Command { name: cmd, args },
+                                current_stack,
+                                &mut ast.preamble_items,
+                            );
                         }
                     }
                 }
@@ -495,6 +570,10 @@ fn parse_macro_command(line: &str) -> Option<(String, Vec<String>)> {
     }
     let cmd = rest[..name_end].to_string();
     let mut tail = rest[name_end..].trim_start();
+    if tail.starts_with('[') {
+        let opt_end = find_optional_arg_end(tail)?;
+        tail = tail[opt_end + 1..].trim_start();
+    }
     if !tail.starts_with('{') {
         return None;
     }
@@ -693,9 +772,66 @@ tail\end{note}
         assert_eq!(parse_macro_command("not_macro"), None);
         assert_eq!(parse_macro_command("\\"), None);
         assert_eq!(parse_macro_command("\\foo"), None);
+        assert_eq!(parse_macro_command("\\foo[unclosed"), None);
         assert_eq!(parse_macro_command("\\foo{unclosed"), None);
         assert_eq!(extract_brace_arg("\\cmd{a}", "\\other"), None);
         assert_eq!(extract_brace_arg("\\cmd{unclosed", "\\cmd"), None);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parse_tex_to_doctree_records_input_include_and_literal_listing_dependencies() {
+        let tmp = std::env::temp_dir().join(format!("docutilsrs_tex_deps_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let part_tex = tmp.join("part.tex");
+        let chap_tex = tmp.join("chap.tex");
+        let code_rs = tmp.join("sample.rs");
+        let verb_txt = tmp.join("verbatim.txt");
+        let main_tex = tmp.join("main.tex");
+
+        std::fs::write(&part_tex, "\\section{Part}\nFrom input.\n").unwrap();
+        std::fs::write(&chap_tex, "\\section{Chapter}\nFrom include.\n").unwrap();
+        std::fs::write(&code_rs, "fn demo() {}\n").unwrap();
+        std::fs::write(&verb_txt, "verbatim text\n").unwrap();
+        let main_src = concat!(
+            "\\input{part}\n",
+            "\\include{chap}\n",
+            "\\lstinputlisting[language=Rust]{sample.rs}\n",
+            "\\VerbatimInput{verbatim.txt}\n",
+        );
+        std::fs::write(&main_tex, main_src).unwrap();
+
+        let (tree, deps) =
+            parse_tex_to_doctree_with_dependencies(main_src, main_tex.to_str().unwrap());
+        let xml = crate::pseudo_xml(&tree);
+        assert!(xml.contains("From input."), "{xml}");
+        assert!(xml.contains("From include."), "{xml}");
+        assert!(xml.contains("fn demo() {}"), "{xml}");
+        assert!(xml.contains("verbatim text"), "{xml}");
+        assert_eq!(
+            deps,
+            vec![
+                TexIncludedFile {
+                    path: part_tex.canonicalize().unwrap(),
+                    is_literal: false,
+                },
+                TexIncludedFile {
+                    path: chap_tex.canonicalize().unwrap(),
+                    is_literal: false,
+                },
+                TexIncludedFile {
+                    path: code_rs.canonicalize().unwrap(),
+                    is_literal: true,
+                },
+                TexIncludedFile {
+                    path: verb_txt.canonicalize().unwrap(),
+                    is_literal: true,
+                },
+            ]
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

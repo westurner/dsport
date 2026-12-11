@@ -5,6 +5,7 @@ author = 'DSport contributors'
 extensions = []
 exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
 source_suffix = {'.md': 'myst'}
+include_outside_srcroot_patterns = ['../README.md']
 html_theme = 'alabaster'
 
 man_pages = [

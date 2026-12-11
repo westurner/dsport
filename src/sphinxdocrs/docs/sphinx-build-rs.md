@@ -33,9 +33,6 @@ By default, only outdated documents are rebuilt. Pass explicit filenames or
 ````{option} -M <buildername>
 Select a builder using *make-mode*. Doctrees are stored in
 `<outputdir>/doctrees` and builder outputs in `<outputdir>/<builder name>`.
-
-```{versionadded} 0.1.0
-```
 ````
 
 ````{option} -b <buildername>, --builder <buildername>
@@ -147,15 +144,24 @@ Print unified diffs of build output changes and save {file}`.sphinxdocrs-last.di
 
 ````{option} --diff-output <file>
 Write unified build diffs to {file}`<file>`.
+
+```{versionadded} 0.1.0
+```
 ````
 
 ````{option} --scan-requirements
 Inspect {file}`conf.py` for extension/package requirements and exit.
+
+```{versionadded} 0.1.0
+```
 ````
 
 ````{option} --error-db <sqlite_file>
 Persist structured diagnostics into SQLite (requires the `sqlite-error-db`
 Cargo feature). See {manpage}`sphinx-errors-rs(1)`.
+
+```{versionadded} 0.1.0
+```
 ````
 
 ````{option} --use-python-impl
@@ -167,9 +173,11 @@ Delegate execution to Python `sphinx.cmd.build`.
 
 ````{describe} diff [SOURCE_DIR] [OPTIONS]
 Compare current source files against {file}`<doctreedir>/environment.json`,
-reporting changed file counts (`--count`), diffstat (`--stat`), unified diffs
-(`--diff`), content hashes (`--hashes all|changed`), or stored diffs
-(`--read-diff`, `--output`).
+selecting paths via `--source-dir`, `--build-dir` (default `_build`),
+`-b`/`--builder`, and `-d`/`--doctree-dir`, and reporting changed file counts
+(`--count`), diffstat (`--stat`), unified diffs (`--diff`), content hashes
+(`--hashes all|changed`), or stored diffs (`--read-diff`, `--output` /
+`--report-output`).
 ````
 
 ```{rubric} Configuration Values

@@ -28,7 +28,7 @@ sphinx-source-status
 | --- | --- | --- |
 | {program}`sphinx-build-rs` | {manpage}`sphinx-build-rs(1)` | Build Sphinx projects natively or via `-M` make mode |
 | {program}`sphinx-outline-rs` | {manpage}`sphinx-outline-rs(1)` | Dump or diff doctree, autodoc/apidoc, and LSP symbol graphs |
-| {program}`sphinxgrep` / {program}`sg` | {manpage}`sphinxgrep(1)`, {manpage}`sg(1rs)` | Search docs via `grep`, `ripgrep`, `searchindex`, or `docindex` with {file}`conf.py` exclusions and OS sandboxing |
+| {program}`sphinxgrep` / {program}`sg` | {manpage}`sphinxgrep(1)`, {manpage}`sg(7)` | Search docs via `grep`, `ripgrep`, `searchindex`, or `docindex` with {file}`conf.py` exclusions and OS sandboxing |
 | {program}`sphinx-quickstart-rs` | {manpage}`sphinx-quickstart-rs(1)` | Scaffold a new Sphinx project ({file}`conf.py`, {file}`Makefile`, {file}`index.rst`) |
 | {program}`sphinx-apidoc-rs` | {manpage}`sphinx-apidoc-rs(1)` | Generate API stub pages for Python, Rust, or Lean 4 |
 | {program}`sphinx-autodoc-rs` | {manpage}`sphinx-autodoc-rs(1)` | Render Rust or Lean 4 source documentation as RST |

@@ -14,12 +14,28 @@ S5 HTML slide presentations from reStructuredText.
 ```{program} rst2s5-rs
 ```
 
-````{option} --theme <name>, --theme-url <url>
-Select an S5 presentation theme or external theme URL.
+### Theme Options
+
+````{option} --theme <name>
+Select a built-in S5 presentation theme by name.
 ````
 
-````{option} --current-slide, --hidden-controls, --visible-controls
-Configure S5 slide navigation controls.
+````{option} --theme-url <url>
+Use an external S5 theme directory at `<url>`.
+````
+
+### Navigation Control Options
+
+````{option} --current-slide
+Display the current slide indicator in the S5 navigation bar.
+````
+
+````{option} --hidden-controls
+Auto-hide S5 slide navigation controls until hovered.
+````
+
+````{option} --visible-controls
+Keep S5 slide navigation controls permanently visible.
 ````
 
 ## See Also

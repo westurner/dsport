@@ -18,9 +18,21 @@ See {doc}`cli` for the native Rust writers ({manpage}`rst2html5-rs(1)`,
 ```{program} docutils-rs
 ```
 
-````{option} --writer <writer>, --reader <reader>, --parser <parser>
-Select Docutils reader, parser, and writer modules.
+### Component Selection Options
+
+````{option} --writer <writer>
+Select the Docutils output writer module.
 ````
+
+````{option} --reader <reader>
+Select the Docutils input reader module.
+````
+
+````{option} --parser <parser>
+Select the Docutils input parser module.
+````
+
+### Configuration Options
 
 ````{option} --config <file>
 Read Docutils settings from {file}`<file>`.

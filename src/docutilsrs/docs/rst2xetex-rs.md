@@ -15,12 +15,18 @@ output, use {manpage}`rst2latex-rs(1)`.
 ```{program} rst2xetex-rs
 ```
 
-````{option} --documentclass <class>, --documentoptions <opts>
-Set the LaTeX `\documentclass` and class options.
-````
-
 ````{option} --config <file>
 Read Docutils settings from {file}`<file>`.
+````
+
+### Document Class Options
+
+````{option} --documentclass <class>
+Set the LaTeX `\documentclass` (for example `article` or `book`).
+````
+
+````{option} --documentoptions <opts>
+Specify comma-separated options passed to `\documentclass`.
 ````
 
 ## See Also

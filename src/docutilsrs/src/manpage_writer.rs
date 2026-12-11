@@ -7,15 +7,20 @@
 use crate::doctree::{Doctree, Node, NodeId, NodeKind};
 use std::fmt::Write as _;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParaMode {
+    Normal,
+    ItemFirst,
+    ItemContinue,
+}
+
 /// A deferred unit of output work, driven by an explicit stack instead of
 /// renderer-local recursion (see `docs/sphinxdocrs-port-plan.md`'s H12
 /// tier). `Enter` dispatches on the node's kind at the given section
-/// depth; `EnterListItemChild` mirrors the old `emit_li_child` special
-/// case (a list item's leading paragraph doesn't get its own `.PP`);
-/// `Append` is a plain string applied verbatim.
+/// depth and paragraph indentation mode; `Append` is a plain string
+/// applied verbatim.
 enum Task {
-    Enter(NodeId, usize),
-    EnterListItemChild(NodeId, usize),
+    Enter(NodeId, usize, ParaMode),
     Append(String),
 }
 
@@ -31,15 +36,31 @@ fn push_all(tasks: &mut Vec<Task>, sub: Vec<Task>) {
 fn schedule(node: &Node, depth: usize, close: impl Into<String>, tasks: &mut Vec<Task>) {
     tasks.push(Task::Append(close.into()));
     for &c in node.children.iter().rev() {
-        tasks.push(Task::Enter(c, depth));
+        tasks.push(Task::Enter(c, depth, ParaMode::Normal));
     }
 }
 
 /// Schedule `node`'s children (at `depth`) with no closing text.
 fn schedule_children(node: &Node, depth: usize, tasks: &mut Vec<Task>) {
     for &c in node.children.iter().rev() {
-        tasks.push(Task::Enter(c, depth));
+        tasks.push(Task::Enter(c, depth, ParaMode::Normal));
     }
+}
+
+/// Schedule `node`'s children inside a `.TP`/`.IP`/`.RS` body so the first
+/// child omits `.PP`/`.sp` and subsequent children use `.sp` instead of `.PP`
+/// (which would reset hanging indentation).
+fn schedule_indented_children(node: &Node, depth: usize, tasks: &mut Vec<Task>) {
+    let mut sub = Vec::with_capacity(node.children.len());
+    for (i, &c) in node.children.iter().enumerate() {
+        let mode = if i == 0 {
+            ParaMode::ItemFirst
+        } else {
+            ParaMode::ItemContinue
+        };
+        sub.push(Task::Enter(c, depth, mode));
+    }
+    push_all(tasks, sub);
 }
 
 pub fn manpage(
@@ -79,26 +100,21 @@ pub fn manpage(
     let mut has_table = false;
     let mut tasks: Vec<Task> = Vec::new();
     for &c in tree.node(root).children.iter().rev() {
-        tasks.push(Task::Enter(c, 0));
+        tasks.push(Task::Enter(c, 0, ParaMode::Normal));
     }
     while let Some(task) = tasks.pop() {
         match task {
             Task::Append(s) => body.push_str(&s),
-            Task::Enter(id, depth) => {
-                emit_enter(tree, id, depth, &mut body, &mut tasks, &mut has_table);
-            }
-            Task::EnterListItemChild(id, depth) => {
-                // Inside an `.IP`, the first paragraph should not
-                // introduce its own `.PP` (which resets indentation).
-                if let NodeKind::Paragraph = &tree.node(id).kind {
-                    let node = tree.node(id);
-                    tasks.push(Task::Append("\n".to_string()));
-                    for &c in node.children.iter().rev() {
-                        tasks.push(Task::Enter(c, depth));
-                    }
-                } else {
-                    emit_enter(tree, id, depth, &mut body, &mut tasks, &mut has_table);
-                }
+            Task::Enter(id, depth, para_mode) => {
+                emit_enter(
+                    tree,
+                    id,
+                    depth,
+                    para_mode,
+                    &mut body,
+                    &mut tasks,
+                    &mut has_table,
+                );
             }
         }
     }
@@ -142,6 +158,7 @@ fn emit_enter(
     tree: &Doctree,
     id: NodeId,
     section_depth: usize,
+    para_mode: ParaMode,
     out: &mut String,
     tasks: &mut Vec<Task>,
     has_table: &mut bool,
@@ -169,6 +186,11 @@ fn emit_enter(
             if !out.ends_with('\n') {
                 out.push('\n');
             }
+            match para_mode {
+                ParaMode::Normal => out.push_str(".PP\n"),
+                ParaMode::ItemFirst => {}
+                ParaMode::ItemContinue => out.push_str(".sp\n"),
+            }
             let prefix = match *kind {
                 "added" => "Added in version",
                 "changed" => "Changed in version",
@@ -176,7 +198,7 @@ fn emit_enter(
                 "removed" => "Removed in version",
                 _ => "Modified in version",
             };
-            out.push_str(".PP\n\\fI");
+            out.push_str("\\fI");
             out.push_str(prefix);
             out.push(' ');
             out.push_str(&escape(version));
@@ -184,26 +206,40 @@ fn emit_enter(
                 out.push_str(".\\fR\n");
             } else {
                 out.push_str(":\\fR ");
-                let mut sub = Vec::new();
-                for (i, &c) in node.children.iter().enumerate() {
-                    if i == 0 {
-                        sub.push(Task::EnterListItemChild(c, section_depth));
-                    } else {
-                        sub.push(Task::Enter(c, section_depth));
-                    }
-                }
-                push_all(tasks, sub);
+                schedule_indented_children(node, section_depth, tasks);
             }
         }
         NodeKind::Rubric => {
             if !out.ends_with('\n') {
                 out.push('\n');
             }
+            match para_mode {
+                ParaMode::Normal => out.push_str(".PP\n"),
+                ParaMode::ItemFirst => {}
+                ParaMode::ItemContinue => out.push_str(".sp\n"),
+            }
             schedule(node, section_depth, "\n", tasks);
         }
         NodeKind::Admonition { kind } => {
-            let _ = writeln!(out, ".PP\n\\fB{}\\fR", kind);
-            schedule_children(node, section_depth, tasks);
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            match para_mode {
+                ParaMode::Normal => out.push_str(".PP\n"),
+                ParaMode::ItemFirst => {}
+                ParaMode::ItemContinue => out.push_str(".sp\n"),
+            }
+            let _ = writeln!(out, "\\fB{}\\fR", kind);
+            if para_mode == ParaMode::Normal {
+                schedule_children(node, section_depth, tasks);
+            } else {
+                let sub = node
+                    .children
+                    .iter()
+                    .map(|&c| Task::Enter(c, section_depth, ParaMode::ItemContinue))
+                    .collect();
+                push_all(tasks, sub);
+            }
         }
         NodeKind::Attribution => {
             out.push_str(".RS\n-- ");
@@ -211,26 +247,40 @@ fn emit_enter(
         }
         NodeKind::Bibliographic { tag } => {
             let _ = writeln!(out, ".TP\n{}", tag);
-            schedule_children(node, section_depth, tasks);
+            schedule_indented_children(node, section_depth, tasks);
         }
         NodeKind::BlockQuote => {
             out.push_str(".RS\n");
-            schedule(node, section_depth, ".RE\n", tasks);
+            tasks.push(Task::Append(".RE\n".to_string()));
+            schedule_indented_children(node, section_depth, tasks);
         }
         NodeKind::BulletList { .. } => {
             let mut sub = Vec::new();
             for &c in &node.children {
                 sub.push(Task::Append(".IP \\(bu 2\n".to_string()));
                 if let NodeKind::ListItem = &tree.node(c).kind {
-                    for &cc in &tree.node(c).children {
-                        sub.push(Task::EnterListItemChild(cc, section_depth));
+                    for (i, &cc) in tree.node(c).children.iter().enumerate() {
+                        let mode = if i == 0 {
+                            ParaMode::ItemFirst
+                        } else {
+                            ParaMode::ItemContinue
+                        };
+                        sub.push(Task::Enter(cc, section_depth, mode));
                     }
                 }
             }
             push_all(tasks, sub);
         }
         NodeKind::Caption => {
-            out.push_str(".PP\n\\fI");
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            match para_mode {
+                ParaMode::Normal => out.push_str(".PP\n"),
+                ParaMode::ItemFirst => {}
+                ParaMode::ItemContinue => out.push_str(".sp\n"),
+            }
+            out.push_str("\\fI");
             schedule(node, section_depth, "\\fR\n", tasks);
         }
         NodeKind::Citation { .. } | NodeKind::Footnote { .. } | NodeKind::Label => {}
@@ -250,8 +300,25 @@ fn emit_enter(
                 }
             }
         }
-        NodeKind::Container { .. } => schedule_children(node, section_depth, tasks),
-        NodeKind::Definition | NodeKind::FieldBody => schedule_children(node, section_depth, tasks),
+        NodeKind::Container { .. } => {
+            if para_mode == ParaMode::Normal {
+                schedule_children(node, section_depth, tasks);
+            } else {
+                let mut sub = Vec::with_capacity(node.children.len());
+                for (i, &c) in node.children.iter().enumerate() {
+                    let mode = if i == 0 {
+                        para_mode
+                    } else {
+                        ParaMode::ItemContinue
+                    };
+                    sub.push(Task::Enter(c, section_depth, mode));
+                }
+                push_all(tasks, sub);
+            }
+        }
+        NodeKind::Definition | NodeKind::FieldBody => {
+            schedule_indented_children(node, section_depth, tasks);
+        }
         NodeKind::DefinitionList | NodeKind::FieldList | NodeKind::Docinfo => {
             schedule_children(node, section_depth, tasks)
         }
@@ -265,10 +332,10 @@ fn emit_enter(
             for &c in &node.children {
                 if let NodeKind::Paragraph = &tree.node(c).kind {
                     for &cc in &tree.node(c).children {
-                        sub.push(Task::Enter(cc, section_depth));
+                        sub.push(Task::Enter(cc, section_depth, ParaMode::Normal));
                     }
                 } else {
-                    sub.push(Task::Enter(c, section_depth));
+                    sub.push(Task::Enter(c, section_depth, ParaMode::Normal));
                 }
             }
             push_all(tasks, sub);
@@ -278,8 +345,13 @@ fn emit_enter(
             for (i, &c) in node.children.iter().enumerate() {
                 sub.push(Task::Append(format!(".IP {}. 4\n", i + 1)));
                 if let NodeKind::ListItem = &tree.node(c).kind {
-                    for &cc in &tree.node(c).children {
-                        sub.push(Task::EnterListItemChild(cc, section_depth));
+                    for (j, &cc) in tree.node(c).children.iter().enumerate() {
+                        let mode = if j == 0 {
+                            ParaMode::ItemFirst
+                        } else {
+                            ParaMode::ItemContinue
+                        };
+                        sub.push(Task::Enter(cc, section_depth, mode));
                     }
                 }
             }
@@ -287,7 +359,8 @@ fn emit_enter(
         }
         NodeKind::Epigraph { .. } => {
             out.push_str(".RS\n");
-            schedule(node, section_depth, ".RE\n", tasks);
+            tasks.push(Task::Append(".RE\n".to_string()));
+            schedule_indented_children(node, section_depth, tasks);
         }
         NodeKind::Extension { class_name, attrs } => {
             let visit = crate::plugins::invoke_node_visit(class_name, "man", attrs);
@@ -304,8 +377,25 @@ fn emit_enter(
         NodeKind::FieldName | NodeKind::Term => schedule(node, section_depth, "\n", tasks),
         NodeKind::Figure { .. } => schedule_children(node, section_depth, tasks),
         NodeKind::GenericAdmonition { title, .. } => {
-            let _ = writeln!(out, ".PP\n\\fB{}\\fR", title);
-            schedule_children(node, section_depth, tasks);
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            match para_mode {
+                ParaMode::Normal => out.push_str(".PP\n"),
+                ParaMode::ItemFirst => {}
+                ParaMode::ItemContinue => out.push_str(".sp\n"),
+            }
+            let _ = writeln!(out, "\\fB{}\\fR", title);
+            if para_mode == ParaMode::Normal {
+                schedule_children(node, section_depth, tasks);
+            } else {
+                let sub = node
+                    .children
+                    .iter()
+                    .map(|&c| Task::Enter(c, section_depth, ParaMode::ItemContinue))
+                    .collect();
+                push_all(tasks, sub);
+            }
         }
         NodeKind::Image { uri, .. } => {
             let _ = writeln!(out, "[image: {}]", uri);
@@ -369,18 +459,19 @@ fn emit_enter(
                 out.push('\n');
             }
             let _ = writeln!(out, ".TP\n\\fB{}\\fR", escape(sig_text));
-            let mut sub = Vec::new();
-            for (i, &c) in node.children.iter().enumerate() {
-                if i == 0 {
-                    sub.push(Task::EnterListItemChild(c, section_depth));
-                } else {
-                    sub.push(Task::Enter(c, section_depth));
-                }
-            }
-            push_all(tasks, sub);
+            schedule_indented_children(node, section_depth, tasks);
         }
         NodeKind::Paragraph => {
-            out.push_str(".PP\n");
+            match para_mode {
+                ParaMode::Normal => out.push_str(".PP\n"),
+                ParaMode::ItemFirst => {}
+                ParaMode::ItemContinue => {
+                    if !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push_str(".sp\n");
+                }
+            }
             schedule(node, section_depth, "\n", tasks);
         }
         NodeKind::Problematic { .. } => schedule_children(node, section_depth, tasks),
@@ -435,7 +526,7 @@ fn emit_enter(
                 if i > 0 {
                     sub.push(Task::Append("\t".to_string()));
                 }
-                sub.push(Task::Enter(c, section_depth));
+                sub.push(Task::Enter(c, section_depth, ParaMode::Normal));
             }
             sub.push(Task::Append("\n".to_string()));
             push_all(tasks, sub);
@@ -489,15 +580,12 @@ fn collect_table_rows(
 fn render_cell_troff(tree: &Doctree, entry_id: NodeId, section_depth: usize) -> String {
     let mut raw = String::new();
     let mut dummy_table = false;
-    let mut tasks = vec![Task::Enter(entry_id, section_depth)];
+    let mut tasks = vec![Task::Enter(entry_id, section_depth, ParaMode::Normal)];
     while let Some(task) = tasks.pop() {
         match task {
             Task::Append(s) => raw.push_str(&s),
-            Task::Enter(id, depth) => {
-                emit_enter(tree, id, depth, &mut raw, &mut tasks, &mut dummy_table);
-            }
-            Task::EnterListItemChild(id, depth) => {
-                emit_enter(tree, id, depth, &mut raw, &mut tasks, &mut dummy_table);
+            Task::Enter(id, depth, para_mode) => {
+                emit_enter(tree, id, depth, para_mode, &mut raw, &mut tasks, &mut dummy_table);
             }
         }
     }

@@ -23,15 +23,22 @@ Skip interactive prompts and generate files from command-line options and
 defaults.
 ````
 
-````{option} --sep, --no-sep
-Separate source (`source/`) and build (`build/`) directories, or keep them in
-the project root.
+### Structure Options
+
+````{option} --sep
+Separate source (`source/`) and build (`build/`) directories.
+````
+
+````{option} --no-sep
+Keep source and build directories together in the project root.
 ````
 
 ````{option} --dot <char>
 Replacement character for `_` in `_build`, `_static`, and `_templates`
 (default `_`).
 ````
+
+### Project Basic Options
 
 ````{option} -p <project>, --project <project>
 Set the {confval}`project` name.
@@ -61,21 +68,33 @@ Default source file suffix (default `.rst`).
 Root document name (default `index`).
 ````
 
+### Extension Options
+
 ````{option} --epub
 Enable EPUB output targets in the generated {file}`Makefile` and
 {file}`make.bat`.
 ````
 
-````{option} --makefile, --no-makefile
-Create or skip {file}`Makefile`.
-````
-
-````{option} --batchfile, --no-batchfile
-Create or skip {file}`make.bat`.
-````
-
 ````{option} --extensions <list>
 Comma-separated list of Sphinx extensions to enable in {file}`conf.py`.
+````
+
+### Makefile and Batchfile Options
+
+````{option} --makefile
+Generate a {file}`Makefile` in the scaffolded project.
+````
+
+````{option} --no-makefile
+Do not generate a {file}`Makefile`.
+````
+
+````{option} --batchfile
+Generate a {file}`make.bat` script in the scaffolded project.
+````
+
+````{option} --no-batchfile
+Do not generate a {file}`make.bat` script.
 ````
 
 ````{option} --use-python-impl

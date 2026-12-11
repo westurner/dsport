@@ -889,7 +889,7 @@ MANPAGE_PROGRAM_OUTS := \
 	$(patsubst %,src/pygmentsrs/docs/_build/man/%.1,$(MANPAGE_PROGRAMS_PYGMENTSRS)) \
 	$(patsubst %,src/rdfhdt/docs/_build/man/%.1,$(MANPAGE_PROGRAMS_RDFHDT)) \
 	$(patsubst %,src/sphinxdocrs/docs/_build/man/%.1,$(filter-out sg,$(MANPAGE_PROGRAMS_SPHINXDOCRS))) \
-	src/sphinxdocrs/docs/_build/man/sg.1rs \
+	src/sphinxdocrs/docs/_build/man/sg.7 \
 	$(patsubst %,src/sustainablefactory/src/transform_md/docs/_build/man/%.1,$(MANPAGE_PROGRAMS_NBCONVERTRS))
 
 .PHONY: manpages

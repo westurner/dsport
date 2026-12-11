@@ -15,12 +15,22 @@ use {manpage}`rst2html5-rs(1)`.
 ```{program} rst2html-rs
 ```
 
-````{option} --stylesheet <paths>, --embed-stylesheet, --link-stylesheet
-Configure HTML4 CSS stylesheets.
-````
-
 ````{option} --config <file>
 Read Docutils settings from {file}`<file>`.
+````
+
+### Stylesheet Options
+
+````{option} --stylesheet <paths>
+Comma-separated list of CSS stylesheet names or URLs.
+````
+
+````{option} --embed-stylesheet
+Embed CSS stylesheet contents inline inside the generated HTML4 output.
+````
+
+````{option} --link-stylesheet
+Link to external CSS stylesheets instead of embedding them.
 ````
 
 ## See Also

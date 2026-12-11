@@ -205,4 +205,4 @@ Default sandbox policy (`off`, `trusted-local`, `protected-lsp`) in
 
 ## See Also
 
-{manpage}`sphinxgrep(1)`, {manpage}`sg(1rs)`, {manpage}`sphinx-build-rs(1)`, {doc}`cli`
+{manpage}`sphinxgrep(1)`, {manpage}`sg(7)`, {manpage}`sphinx-build-rs(1)`, {doc}`cli`

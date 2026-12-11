@@ -12,7 +12,7 @@
 
 ## Description
 
-{program}`sphinxgrep` (and its short alias {manpage}`sg(1rs)`) wraps system
+{program}`sphinxgrep` (and its short alias {manpage}`sg(7)`) wraps system
 `grep` and `ripgrep` (`rg`) with exclusions loaded from {file}`conf.py`,
 executes them inside an optional OS sandbox (enabled by default), queries
 built Sphinx searchtools indexes ({file}`searchindex.js` /
@@ -49,7 +49,9 @@ Doctrees directory used to auto-discover {file}`searchindex.js` and
 ````{option} --sandbox <mode>
 Control subprocess sandboxing for `grep` and `rg`: `auto` (default, uses MXC
 when the `grep-sandbox` feature is enabled on Linux/macOS and
-`SPHINXDOCRS_SANDBOXING` is not `off`), `mxc`, `ai-sandbox`, or `off`.
+`SPHINXDOCRS_SANDBOXING` is not `off`), `mxc`, `ai-sandbox` (alias
+`ai_sandbox`), or `off`. Setting `SPHINXDOCRS_SANDBOXING=off` disables
+sandboxing globally.
 
 ```{versionadded} 0.1.0
 ```
@@ -82,7 +84,9 @@ Also search the built Sphinx searchtools index ({file}`searchindex.js` or
 ````
 
 ````{option} --index <path>
-Explicit path to {file}`searchindex.js` or {file}`searchindex.json`.
+Explicit path to {file}`searchindex.js` or {file}`searchindex.json` (implies
+{option}`--search-index` on `grep`/`ripgrep`; also accepts a build directory on
+`searchindex` and aliases {option}`--docindex-path` on `docindex`).
 ````
 
 ````{option} --language <lang>
@@ -91,7 +95,7 @@ Stemmer language for searchindex queries (defaults to {confval}`language` or
 ````
 
 ````{option} --limit <n>
-Maximum hits returned by index queries.
+Maximum hits returned by index queries (default `20` on `docindex`).
 ````
 
 ````{option} --docindex
@@ -100,34 +104,54 @@ Also search {file}`_static/docindex.json` via `docindexrs` (requires the
 ````
 
 ````{option} --docindex-path <path>
-Explicit path to {file}`docindex.json` (implies {option}`--docindex`).
+Explicit path to {file}`docindex.json` (implies {option}`--docindex`; alias
+`--index` on the `docindex` subcommand).
 ````
 
 ````{option} --docindex-type <type>
-Filter DocIndex hits by document type (`sphinx_html`, `bibliography_entry`, etc.).
+Filter DocIndex hits by document type (`sphinx_html`, `bibliography_entry`, etc.;
+alias `--type` on the `docindex` subcommand).
 ````
 
 ````{option} --json
 Emit structured JSON matches on `searchindex` and `docindex` subcommands.
 ````
 
-````{option} --include-static, --exclude-static
-Include or exclude {file}`_static` and {confval}`html_static_path` directories
+### Directory Filtering Options
+
+````{option} --include-static
+Include {file}`_static` and {confval}`html_static_path` directories
 (excluded by default).
 ````
 
-````{option} --include-build, --exclude-build
-Include or exclude {file}`_build` (excluded by default).
+````{option} --exclude-static
+Exclude {file}`_static` and {confval}`html_static_path` directories.
 ````
 
-````{option} --include-drafts, --exclude-drafts
-Include or exclude {file}`drafts` and {file}`_drafts` directories (excluded by
-default, overriding `conf.py` draft exclusions when included).
+````{option} --include-build
+Include {file}`_build` output directories (excluded by default).
 ````
 
-````{option} --include-downloads, --exclude-downloads
-Include or exclude {file}`_downloads` and configured download paths (excluded
-by default).
+````{option} --exclude-build
+Exclude {file}`_build` output directories.
+````
+
+````{option} --include-drafts
+Include {file}`drafts` and {file}`_drafts` directories, overriding `conf.py`
+draft exclusions.
+````
+
+````{option} --exclude-drafts
+Exclude {file}`drafts` and {file}`_drafts` directories (default).
+````
+
+````{option} --include-downloads
+Include {file}`_downloads` and {confval}`html_downloads_path` directories
+(excluded by default).
+````
+
+````{option} --exclude-downloads
+Exclude {file}`_downloads` and {confval}`html_downloads_path` directories.
 ````
 
 ````{option} --save <rst_file>
@@ -190,4 +214,4 @@ Relative path to the DocIndex JSON artifact (defaults to
 
 ## See Also
 
-{manpage}`sg(1rs)`, {manpage}`sphinx-outline-rs(1)`, {manpage}`sphinx-build-rs(1)`, {doc}`cli`
+{manpage}`sg(7)`, {manpage}`sphinx-outline-rs(1)`, {manpage}`sphinx-build-rs(1)`, {doc}`cli`

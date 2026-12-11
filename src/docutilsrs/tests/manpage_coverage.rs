@@ -151,8 +151,40 @@ fn test_manpage_renders_tbl_tables_with_preprocessor_header_and_custom_th() {
     );
     let vp = obj_tree.append(va, NodeKind::Paragraph);
     obj_tree.append(vp, NodeKind::Text("Initial release.".into()));
+    let vp2 = obj_tree.append(obj, NodeKind::Paragraph);
+    obj_tree.append(vp2, NodeKind::Text("Second paragraph.".into()));
+
+    let obj_empty_va = obj_tree.append(
+        obj_tree.root(),
+        NodeKind::ObjectDescription {
+            classes: "std std-option".into(),
+            ids: "cmdoption-tool-sandbox".into(),
+            sig_text: "--sandbox <mode>".into(),
+            signature_references: Vec::new(),
+            source_link: None,
+            no_contents_entry: false,
+        },
+    );
+    let p_sb = obj_tree.append(obj_empty_va, NodeKind::Paragraph);
+    obj_tree.append(p_sb, NodeKind::Text("Control sandboxing.".into()));
+    obj_tree.append(
+        obj_empty_va,
+        NodeKind::VersionModified {
+            kind: "added",
+            version: "0.1.0".into(),
+        },
+    );
 
     let obj_man = manpage(&obj_tree, &ManOptions::default(), &common::coverage_common_options());
     assert!(obj_man.contains(".TP\n\\fB\\-f <file>\\fR\n\\fBtool\\fR reads \\fIconf.py\\fR\n"), "{obj_man}");
-    assert!(obj_man.contains("\\fIAdded in version 0.1.0:\\fR Initial release.\n"), "{obj_man}");
+    assert!(
+        obj_man.contains(".sp\n\\fIAdded in version 0.1.0:\\fR Initial release.\n"),
+        "{obj_man}"
+    );
+    assert!(obj_man.contains(".sp\nSecond paragraph.\n"), "{obj_man}");
+    assert!(
+        obj_man.contains(".TP\n\\fB\\-\\-sandbox <mode>\\fR\nControl sandboxing.\n.sp\n\\fIAdded in version 0.1.0.\\fR\n"),
+        "{obj_man}"
+    );
+    assert!(!obj_man.contains("\n.PP\n"), "{obj_man}");
 }

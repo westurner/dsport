@@ -84,23 +84,47 @@ Incremental cache manifest path (default
 Force rebuilding all pages regardless of cache freshness (`web`).
 ````
 
-````{option} --out <file>, --run-lake
-Output file path for {file}`lean_decls` and optional `lake exe checkdecls`
-execution (`checkdecls`).
-````
-
-````{option} --print-tex <file>, --pdf-backend <backend>
-Input TeX path and PDF backend (`latexmk`, `ratex`, `tectonic`, or
-`tectonic-cli`) for `pdf`.
-````
-
 ````{option} --extract
 Run `extract` before `validate` and `web` (`all`).
 ````
 
-````{option} --dir <dir>, --host <addr>, --port <port>, --max-requests <n>
-HTTP serving directory, bind address (`127.0.0.1`), port (`8000`), and
-optional request cap (`serve`).
+### Declaration Check Options
+
+````{option} --out <file>
+Output file path for exported {file}`lean_decls` (`checkdecls`).
+````
+
+````{option} --run-lake
+Invoke `lake exe checkdecls` after exporting {file}`lean_decls` (`checkdecls`).
+````
+
+### PDF Build Options
+
+````{option} --print-tex <file>
+Input blueprint LaTeX path for `pdf` (default {file}`blueprint/src/print.tex`).
+````
+
+````{option} --pdf-backend <backend>
+PDF compilation backend for `pdf`: `latexmk` (default), `ratex`, `tectonic`, or
+`tectonic-cli`.
+````
+
+### HTTP Server Options
+
+````{option} --dir <dir>
+Directory served over HTTP by `serve` (default {file}`blueprint/web`).
+````
+
+````{option} --host <addr>
+Bind address for the `serve` HTTP listener (default `127.0.0.1`).
+````
+
+````{option} --port <port>
+TCP port for the `serve` HTTP listener (default `8000`).
+````
+
+````{option} --max-requests <n>
+Optional bounded request count before `serve` exits.
 ````
 
 ## See Also

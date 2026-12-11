@@ -98,7 +98,7 @@ fn domain_signature_base(sig_text: &str) -> SignatureDisplay {
         "cpp:enum" => "enum ",
         "cpp:enum-class" => "enum class ",
         "cpp:enum-struct" => "enum struct ",
-        "cpp:function" | "cpp:member" | "cpp:var" | "cpp:type" | "cpp:enumerator" => "",
+        "cpp:enumerator" | "cpp:function" | "cpp:member" | "cpp:type" | "cpp:var" => "",
         "cpp:namespace" => "namespace ",
         "cpp:struct" => "struct ",
         "cpp:union" => "union ",
@@ -220,10 +220,10 @@ fn cpp_type_signature(prefix_len: usize, rest: &str) -> SignatureDisplay {
 
 fn c_signature_text(prefix_len: usize, directive: &str, rest: &str) -> SignatureDisplay {
     let keyword = match directive {
+        "enum" => "enum ",
+        "enumerator" | "function" | "macro" | "member" | "type" | "var" => "",
         "struct" => "struct ",
         "union" => "union ",
-        "enum" => "enum ",
-        "function" | "member" | "type" | "var" | "macro" | "enumerator" => "",
         _ => {
             return SignatureDisplay {
                 text: format!("c:{directive} {rest}"),

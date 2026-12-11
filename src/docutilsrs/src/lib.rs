@@ -30,8 +30,9 @@ pub use doctree::{Doctree, NodeAttributeValue, NodeKind};
 pub use encoding::{SourceDecodeError, decode_source, decode_source_auto};
 pub use html5_writer::html5;
 pub use latex_ast::{
-    LatexDocumentAst, LatexItem, LatexMetadata, LatexSectionNode, TexIncludedFile, parse_tex_file,
-    parse_tex_str, parse_tex_to_doctree, parse_tex_to_doctree_with_dependencies,
+    LatexDocumentAst, LatexItem, LatexMetadata, LatexSectionNode, TexFrontmatterSplit,
+    TexIncludedFile, parse_tex_file, parse_tex_str, parse_tex_to_doctree,
+    parse_tex_to_doctree_with_dependencies, split_tex_frontmatter,
 };
 pub use latex_writer::{latex, latex_body};
 pub use manpage_writer::manpage;

@@ -16,11 +16,31 @@ pub fn preprocess(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut colon_stack: Vec<usize> = Vec::new();
     let mut in_dollar_block = false;
+    let mut code_fence: Option<(char, usize)> = None;
 
     for line in input.split_inclusive('\n') {
         let body = line.trim_end_matches(['\r', '\n']);
         let leading = body.len() - body.trim_start().len();
         let trimmed = &body[leading..];
+
+        if !in_dollar_block {
+            if let Some((fence_ch, fence_len)) = code_fence {
+                let run = trimmed.chars().take_while(|&c| c == fence_ch).count();
+                if run >= fence_len && trimmed[run..].trim().is_empty() {
+                    code_fence = None;
+                }
+                out.push_str(line);
+                continue;
+            }
+            if let Some(fence_ch) = trimmed.chars().next().filter(|&c| c == '`' || c == '~') {
+                let run = trimmed.chars().take_while(|&c| c == fence_ch).count();
+                if run >= 3 && (fence_ch != '`' || !trimmed[run..].contains('`')) {
+                    code_fence = Some((fence_ch, run));
+                    out.push_str(line);
+                    continue;
+                }
+            }
+        }
 
         // Block math fence: a line that is exactly "$$" toggles a fenced math
         // block. We don't try to capture inline-trailing content here — that is
@@ -102,6 +122,12 @@ mod tests {
     #[test]
     fn passthrough_when_no_constructs() {
         let src = "hello *world*\n";
+        assert_eq!(preprocess(src), src);
+    }
+
+    #[test]
+    fn ignores_dollar_math_and_colon_fences_inside_code_fences() {
+        let src = "````markdown\n$$\nx = 1\n$$\n:::{note}\nhi\n:::\n````\n";
         assert_eq!(preprocess(src), src);
     }
 }

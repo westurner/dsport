@@ -841,4 +841,219 @@ fn toctree_and_yaml_toc_resolve_tex_and_latex_source_suffixes() {
     assert!(env.check_consistency().is_empty(), "{:?}", env.check_consistency());
 }
 
+#[test]
+fn latex_yaml_frontmatter_and_begin_toctree_integrate_with_sphinx_build() {
+    use std::collections::HashMap;
+    use sphinxdocrs::application::SphinxApp;
+
+    let tmp = TempDir::new().unwrap();
+    let srcdir = tmp.path().join("src");
+    let outdir = tmp.path().join("out");
+    let doctreedir = tmp.path().join("doctrees");
+    std::fs::create_dir_all(srcdir.join("chapters")).unwrap();
+
+    std::fs::write(
+        srcdir.join("conf.py"),
+        "project = 'TeXBook'\nroot_doc = 'index'\nsource_suffix = {'.tex': 'latex', '.latex': 'latex'}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("index.tex"),
+        concat!(
+            "% ---\n",
+            "% title: Book Index\n",
+            "% author:\n",
+            "%   - Ada Lovelace\n",
+            "%   - Alan Turing\n",
+            "% category: reference\n",
+            "% ---\n",
+            "\\section{Overview}\n",
+            "Welcome.\n\n",
+            "\\begin{toctree}[maxdepth=2, caption=Chapters]\n",
+            "Custom Intro <chapters/intro.tex>\n",
+            "chapters/proofs.latex\n",
+            "\\end{toctree}\n\n",
+            "\\begin{toctree}\n",
+            ":hidden:\n",
+            "chapters/appendix.tex\n",
+            "\\end{toctree}\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("chapters/intro.tex"),
+        "---\ntitle: Introduction\ndate: 2026-12-11\n---\n\\section{Intro}\nBody.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("chapters/proofs.latex"),
+        "\\title{Proofs}\n\\section{Lemmas}\nBody.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("chapters/appendix.tex"),
+        "\\title{Appendix}\n\\section{Extra}\nHidden.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("standalone.tex"),
+        "% ---\n% title: Standalone Note\n% orphan: true\n% ---\n\\section{Note}\nOrphan ok.\n",
+    )
+    .unwrap();
+
+    let mut app = SphinxApp::new(&srcdir, &outdir, &doctreedir, "html", HashMap::new()).unwrap();
+    app.build().unwrap();
+
+    {
+        let env = app.env.borrow();
+        assert_eq!(env.get_title("index"), Some("Book Index"));
+        assert_eq!(env.get_title("chapters/intro"), Some("Introduction"));
+        assert_eq!(env.get_title("standalone"), Some("Standalone Note"));
+        assert_eq!(
+            env.metadata["index"].get("author").map(String::as_str),
+            Some("Ada Lovelace, Alan Turing")
+        );
+        assert_eq!(
+            env.metadata["index"].get("category").map(String::as_str),
+            Some("reference")
+        );
+        assert_eq!(
+            env.metadata["chapters/intro"].get("date").map(String::as_str),
+            Some("2026-12-11")
+        );
+        assert_eq!(
+            env.toctree_includes.get("index"),
+            Some(&vec![
+                "chapters/intro".to_string(),
+                "chapters/proofs".to_string(),
+            ])
+        );
+        assert_eq!(
+            env.hidden_toctree_includes.get("index"),
+            Some(&vec!["chapters/appendix".to_string()])
+        );
+        assert_eq!(
+            env.longtitles.get("chapters/intro").map(String::as_str),
+            Some("Custom Intro")
+        );
+        assert!(app.warnings.is_empty(), "warnings: {:?}", app.warnings);
+    }
+
+    let index_html = std::fs::read_to_string(outdir.join("index.html")).unwrap();
+    let body_html = index_html.split("<div class=\"sphinxsidebar\"").next().unwrap();
+    assert!(body_html.contains("toctree-wrapper compound"), "{index_html}");
+    assert!(body_html.contains("Custom Intro"), "{index_html}");
+    assert!(body_html.contains("chapters/proofs.html"), "{index_html}");
+    assert!(!body_html.contains("chapters/appendix.html"), "{index_html}");
+    assert!(index_html.contains("chapters/appendix.html"), "{index_html}");
+}
+
+#[test]
+fn source_role_and_rust_autodoc_viewcode_emit_line_and_symbol_anchors() {
+    use std::collections::HashMap;
+    use sphinxdocrs::application::SphinxApp;
+
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let src_code = root.join("src");
+    let docs = root.join("docs");
+    let outdir = root.join("out");
+    let doctrees = root.join("doctrees");
+    std::fs::create_dir_all(&src_code).unwrap();
+    std::fs::create_dir_all(&docs).unwrap();
+
+    // Mark workspace root so `workspace_root_for_source_links` resolves relative paths under `root`.
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = []\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src_code.join("demo.rs"),
+        concat!(
+            "//! Demo module docs.\n\n",
+            "/// Public helper function.\n",
+            "pub fn helper(x: i32) -> i32 {\n",
+            "    x + 1\n",
+            "}\n\n",
+            "#[cfg(test)]\n",
+            "mod tests {\n",
+            "    #[test]\n",
+            "    fn helper_works() {\n",
+            "        assert_eq!(super::helper(1), 2);\n",
+            "    }\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        docs.join("conf.py"),
+        concat!(
+            "project = 'Demo'\n",
+            "extensions = ['sphinx.ext.autodoc', 'sphinx.ext.viewcode']\n",
+            "source_suffix = {'.md': 'myst', '.rst': 'restructuredtext'}\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        docs.join("index.md"),
+        concat!(
+            "# Demo Docs\n\n",
+            "```{toctree}\n",
+            "api\n",
+            "```\n\n",
+            "See {rust:func}`demo::helper`, ",
+            "{source}`helper lines <src/demo.rs#L4-6>`, and ",
+            "{source}`src/demo.rs#helper_works`.\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        docs.join("api.md"),
+        concat!(
+            "# API\n\n",
+            "```{eval-rst}\n",
+            ".. rust:module:: demo\n",
+            "   :source: ../src/demo.rs\n",
+            "```\n",
+        ),
+    )
+    .unwrap();
+
+    let mut app = SphinxApp::new(&docs, &outdir, &doctrees, "html", HashMap::new()).unwrap();
+    app.build().unwrap();
+
+    let index_html = std::fs::read_to_string(outdir.join("index.html")).unwrap();
+    assert!(
+        index_html.contains("href=\"api.html#rust-function-demo-helper\""),
+        "{index_html}"
+    );
+    assert!(
+        index_html.contains("href=\"_sources/src/demo.rs.html#L4-L6\""),
+        "{index_html}"
+    );
+    assert!(
+        index_html.contains("href=\"_sources/src/demo.rs.html#helper_works\""),
+        "{index_html}"
+    );
+
+    let view_source_html = std::fs::read_to_string(outdir.join("_sources/src/demo.rs.html")).unwrap();
+    assert!(view_source_html.contains("id=\"L4\""), "{view_source_html}");
+    assert!(view_source_html.contains("id=\"L6\""), "{view_source_html}");
+    assert!(view_source_html.contains("id=\"helper\""), "{view_source_html}");
+    assert!(view_source_html.contains("id=\"helper_works\""), "{view_source_html}");
+    assert!(view_source_html.contains("highlightRange"), "{view_source_html}");
+
+    let api_html = std::fs::read_to_string(outdir.join("api.html")).unwrap();
+    assert!(
+        api_html.contains("href=\"_modules/demo.html#helper\""),
+        "{api_html}"
+    );
+
+    let viewcode_html = std::fs::read_to_string(outdir.join("_modules/demo.html")).unwrap();
+    assert!(viewcode_html.contains("id=\"helper\""), "{viewcode_html}");
+    assert!(viewcode_html.contains("id=\"L4\""), "{viewcode_html}");
+}
+
+
 

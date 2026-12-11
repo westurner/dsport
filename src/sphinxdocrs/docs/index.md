@@ -48,6 +48,8 @@ remain available here:
    :caption: Package documentation
 
    cli
+   latex
+   api
    libraries
    sphinxdocrs-bibtex
    bibliography

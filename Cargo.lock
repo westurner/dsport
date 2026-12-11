@@ -1695,6 +1695,7 @@ dependencies = [
  "rvcr",
  "serde",
  "serde_json",
+ "serde_yaml",
  "wiremock",
 ]
 

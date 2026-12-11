@@ -2883,6 +2883,15 @@ fn parse_directive(
                 }
             } else if objtype == "lean" {
                 format!("lean-{}", normalize_id(object_name))
+            } else if objtype == "rust" {
+                let decl_kind = match name.strip_prefix("rust:").unwrap_or("object") {
+                    "type" => "type_alias",
+                    "associatedconst" => "associated_constant",
+                    "associatedtype" => "associated_type",
+                    other => other,
+                };
+                let target_name = argument.split_whitespace().next().unwrap_or(argument);
+                format!("rust-{decl_kind}-{}", normalize_id(target_name))
             } else {
                 format!("{objtype}-{}", normalize_id(argument))
             };
@@ -6357,14 +6366,18 @@ fn emit_role(
             );
             push_text(tree, n, &display_name);
         }
-        "ref" | "doc" | "download" | "envvar" | "event" | "option" | "term" | "py:attr"
-        | "py:class" | "py:data" | "py:deco" | "py:func" | "py:meth" | "py:mod" | "attr"
-        | "class" | "data" | "exc" | "func" | "meth" | "mod" | "c:data" | "c:enum"
+        "ref" | "doc" | "download" | "source" | "envvar" | "event" | "option" | "term"
+        | "py:attr" | "py:class" | "py:data" | "py:deco" | "py:func" | "py:meth" | "py:mod"
+        | "attr" | "class" | "data" | "exc" | "func" | "meth" | "mod" | "c:data" | "c:enum"
         | "c:enumerator" | "c:expr" | "c:func" | "c:function" | "c:macro" | "c:member"
         | "c:struct" | "c:texpr" | "c:type" | "c:union" | "c:var" | "cpp:any" | "cpp:class"
         | "cpp:concept" | "cpp:enum" | "cpp:enumerator" | "cpp:expr" | "cpp:func"
         | "cpp:function" | "cpp:member" | "cpp:struct" | "cpp:templateparam" | "cpp:texpr"
-        | "cpp:type" | "cpp:union" | "cpp:var" | "rst:dir" | "rst:role" => {
+        | "cpp:type" | "cpp:union" | "cpp:var" | "rst:dir" | "rst:role"
+        | "rust:associatedconst" | "rust:associatedtype" | "rust:const" | "rust:enum"
+        | "rust:field" | "rust:func" | "rust:impl" | "rust:macro" | "rust:meth"
+        | "rust:mod" | "rust:static" | "rust:struct" | "rust:trait" | "rust:type"
+        | "rust:union" | "rust:variant" => {
             let explicit_title_index = content.char_indices().find_map(|(index, character)| {
                 (character == '<'
                     && content[..index]

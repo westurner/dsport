@@ -62,6 +62,92 @@ pub struct TexIncludedFile {
     pub is_literal: bool,
 }
 
+/// Result of splitting a `.tex` / `.latex` document into optional YAML frontmatter
+/// (`---` ... `---` or TeX-commented `% ---` ... `% ---`) and body.
+#[derive(Debug, Clone, Default)]
+pub struct TexFrontmatterSplit<'a> {
+    pub front_matter: Option<serde_yaml::Value>,
+    pub raw_front_matter: Option<String>,
+    pub body: &'a str,
+}
+
+/// Split a `.tex` / `.latex` source string into optional YAML frontmatter and
+/// the remaining LaTeX body.
+///
+/// Recognizes either plain MyST-style YAML frontmatter (`---` on line 1,
+/// closed by `---` or `...`) or TeX-commented YAML frontmatter (`% ---` on
+/// line 1, closed by `% ---` or `% ...`, with `%` / `% ` stripped from each
+/// YAML line so standard LaTeX compilers treat the block as comments).
+pub fn split_tex_frontmatter(source: &str) -> TexFrontmatterSplit<'_> {
+    let mut lines = source.split_inclusive('\n');
+    let Some(first) = lines.next() else {
+        return TexFrontmatterSplit {
+            front_matter: None,
+            raw_front_matter: None,
+            body: source,
+        };
+    };
+    let first_trimmed = first.trim_end_matches(['\r', '\n']);
+    let commented = match first_trimmed {
+        "---" => false,
+        "% ---" => true,
+        _ => {
+            return TexFrontmatterSplit {
+                front_matter: None,
+                raw_front_matter: None,
+                body: source,
+            };
+        }
+    };
+
+    let after_open = source.len() - lines.clone().map(str::len).sum::<usize>();
+    let mut cursor = after_open;
+    let mut yaml_lines = Vec::new();
+    for line in lines {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if commented {
+            if trimmed == "% ---" || trimmed == "% ..." {
+                let raw = yaml_lines.join("\n");
+                let body_start = cursor + line.len();
+                let body = source.get(body_start..).unwrap_or("");
+                let parsed = serde_yaml::from_str::<serde_yaml::Value>(&raw).ok();
+                return TexFrontmatterSplit {
+                    front_matter: parsed,
+                    raw_front_matter: Some(raw),
+                    body,
+                };
+            }
+            let Some(after_pct) = trimmed.strip_prefix('%') else {
+                return TexFrontmatterSplit {
+                    front_matter: None,
+                    raw_front_matter: None,
+                    body: source,
+                };
+            };
+            yaml_lines.push(after_pct.strip_prefix(' ').unwrap_or(after_pct));
+        } else if trimmed == "---" || trimmed == "..." {
+            let raw = yaml_lines.join("\n");
+            let body_start = cursor + line.len();
+            let body = source.get(body_start..).unwrap_or("");
+            let parsed = serde_yaml::from_str::<serde_yaml::Value>(&raw).ok();
+            return TexFrontmatterSplit {
+                front_matter: parsed,
+                raw_front_matter: Some(raw),
+                body,
+            };
+        } else {
+            yaml_lines.push(trimmed);
+        }
+        cursor += line.len();
+    }
+
+    TexFrontmatterSplit {
+        front_matter: None,
+        raw_front_matter: None,
+        body: source,
+    }
+}
+
 /// Parse a `.tex` file (recursively resolving `\input{...}` / `\include{...}`
 /// relative to each file's directory with cycle protection) into a typed
 /// [`LatexDocumentAst`].
@@ -198,7 +284,19 @@ fn append_item(tree: &mut Doctree, parent: NodeId, item: &LatexItem) {
             label,
             body,
         } => {
-            if matches!(name.as_str(), "verbatim" | "lstlisting") {
+            if name == "toctree" {
+                let (caption, maxdepth, hidden, entries) =
+                    parse_tex_toctree_env(optional_arg.as_deref(), body);
+                tree.append(
+                    parent,
+                    NodeKind::Toctree {
+                        caption,
+                        maxdepth,
+                        hidden,
+                        entries,
+                    },
+                );
+            } else if matches!(name.as_str(), "verbatim" | "lstlisting") {
                 let lb = tree.append(
                     parent,
                     NodeKind::LiteralBlock {
@@ -284,6 +382,115 @@ fn record_tex_dependency(deps: &mut Vec<TexIncludedFile>, path: PathBuf, is_lite
     }
 }
 
+fn yaml_scalar_string(value: &serde_yaml::Value) -> Option<String> {
+    match value {
+        serde_yaml::Value::String(s) => Some(s.clone()),
+        serde_yaml::Value::Number(n) => Some(n.to_string()),
+        serde_yaml::Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn apply_tex_frontmatter_metadata(
+    front_matter: Option<&serde_yaml::Value>,
+    metadata: &mut LatexMetadata,
+) {
+    let Some(serde_yaml::Value::Mapping(map)) = front_matter else {
+        return;
+    };
+    if metadata.title.is_none()
+        && let Some(val) = map.get(serde_yaml::Value::String("title".into()))
+        && let Some(s) = yaml_scalar_string(val)
+    {
+        metadata.title = Some(s);
+    }
+    if metadata.author.is_none()
+        && let Some(val) = map.get(serde_yaml::Value::String("author".into()))
+    {
+        if let Some(s) = yaml_scalar_string(val) {
+            metadata.author = Some(s);
+        } else if let Some(seq) = val.as_sequence() {
+            let authors: Vec<String> = seq.iter().filter_map(yaml_scalar_string).collect();
+            if !authors.is_empty() {
+                metadata.author = Some(authors.join(", "));
+            }
+        }
+    }
+    if metadata.date.is_none()
+        && let Some(val) = map.get(serde_yaml::Value::String("date".into()))
+        && let Some(s) = yaml_scalar_string(val)
+    {
+        metadata.date = Some(s);
+    }
+}
+
+fn parse_tex_toctree_env(
+    optional_arg: Option<&str>,
+    body: &str,
+) -> (Option<String>, i32, bool, Vec<String>) {
+    let mut caption: Option<String> = None;
+    let mut maxdepth: i32 = 0;
+    let mut hidden = false;
+    let mut entries = Vec::new();
+
+    if let Some(opts) = optional_arg {
+        for raw_part in opts.split(',') {
+            let part = raw_part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            if part == "hidden" {
+                hidden = true;
+            } else if let Some((k, v)) = part.split_once('=') {
+                let key = k.trim();
+                let val = v.trim().trim_matches('"').trim_matches('\'');
+                match key {
+                    "maxdepth" => maxdepth = val.parse().unwrap_or(0),
+                    "caption" if !val.is_empty() => caption = Some(val.to_string()),
+                    "hidden" => hidden = matches!(val, "true" | "1" | "yes"),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    for raw_line in body.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix(':')
+            && let Some((key, val)) = rest.split_once(':')
+        {
+            match key.trim() {
+                "maxdepth" => maxdepth = val.trim().parse().unwrap_or(0),
+                "caption" => {
+                    let cap = val.trim();
+                    if !cap.is_empty() {
+                        caption = Some(cap.to_string());
+                    }
+                }
+                "hidden" => hidden = true,
+                _ => {}
+            }
+            continue;
+        }
+        let target = trimmed
+            .strip_suffix('>')
+            .and_then(|s| s.rsplit_once(" <").map(|(_, t)| t))
+            .unwrap_or(trimmed);
+        let normalized = [".ipynb", ".rst", ".md", ".txt", ".tex", ".latex"]
+            .iter()
+            .find_map(|sfx| target.strip_suffix(sfx))
+            .unwrap_or(target);
+        if !normalized.is_empty() {
+            entries.push(normalized.to_string());
+        }
+    }
+
+    (caption, maxdepth, hidden, entries)
+}
+
 fn parse_tex_str_into(
     source: &str,
     base_dir: &Path,
@@ -292,8 +499,10 @@ fn parse_tex_str_into(
     ast: &mut LatexDocumentAst,
     deps: &mut Vec<TexIncludedFile>,
 ) -> Result<(), std::io::Error> {
+    let split = split_tex_frontmatter(source);
+    apply_tex_frontmatter_metadata(split.front_matter.as_ref(), &mut ast.metadata);
     let mut prose_buf = Vec::new();
-    let lines: Vec<&str> = source.lines().collect();
+    let lines: Vec<&str> = split.body.lines().collect();
     let mut idx = 0usize;
 
     let flush_prose = |buf: &mut Vec<String>,
@@ -834,5 +1043,67 @@ tail\end{note}
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn split_tex_frontmatter_and_toctree_env_support_plain_and_commented_yaml() {
+        let plain = "---\ntitle: Plain Title\nauthor:\n  - Alice\n  - Bob\ndate: 2026-12-11\n---\n\\section{Body}\n";
+        let split_plain = split_tex_frontmatter(plain);
+        assert!(split_plain.front_matter.is_some());
+        assert_eq!(split_plain.body, "\\section{Body}\n");
+        let ast_plain = parse_tex_str(plain, Path::new(".")).unwrap();
+        assert_eq!(ast_plain.metadata.title.as_deref(), Some("Plain Title"));
+        assert_eq!(ast_plain.metadata.author.as_deref(), Some("Alice, Bob"));
+        assert_eq!(ast_plain.metadata.date.as_deref(), Some("2026-12-11"));
+
+        let commented = concat!(
+            "% ---\n",
+            "% title: Commented Title\n",
+            "% author: Carol\n",
+            "% date: 2026-12-11\n",
+            "% ...\n",
+            "\\begin{toctree}[maxdepth=2, caption=Chapters]\n",
+            "intro\n",
+            "Custom <chapters/proofs.tex>\n",
+            "\\end{toctree}\n",
+            "\\begin{toctree}\n",
+            ":hidden:\n",
+            "appendix.latex\n",
+            "\\end{toctree}\n",
+        );
+        let split_commented = split_tex_frontmatter(commented);
+        assert!(split_commented.front_matter.is_some());
+        let tree = parse_tex_to_doctree(commented, "index.tex");
+        assert!(matches!(
+            &tree.node(tree.root()).kind,
+            NodeKind::Document { title, .. } if title == "Commented Title"
+        ));
+        let toctrees: Vec<_> = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Toctree {
+                    caption,
+                    maxdepth,
+                    hidden,
+                    entries,
+                } => Some((caption.clone(), *maxdepth, *hidden, entries.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            toctrees,
+            vec![
+                (
+                    Some("Chapters".to_string()),
+                    2,
+                    false,
+                    vec!["intro".to_string(), "chapters/proofs".to_string()],
+                ),
+                (None, 0, true, vec!["appendix".to_string()]),
+            ]
+        );
+
+        let unterminated = "% ---\n% title: Broken\n\\section{Still body}\n";
+        assert!(split_tex_frontmatter(unterminated).front_matter.is_none());
+        assert_eq!(split_tex_frontmatter(unterminated).body, unterminated);
     }
 }

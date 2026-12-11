@@ -182,7 +182,7 @@ fn node_attribute<'a>(
     }
 }
 
-// ── project shim ─────────────────────────────────────────────────────────────
+/// # project shim
 
 /// Minimal project descriptor for the environment.
 ///
@@ -214,7 +214,7 @@ impl EnvProject {
     }
 }
 
-// ── config status constants ───────────────────────────────────────────────────
+/// # config status constants
 
 /// Config is not yet evaluated.
 pub const CONFIG_UNSET: i32 = -1;
@@ -227,7 +227,7 @@ pub const CONFIG_CHANGED: i32 = 3;
 /// Extension set has changed.
 pub const CONFIG_EXTENSIONS_CHANGED: i32 = 4;
 
-// ── default docutils settings ─────────────────────────────────────────────────
+/// # default docutils settings
 
 /// Default docutils writer settings injected by Sphinx.
 ///
@@ -252,7 +252,7 @@ pub fn default_settings() -> HashMap<String, String> {
     m
 }
 
-// ── BuildEnvironment ──────────────────────────────────────────────────────────
+/// # BuildEnvironment
 
 /// Global build environment — the central accumulator for a Sphinx build.
 ///
@@ -263,13 +263,16 @@ pub fn default_settings() -> HashMap<String, String> {
 /// (matching the default-dict behaviour in Python).
 #[derive(Debug, Clone)]
 pub struct BuildEnvironment {
-    // ── source paths ─────────────────────────────────────────────────────────
+    /// # Source paths
+
     /// Absolute path to the source directory.
     pub srcdir: PathBuf,
+
     /// Absolute path to the doctree output directory.
     pub doctreedir: PathBuf,
 
-    // ── config ───────────────────────────────────────────────────────────────
+    /// # Config
+
     /// The project config (from `conf.py`).
     pub config: SphinxConfig,
     /// Change status vs. the previous build.
@@ -277,17 +280,28 @@ pub struct BuildEnvironment {
     /// Human-readable explanation of the config status.
     pub config_status_extra: String,
 
-    // ── project ──────────────────────────────────────────────────────────────
+    /// # Event bus
+    /// Optional handle to the app's native event bus (**H4a**), set by
+    /// [`crate::application::SphinxApp`] before dispatching to a builder so
+    /// the write phase can emit `html-page-context` (H6c) per page. `None`
+    /// when there is no owning app (e.g. a builder driven directly in a
+    /// test) — event emission is then simply skipped.
+    pub events: EventsHandle,
+
+    /// # Project
     /// The `Project` (docname↔path mapping).
     pub project: EnvProject,
 
-    // ── docutils settings ─────────────────────────────────────────────────────
+    /// # Docutils settings
+
     /// Docutils writer settings.
     pub settings: HashMap<String, String>,
+
     /// Role names registered by Sphinx extensions before the read phase.
     pub registered_roles: HashSet<String>,
 
-    // ── document inventory ────────────────────────────────────────────────────
+    /// # Document inventory
+
     /// docname → time of reading (integer microseconds).
     pub all_docs: HashMap<String, i64>,
 
@@ -304,11 +318,11 @@ pub struct BuildEnvironment {
     /// Docnames that must always be re-read.
     pub reread_always: HashSet<String>,
 
-    // ── metadata ─────────────────────────────────────────────────────────────
+    /// # Metadata
     /// docname → metadata dict (arbitrary string key-value pairs).
     pub metadata: HashMap<String, HashMap<String, String>>,
 
-    // ── TOC inventory ────────────────────────────────────────────────────────
+    /// # TOC inventory
     /// docname → title text.
     pub titles: HashMap<String, String>,
 
@@ -323,6 +337,7 @@ pub struct BuildEnvironment {
 
     /// docname → list of toctree include files.
     pub toctree_includes: HashMap<String, Vec<String>>,
+
     /// docname → entries available only through hidden toctrees.
     pub hidden_toctree_includes: HashMap<String, Vec<String>>,
 
@@ -335,20 +350,34 @@ pub struct BuildEnvironment {
     /// Docnames that contain `:numbered:` toctrees.
     pub numbered_toctrees: HashSet<String>,
 
-    // ── domain data ───────────────────────────────────────────────────────────
-    /// domainname → domain-specific data (free-form string map).
-    pub domaindata: HashMap<String, HashMap<String, String>>,
-    /// Parsed external inventories loaded on first cross-reference lookup.
-    external_inventories: std::sync::OnceLock<Vec<crate::intersphinx::Inventory>>,
+    /// # Build state
 
-    // ── scratch ────────────────────────────────────────────────────────────────
     /// Per-read temporary data cleared at the start of each document read.
     pub temp_data: HashMap<String, String>,
 
     /// Cross-reference context (e.g. current module, current class).
     pub ref_context: HashMap<String, String>,
 
-    // ── domains (Tier H3) ────────────────────────────────────────────────────
+    /// docname → cross-references recovered from that document's source
+    /// during the read phase (**H5b**). See `crate::domains`' module doc
+    /// for why this is a text-scan result rather than real `pending_xref`
+    /// doctree nodes.
+    pub pending_xrefs: HashMap<String, Vec<PendingXref>>,
+
+    /// docname → `.. index::` entries recovered from that document's
+    /// source during the read phase (**H3d**/**H5e** input).
+    pub indexentries: HashMap<String, Vec<IndexEntry>>,
+
+    /// # Domains
+
+    /// domainname → domain-specific data (free-form string map).
+    pub domaindata: HashMap<String, HashMap<String, String>>,
+
+    /// Diagnostics collected while registering family-domain declarations
+    /// during the current read pass; drained by `SphinxApp` after `read_docs`.
+    pub domain_warnings: Vec<String>,
+
+    /// ## Domains supported by sphinx
     /// The `std` domain: labels, documents, glossary terms (**H3a**).
     pub std_domain: StdDomain,
     /// The `rst` domain: `rst:directive` / `rst:role` descriptions (**H3c**).
@@ -361,33 +390,26 @@ pub struct BuildEnvironment {
     pub c_domain: CDomain,
     /// The `cpp` domain: C++ declarations and function parameters.
     pub cpp_domain: CPPDomain,
-    /// Diagnostics collected while registering family-domain declarations
-    /// during the current read pass; drained by `SphinxApp` after `read_docs`.
-    pub domain_warnings: Vec<String>,
+
+    /// ## Domains supported by sphinxdocrs
     /// The `rust` domain: declarations lowered from rustdoc JSON (**H14c**).
     pub rust_domain: RustDomain,
     /// The `lean` domain: declarations lowered from Arborium (**H14d**).
     pub lean_domain: LeanDomain,
+
+    /// # Intersphinx inventory
+    /// Parsed external **Intersphinx** inventories loaded on first lookup.
+    /// - https://www.sphinx-doc.org/en/master/usage/extensions/intersphinx.html
+    /// - https://docs.readthedocs.com/platform/stable/guides/intersphinx.html
+    external_inventories: std::sync::OnceLock<Vec<crate::intersphinx::Inventory>>,
+
+    /// # Source snapshots
     /// Source-analysis snapshots retained for incremental invalidation and
     /// backend diagnostics (**H14f**).
     pub source_snapshots: HashMap<String, AnalysisSnapshot>,
-    /// docname → cross-references recovered from that document's source
-    /// during the read phase (**H5b**). See `crate::domains`' module doc
-    /// for why this is a text-scan result rather than real `pending_xref`
-    /// doctree nodes.
-    pub pending_xrefs: HashMap<String, Vec<PendingXref>>,
-    /// docname → `.. index::` entries recovered from that document's
-    /// source during the read phase (**H3d**/**H5e** input).
-    pub indexentries: HashMap<String, Vec<IndexEntry>>,
 
-    /// Optional handle to the app's native event bus (**H4a**), set by
-    /// [`crate::application::SphinxApp`] before dispatching to a builder so
-    /// the write phase can emit `html-page-context` (H6c) per page. `None`
-    /// when there is no owning app (e.g. a builder driven directly in a
-    /// test) — event emission is then simply skipped.
-    pub events: EventsHandle,
+    /// # extension-registered page assets (H4c)
 
-    // ── extension-registered page assets (H4c) ───────────────────────────────
     /// CSS files registered by a Python extension's `app.add_css_file(...)`
     /// during `setup(app)` (or an event listener it connects). Synced from
     /// `SphinxApp::assets` by [`crate::application::SphinxApp::build`] just
@@ -395,6 +417,7 @@ pub struct BuildEnvironment {
     /// template list by `crate::theme_render::build_global_context`
     /// alongside whatever is discovered under `outdir/_static/`.
     pub added_css_files: Vec<crate::registry::CssFile>,
+
     /// JS files registered via `app.add_js_file(...)`. See
     /// `added_css_files`.
     pub added_js_files: Vec<crate::registry::JsFile>,
@@ -448,6 +471,7 @@ impl BuildEnvironment {
             config,
             config_status: CONFIG_UNSET,
             config_status_extra: String::new(),
+            events: EventsHandle::default(),
             project,
             settings,
             registered_roles: HashSet::new(),
@@ -471,18 +495,17 @@ impl BuildEnvironment {
             temp_data: HashMap::new(),
             ref_context: HashMap::new(),
             std_domain: StdDomain::new(),
-            rst_domain: RstDomain::new(),
-            py_domain: PyDomain::new(),
-            js_domain: JsDomain::new(),
             c_domain: CDomain::new(),
             cpp_domain: CPPDomain::new(),
-            domain_warnings: Vec::new(),
-            rust_domain: RustDomain::new(),
+            js_domain: JsDomain::new(),
             lean_domain: LeanDomain::new(),
+            py_domain: PyDomain::new(),
+            rst_domain: RstDomain::new(),
+            rust_domain: RustDomain::new(),
+            domain_warnings: Vec::new(),
             source_snapshots: HashMap::new(),
             pending_xrefs: HashMap::new(),
             indexentries: HashMap::new(),
-            events: EventsHandle::default(),
             added_css_files: Vec::new(),
             added_js_files: Vec::new(),
         }
@@ -641,7 +664,7 @@ impl BuildEnvironment {
         objects
     }
 
-    // ── document tracking ─────────────────────────────────────────────────────
+    /// # document tracking
 
     /// Record that `docname` was read at time `read_time` (μs since epoch).
     ///
@@ -803,7 +826,7 @@ impl BuildEnvironment {
         self.ref_context.clear();
     }
 
-    // ── config status ─────────────────────────────────────────────────────────
+    /// # config status
 
     /// Set config status and explanation.
     pub fn set_config_status(&mut self, status: i32, extra: impl Into<String>) {
@@ -822,7 +845,7 @@ impl BuildEnvironment {
         }
     }
 
-    // ── found_docs proxy ──────────────────────────────────────────────────────
+    /// # found_docs proxy
 
     /// Delegates to `self.project.docnames`.
     ///
@@ -831,7 +854,7 @@ impl BuildEnvironment {
         &self.project.docnames
     }
 
-    // ── H2a: file discovery ───────────────────────────────────────────────────
+    /// # H2a: file discovery
 
     /// Walk `self.srcdir`, honouring `exclude_patterns` / `include_patterns`
     /// from config, and populate `self.project.docnames` (+ path map).
@@ -952,7 +975,7 @@ impl BuildEnvironment {
         self.srcdir.join(format!("{docname}{first_suffix}"))
     }
 
-    // ── H2b: doctree store ────────────────────────────────────────────────────
+    /// # H2b: doctree store
 
     /// Path to the persisted doctree for `docname` under `self.doctreedir`.
     pub fn doctree_path(&self, docname: &str) -> Result<PathBuf, BuildError> {
@@ -1625,7 +1648,7 @@ impl BuildEnvironment {
         }
     }
 
-    // ── H2c: read phase ───────────────────────────────────────────────────────
+    /// # H2c: read phase
 
     /// Read every doc in [`found_docs`](Self::found_docs), recording titles
     /// and toctree entries, and persisting each parsed doctree to the store
@@ -1901,7 +1924,41 @@ impl BuildEnvironment {
             .insert(docname.to_owned(), source.to_owned());
         self.dependencies.remove(docname);
         self.included.remove(docname);
+        self.metadata.remove(docname);
         self.note_configured_bibliography_dependencies_for(docname);
+        let doc_path = self.doc2path(docname);
+        if matches!(self.parser_for_path(&doc_path).as_str(), "tex" | "latex") {
+            let split = docutilsrs::split_tex_frontmatter(source);
+            if let Some(serde_yaml::Value::Mapping(map)) = split.front_matter {
+                let doc_meta = self.metadata.entry(docname.to_owned()).or_default();
+                for (k, v) in map {
+                    let Some(key) = k.as_str().map(str::to_string) else {
+                        continue;
+                    };
+                    let val = match v {
+                        serde_yaml::Value::String(s) => Some(s),
+                        serde_yaml::Value::Number(n) => Some(n.to_string()),
+                        serde_yaml::Value::Bool(b) => Some(b.to_string()),
+                        serde_yaml::Value::Sequence(seq) => {
+                            let items: Vec<String> = seq
+                                .into_iter()
+                                .filter_map(|item| match item {
+                                    serde_yaml::Value::String(s) => Some(s),
+                                    serde_yaml::Value::Number(n) => Some(n.to_string()),
+                                    serde_yaml::Value::Bool(b) => Some(b.to_string()),
+                                    _ => None,
+                                })
+                                .collect();
+                            (!items.is_empty()).then(|| items.join(", "))
+                        }
+                        _ => None,
+                    };
+                    if let Some(val) = val {
+                        doc_meta.insert(key, val);
+                    }
+                }
+            }
+        }
         let yaml_source = expand_yaml_toctree_directives(source, &self.srcdir)?;
         let source_dir = self
             .doc2path(docname)
@@ -1937,6 +1994,9 @@ impl BuildEnvironment {
         let (expanded_lean_source, lean_snapshots) =
             self.expand_lean_module_directives(docname, source)?;
         let source = expanded_lean_source.as_deref().unwrap_or(source);
+        let (expanded_rust_source, rust_snapshots, rust_source_deps) =
+            self.expand_rust_module_directives(docname, source)?;
+        let source = expanded_rust_source.as_deref().unwrap_or(source);
         let expanded_outline_source = self.expand_outline_directives(docname, source)?;
         let source = expanded_outline_source.as_deref().unwrap_or(source);
         let expanded_grep_source = self.expand_sphinxgrep_directives(docname, source)?;
@@ -2018,14 +2078,20 @@ impl BuildEnvironment {
             self.note_included(docname, &dep_path);
         }
 
+        for dep_path in rust_source_deps {
+            self.note_dependency(docname.to_string(), self.relative_dep_path(&dep_path));
+        }
+
         self.note_domain_data(docname, parse_source);
-        for mut snapshot in lean_snapshots {
-            let (scanned_lean, _) = scan::scan_lean_domain_declarations(docname, parse_source);
-            for extra in scanned_lean {
-                if !snapshot.declarations.iter().any(|existing| {
-                    existing.qualified_name == extra.qualified_name && existing.kind == extra.kind
-                }) {
-                    snapshot.declarations.push(extra);
+        for mut snapshot in lean_snapshots.into_iter().chain(rust_snapshots) {
+            if snapshot.language == SourceLanguage::Lean {
+                let (scanned_lean, _) = scan::scan_lean_domain_declarations(docname, parse_source);
+                for extra in scanned_lean {
+                    if !snapshot.declarations.iter().any(|existing| {
+                        existing.qualified_name == extra.qualified_name && existing.kind == extra.kind
+                    }) {
+                        snapshot.declarations.push(extra);
+                    }
                 }
             }
             snapshot.normalize_and_sort();
@@ -2779,6 +2845,291 @@ impl BuildEnvironment {
         Ok((rewritten, merged_snapshots))
     }
 
+    pub(crate) fn workspace_root_for_source_links(&self) -> PathBuf {
+        for ancestor in self.srcdir.ancestors() {
+            if ancestor.join(".git").exists() {
+                return ancestor.to_path_buf();
+            }
+        }
+        for ancestor in self.srcdir.ancestors() {
+            let cargo = ancestor.join("Cargo.toml");
+            if cargo.is_file()
+                && std::fs::read_to_string(&cargo)
+                    .is_ok_and(|text| text.contains("[workspace]"))
+            {
+                return ancestor.to_path_buf();
+            }
+        }
+        self.srcdir.clone()
+    }
+
+    pub(crate) fn resolve_source_target(
+        &self,
+        docname: &str,
+        raw_target: &str,
+    ) -> Option<(PathBuf, String, Option<String>)> {
+        let (raw_path, raw_fragment) = raw_target
+            .trim()
+            .split_once('#')
+            .map_or((raw_target.trim(), None), |(p, f)| (p.trim(), Some(f.trim())));
+        if raw_path.is_empty() || raw_path.contains("://") {
+            return None;
+        }
+        let workspace_root = self.workspace_root_for_source_links();
+        let canon_root = workspace_root
+            .canonicalize()
+            .unwrap_or_else(|_| workspace_root.clone());
+        let doc_dir = self
+            .doc2path(docname)
+            .parent()
+            .unwrap_or(self.srcdir.as_path())
+            .to_path_buf();
+        let requested = Path::new(raw_path);
+        let candidates = if requested.is_absolute() {
+            vec![requested.to_path_buf()]
+        } else {
+            vec![
+                doc_dir.join(requested),
+                self.srcdir.join(requested),
+                workspace_root.join(requested),
+            ]
+        };
+        let resolved = candidates.into_iter().find_map(|candidate| {
+            let canon = candidate.canonicalize().ok()?;
+            (canon.is_file() && canon.starts_with(&canon_root)).then_some(canon)
+        })?;
+        let rel = resolved
+            .strip_prefix(&canon_root)
+            .ok()?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let fragment = raw_fragment.filter(|f| !f.is_empty()).map(normalize_source_fragment);
+        Some((resolved, format!("_sources/{rel}.html"), fragment))
+    }
+
+    fn expand_rust_module_directives(
+        &self,
+        docname: &str,
+        source: &str,
+    ) -> Result<(Option<String>, Vec<AnalysisSnapshot>, Vec<PathBuf>), BuildError> {
+        if !source.contains("rust:module::") {
+            return Ok((None, Vec::new(), Vec::new()));
+        }
+        let lines: Vec<&str> = source.lines().collect();
+        let mut output = Vec::with_capacity(lines.len());
+        let mut snapshots = Vec::new();
+        let mut source_deps = Vec::new();
+        let mut changed = false;
+        let mut index = 0usize;
+        let mut code_fence: Option<(char, usize)> = None;
+        let mut eval_rst_fence: Option<(char, usize)> = None;
+        let doc_dir = self
+            .doc2path(docname)
+            .parent()
+            .unwrap_or(self.srcdir.as_path())
+            .to_path_buf();
+        let workspace_root = self.workspace_root_for_source_links();
+
+        while index < lines.len() {
+            let line = lines[index];
+            let trimmed = line.trim_start();
+            let indent = source_indentation(line);
+
+            if let Some((fc, fl)) = code_fence {
+                let run = trimmed.chars().take_while(|&c| c == fc).count();
+                if run >= fl && trimmed[run..].trim().is_empty() {
+                    code_fence = None;
+                }
+                output.push(line.to_string());
+                index += 1;
+                continue;
+            }
+            if let Some((fc, fl)) = eval_rst_fence {
+                let run = trimmed.chars().take_while(|&c| c == fc).count();
+                if run >= fl && trimmed[run..].trim().is_empty() {
+                    eval_rst_fence = None;
+                    output.push(line.to_string());
+                    index += 1;
+                    continue;
+                }
+            } else if let Some(fc) = trimmed.chars().next().filter(|&c| c == '`' || c == '~') {
+                let run = trimmed.chars().take_while(|&c| c == fc).count();
+                if run >= 3 {
+                    let info = trimmed[run..].trim_start();
+                    if info.starts_with("{eval-rst}") {
+                        eval_rst_fence = Some((fc, run));
+                    } else if !info.contains('{') {
+                        code_fence = Some((fc, run));
+                    }
+                    output.push(line.to_string());
+                    index += 1;
+                    continue;
+                }
+            }
+
+            if let Some(module_arg) = trimmed.strip_prefix(".. rust:module::") {
+                let module_name = module_arg.trim();
+                let mut next = index + 1;
+                let mut source_opt: Option<String> = None;
+                let mut include_private = false;
+                let mut include_tests = false;
+                while next < lines.len() {
+                    let opt_line = lines[next].trim();
+                    if opt_line.is_empty() {
+                        next += 1;
+                        continue;
+                    }
+                    if source_indentation(lines[next]) <= indent {
+                        break;
+                    }
+                    if let Some(rest) = opt_line.strip_prefix(":source:") {
+                        source_opt = Some(rest.trim().to_string());
+                        next += 1;
+                        continue;
+                    }
+                    if opt_line == ":include-private:" {
+                        include_private = true;
+                        next += 1;
+                        continue;
+                    }
+                    if opt_line == ":include-tests:" {
+                        include_tests = true;
+                        next += 1;
+                        continue;
+                    }
+                    if opt_line.starts_with(':') {
+                        next += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if let Some(raw_source_path) = source_opt
+                    && !raw_source_path.is_empty()
+                {
+                    let candidate = Path::new(&raw_source_path);
+                    let resolved = if candidate.is_absolute() {
+                        candidate.to_path_buf()
+                    } else if doc_dir.join(candidate).is_file() {
+                        doc_dir.join(candidate)
+                    } else if self.srcdir.join(candidate).is_file() {
+                        self.srcdir.join(candidate)
+                    } else {
+                        workspace_root.join(candidate)
+                    };
+                    if resolved.is_file() {
+                        let rust_source = read_source_file(&resolved, &self.config.source_encoding())
+                            .map_err(|e| {
+                                BuildError::Other(format!(
+                                    "failed to read {}: {e}",
+                                    resolved.display()
+                                ))
+                            })?;
+                        let rel_source = resolved
+                            .canonicalize()
+                            .ok()
+                            .and_then(|c| {
+                                workspace_root
+                                    .canonicalize()
+                                    .ok()
+                                    .and_then(|r| c.strip_prefix(&r).ok().map(Path::to_path_buf))
+                            })
+                            .unwrap_or_else(|| resolved.clone())
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        let snapshot = extract_rust_source_snapshot(
+                            &workspace_root,
+                            &rel_source,
+                            module_name,
+                            &rust_source,
+                            include_private,
+                            include_tests,
+                        );
+                        let autodoc_req = crate::autodoc::SourceAutodocRequest {
+                            language: SourceLanguage::Rust,
+                            analysis: SourceAnalysisRequest::new(&workspace_root),
+                            include_private,
+                            include_deprecated: true,
+                            include_hidden: false,
+                        };
+                        struct FixedSnapshot(AnalysisSnapshot);
+                        impl SourceSnapshotProvider for FixedSnapshot {
+                            fn analyze(
+                                &self,
+                                _request: &SourceAnalysisRequest,
+                            ) -> Result<AnalysisSnapshot, AnalysisError> {
+                                Ok(self.0.clone())
+                            }
+                        }
+                        let provider = FixedSnapshot(snapshot.clone());
+                        let descriptions = crate::autodoc::document_source(
+                            &autodoc_req,
+                            &provider,
+                            &crate::autodoc::RustSourceRenderer,
+                        )
+                        .map_err(|error| BuildError::Other(error.to_string()))?;
+                        let url_template = self
+                            .config
+                            .get("source_lsp_definition_url_template")
+                            .and_then(|value| value.as_str().map(str::to_owned));
+                        let rendered = crate::autodoc::render_source_rst_with_definition_url_template(
+                            &descriptions,
+                            url_template.as_deref(),
+                        );
+
+                        let pad = " ".repeat(indent);
+                        if !rendered.is_empty() {
+                            for rline in rendered.lines() {
+                                if rline.is_empty() {
+                                    output.push(String::new());
+                                } else {
+                                    output.push(format!("{pad}{rline}"));
+                                }
+                            }
+                            output.push(String::new());
+                        } else {
+                            output.push(line.to_string());
+                            for opt in &lines[(index + 1)..next] {
+                                output.push((*opt).to_string());
+                            }
+                        }
+                        if !source_deps.contains(&resolved) {
+                            source_deps.push(resolved);
+                        }
+                        snapshots.push(snapshot);
+                        index = next;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            output.push(line.to_string());
+            index += 1;
+        }
+
+        let merged_snapshots = if snapshots.is_empty() {
+            Vec::new()
+        } else {
+            let mut combined = snapshots.remove(0);
+            for extra in snapshots {
+                combined.declarations.extend(extra.declarations);
+                combined.diagnostics.extend(extra.diagnostics);
+            }
+            combined.normalize_and_sort();
+            vec![combined]
+        };
+
+        let rewritten = if changed {
+            let mut text = output.join("\n");
+            if source.ends_with('\n') && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            Some(text)
+        } else {
+            None
+        };
+        Ok((rewritten, merged_snapshots, source_deps))
+    }
+
     fn expand_outline_directives(
         &self,
         docname: &str,
@@ -3414,7 +3765,7 @@ impl BuildEnvironment {
         Ok(())
     }
 
-    // ── H3d: search-object population ─────────────────────────────────────────
+    /// # H3d: search-object population
 
     /// Aggregate every registered domain's `get_objects()`, each tagged
     /// with its owning domain name, for search-index / index-page
@@ -3451,7 +3802,7 @@ impl BuildEnvironment {
         out
     }
 
-    // ── H5c: reference resolution ──────────────────────────────────────────────
+    /// # H5c: reference resolution
 
     /// Resolve every cross-reference recovered from `docname`'s source
     /// (via [`note_domain_data`](Self::note_domain_data) during
@@ -4478,7 +4829,7 @@ impl BuildEnvironment {
 
         const KNOWN_STD_REFTYPES: &[&str] = &[
             "ref", "doc", "term", "numref", "keyword", "confval", "event", "option", "any",
-            "download",
+            "download", "source",
         ];
         const KNOWN_RST_REFTYPES: &[&str] = &["dir", "role"];
 
@@ -4716,88 +5067,89 @@ impl BuildEnvironment {
                         refprogram.clone(),
                     )
                 }
-                NodeKind::Inline { classes } if KNOWN_STD_REFTYPES.contains(&classes.as_str()) => {
-                    let content = flatten_text(tree, id);
-                    let (raw_target, explicit_title) = crate::domains::scan::split_phrase(&content);
-                    (
-                        false,
-                        "std".to_string(),
-                        classes.clone(),
-                        raw_target,
-                        explicit_title,
-                        None,
-                    )
-                }
-                NodeKind::Inline { classes }
-                    if classes.split_whitespace().any(|class| class == "std-event")
-                        && !classes.split_whitespace().any(|class| class == "std") =>
-                {
-                    let content = flatten_text(tree, id);
-                    let (raw_target, explicit_title) = crate::domains::scan::split_phrase(&content);
-                    (
-                        false,
-                        "std".to_string(),
-                        "event".to_string(),
-                        raw_target,
-                        explicit_title,
-                        None,
-                    )
-                }
-                NodeKind::Inline { classes }
-                    if classes.split_whitespace().next() == Some("xref") =>
-                {
-                    let mut parts = classes.split_whitespace();
-                    let _ = parts.next();
-                    let (Some(domain), Some(role_class)) = (parts.next(), parts.next()) else {
-                        continue;
-                    };
-                    let Some(reftype) = role_class
-                        .strip_prefix(domain)
-                        .and_then(|name| name.strip_prefix('-'))
-                    else {
-                        continue;
-                    };
-                    let content = flatten_text(tree, id);
-                    let (raw_target, explicit_title) =
-                        crate::domains::scan::split_phrase(&content);
-                    (
-                        false,
-                        domain.to_string(),
-                        reftype.to_string(),
-                        raw_target,
-                        explicit_title,
-                        None,
-                    )
-                }
-                NodeKind::Inline { classes } => match classes.split_once(':') {
-                    Some(("rst", rt)) if KNOWN_RST_REFTYPES.contains(&rt) => {
+                NodeKind::Inline { classes } => {
+                    let role_class = classes.strip_prefix("myst-role ").unwrap_or(classes.as_str());
+                    if KNOWN_STD_REFTYPES.contains(&role_class) {
                         let content = flatten_text(tree, id);
                         let (raw_target, explicit_title) =
                             crate::domains::scan::split_phrase(&content);
                         (
                             false,
-                            "rst".to_string(),
-                            rt.to_string(),
+                            "std".to_string(),
+                            role_class.to_string(),
                             raw_target,
                             explicit_title,
                             None,
                         )
-                    }
-                    Some((dom, rt)) => {
+                    } else if role_class.split_whitespace().any(|c| c == "std-event")
+                        && !role_class.split_whitespace().any(|c| c == "std")
+                    {
                         let content = flatten_text(tree, id);
                         let (raw_target, explicit_title) =
                             crate::domains::scan::split_phrase(&content);
                         (
                             false,
-                            dom.to_string(),
-                            rt.to_string(),
+                            "std".to_string(),
+                            "event".to_string(),
                             raw_target,
                             explicit_title,
                             None,
                         )
+                    } else if role_class.split_whitespace().next() == Some("xref") {
+                        let mut parts = role_class.split_whitespace();
+                        let _ = parts.next();
+                        let (Some(domain), Some(rc)) = (parts.next(), parts.next()) else {
+                            continue;
+                        };
+                        let Some(reftype) = rc
+                            .strip_prefix(domain)
+                            .and_then(|name| name.strip_prefix('-'))
+                        else {
+                            continue;
+                        };
+                        let content = flatten_text(tree, id);
+                        let (raw_target, explicit_title) =
+                            crate::domains::scan::split_phrase(&content);
+                        (
+                            false,
+                            domain.to_string(),
+                            reftype.to_string(),
+                            raw_target,
+                            explicit_title,
+                            None,
+                        )
+                    } else {
+                        match role_class.split_once(':') {
+                            Some(("rst", rt)) if KNOWN_RST_REFTYPES.contains(&rt) => {
+                                let content = flatten_text(tree, id);
+                                let (raw_target, explicit_title) =
+                                    crate::domains::scan::split_phrase(&content);
+                                (
+                                    false,
+                                    "rst".to_string(),
+                                    rt.to_string(),
+                                    raw_target,
+                                    explicit_title,
+                                    None,
+                                )
+                            }
+                            Some((dom, rt)) => {
+                                let content = flatten_text(tree, id);
+                                let (raw_target, explicit_title) =
+                                    crate::domains::scan::split_phrase(&content);
+                                (
+                                    false,
+                                    dom.to_string(),
+                                    rt.to_string(),
+                                    raw_target,
+                                    explicit_title,
+                                    None,
+                                )
+                            }
+                            _ => continue,
+                        }
                     }
-                    _ => continue,
-                },
+                }
                 _ => continue,
             };
 
@@ -4818,6 +5170,39 @@ impl BuildEnvironment {
                 Some(rest) => (rest.to_string(), true),
                 None => (raw_target.clone(), false),
             };
+            if domain == "std" && reftype == "source" {
+                if let Some((_resolved_path, out_uri, fragment)) =
+                    self.resolve_source_target(docname, &target)
+                {
+                    let mut href = relative_uri(&base_uri, &out_uri);
+                    if let Some(frag) = fragment {
+                        href.push('#');
+                        href.push_str(&frag);
+                    }
+                    let title = explicit_title.unwrap_or_else(|| target.clone());
+                    let old_children: Vec<NodeId> = tree.node(id).children.clone();
+                    for child in old_children {
+                        tree.detach(child);
+                    }
+                    tree.set_kind(
+                        id,
+                        NodeKind::Reference {
+                            name: out_uri,
+                            refuri: href,
+                            anonymous: false,
+                            classes: "reference internal view-source".to_string(),
+                        },
+                    );
+                    let span = tree.append(
+                        id,
+                        NodeKind::Inline {
+                            classes: "std std-source".to_string(),
+                        },
+                    );
+                    tree.append(span, NodeKind::Text(title));
+                    continue;
+                }
+            }
             if domain == "std" && reftype == "download" {
                 if target.contains("://") {
                     tree.set_kind(
@@ -5397,7 +5782,7 @@ impl BuildEnvironment {
         self.hidden_toctree_includes.insert(docname, entries);
     }
 
-    // ── H2f: consistency check ────────────────────────────────────────────────
+    /// # H2f: consistency check
 
     /// Return a warning for every found document that is not the root
     /// document and is not reachable from any toctree.
@@ -5426,7 +5811,15 @@ impl BuildEnvironment {
         let mut warnings: Vec<String> = self
             .found_docs()
             .iter()
-            .filter(|d| d.as_str() != root_doc && !included.contains(d.as_str()))
+            .filter(|d| {
+                d.as_str() != root_doc
+                    && !included.contains(d.as_str())
+                    && !self
+                        .metadata
+                        .get(d.as_str())
+                        .and_then(|meta| meta.get("orphan"))
+                        .is_some_and(|val| val.eq_ignore_ascii_case("true"))
+            })
             .map(|d| {
                 format!(
                     "{}: WARNING: document isn't included in any toctree [toc.not_included]",
@@ -5488,7 +5881,7 @@ impl BuildEnvironment {
             .collect()
     }
 
-    // ── H8a: incremental rebuild — outdated detection ─────────────────────────
+    /// # H8a: incremental rebuild — outdated detection
 
     /// Determine which documents need (re-)reading.
     ///
@@ -5658,7 +6051,7 @@ impl BuildEnvironment {
         }
     }
 
-    // ── H8b: environment persistence ──────────────────────────────────────────
+    /// # H8b: environment persistence
 
     /// Snapshot the persistable subset of this environment. See
     /// [`EnvPersisted`] for exactly what is (and isn't) included.
@@ -5884,8 +6277,9 @@ fn is_non_smartquotable_node(kind: &NodeKind) -> bool {
                     | "program"
                     | "regexp"
                     | "samp"
+                    | "source"
                     | "token"
-            ) 
+            )
             || class.starts_with("c:")
                 || class.starts_with("cpp:")
                 || class.starts_with("js:")
@@ -5920,6 +6314,7 @@ fn is_non_smartquotable_node(kind: &NodeKind) -> bool {
                     | "expr"
                     | "texpr"
                     | "download"
+                    | "source"
             )
         }
         _ => false,
@@ -6428,6 +6823,31 @@ fn strip_opaque_literal_blocks(source: &str) -> String {
         let trimmed = line.trim_start();
         let indent = line.len() - trimmed.len();
 
+        let is_tex_opaque_env = ["\\begin{verbatim}", "\\begin{lstlisting}"]
+            .iter()
+            .find(|&&prefix| trimmed.starts_with(prefix))
+            .map(|&prefix| {
+                if prefix.contains("verbatim") {
+                    "\\end{verbatim}"
+                } else {
+                    "\\end{lstlisting}"
+                }
+            });
+        if let Some(end_marker) = is_tex_opaque_env {
+            out[i] = line;
+            i += 1;
+            while i < lines.len() {
+                let cur_trimmed = lines[i].trim();
+                if cur_trimmed == end_marker || cur_trimmed.ends_with(end_marker) {
+                    out[i] = lines[i];
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+
         let is_opaque_directive = trimmed.strip_prefix("..").is_some_and(|rest| {
             let rest = rest.trim_start();
             OPAQUE_LITERAL_DIRECTIVES.iter().any(|name| {
@@ -6614,6 +7034,71 @@ pub(crate) fn scan_toctree_entries_with_visibility(
                 }
                 continue;
             }
+        } else if let Some(after_begin) = trimmed.strip_prefix("\\begin{toctree}") {
+            let mut directive_entries = Vec::new();
+            let mut hidden = false;
+            let mut rest = after_begin.trim_start();
+            if let Some(after_open) = rest.strip_prefix('[')
+                && let Some(close) = after_open.find(']')
+            {
+                let opts = &after_open[..close];
+                for part in opts.split(',').map(str::trim) {
+                    if part == "hidden"
+                        || part
+                            .split_once('=')
+                            .is_some_and(|(k, v)| k.trim() == "hidden" && v.trim() == "true")
+                    {
+                        hidden = true;
+                    }
+                }
+                rest = after_open[close + 1..].trim_start();
+            }
+            let same_line_end = rest.contains("\\end{toctree}");
+            if !same_line_end {
+                i += 1;
+                while i < lines.len() {
+                    let line = lines[i];
+                    let body_trimmed = line.trim();
+                    if body_trimmed.starts_with("\\end{toctree}") {
+                        i += 1;
+                        break;
+                    }
+                    if body_trimmed.is_empty() || body_trimmed.starts_with('%') {
+                        i += 1;
+                        continue;
+                    }
+                    let body = body_trimmed
+                        .split_once('%')
+                        .map_or(body_trimmed, |(before, _)| before.trim());
+                    if body == ":hidden:" {
+                        hidden = true;
+                    } else if !body.is_empty() && !body.starts_with(':') {
+                        let (target, title) = body
+                            .strip_suffix('>')
+                            .and_then(|b| {
+                                b.rsplit_once(" <")
+                                    .map(|(title, target)| (target, Some(title.to_string())))
+                            })
+                            .unwrap_or((body, None));
+                        let target = if strip_source_suffixes {
+                            KNOWN_TOCTREE_SOURCE_SUFFIXES
+                                .iter()
+                                .find_map(|suffix| target.strip_suffix(suffix))
+                                .unwrap_or(target)
+                        } else {
+                            target
+                        };
+                        directive_entries.push((target.to_string(), title));
+                    }
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+            if hidden == hidden_only {
+                entries.extend(directive_entries);
+            }
+            continue;
         }
         i += 1;
     }
@@ -11457,7 +11942,285 @@ fn apply_c_family_docfield_transform(tree: &mut Doctree) {
     }
 }
 
-// ── inline tests ──────────────────────────────────────────────────────────────
+fn normalize_source_fragment(fragment: &str) -> String {
+    let trimmed = fragment.trim().trim_start_matches('#');
+    if let Some((left, right)) = trimmed.split_once('-')
+        && let Some(start_str) = left.strip_prefix('L')
+        && !start_str.is_empty()
+        && start_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        let end_str = right.strip_prefix('L').unwrap_or(right);
+        if !end_str.is_empty() && end_str.bytes().all(|b| b.is_ascii_digit()) {
+            return format!("L{start_str}-L{end_str}");
+        }
+    }
+    trimmed.to_string()
+}
+
+fn extract_rust_doc_comment(lines: &[&str], decl_line: usize) -> String {
+    let mut idx = decl_line;
+    while idx > 0 {
+        let prev = lines[idx - 1].trim();
+        if prev.starts_with("#[") {
+            idx -= 1;
+            continue;
+        }
+        break;
+    }
+    let mut doc_lines = Vec::new();
+    while idx > 0 {
+        let prev = lines[idx - 1].trim();
+        if let Some(after) = prev.strip_prefix("///") {
+            doc_lines.push(after.strip_prefix(' ').unwrap_or(after).to_string());
+            idx -= 1;
+        } else {
+            break;
+        }
+    }
+    doc_lines.reverse();
+    doc_lines.join("\n")
+}
+
+fn rust_visibility_at(lines: &[&str], decl_line: usize) -> crate::source_analysis::Visibility {
+    let trimmed = lines.get(decl_line).map_or("", |l| l.trim_start());
+    if trimmed.starts_with("pub(") {
+        crate::source_analysis::Visibility::Restricted("crate".to_string())
+    } else if trimmed.starts_with("pub ") || trimmed == "pub" {
+        crate::source_analysis::Visibility::Public
+    } else {
+        crate::source_analysis::Visibility::Private
+    }
+}
+
+fn extract_rust_source_snapshot(
+    workspace_root: &Path,
+    rel_source: &str,
+    module_name: &str,
+    rust_source: &str,
+    include_private: bool,
+    include_tests: bool,
+) -> AnalysisSnapshot {
+    use crate::source_analysis::{
+        DeclarationKind, SourceDeclaration, SourceLanguage, SourcePosition, SourceSpan, Visibility,
+    };
+
+    let mut snapshot = AnalysisSnapshot::new(
+        SourceLanguage::Rust,
+        "rust-static-symbols",
+        "1",
+        workspace_root,
+        crate::source_analysis::hash_bytes(rust_source.as_bytes()),
+        Vec::new(),
+        Vec::new(),
+    );
+
+    let lines: Vec<&str> = rust_source.lines().collect();
+    let symbols = crate::source_docs::embedded_lsp::rust_document_symbols(rust_source);
+
+    let mut module_docs = Vec::new();
+    for line in &lines {
+        let trimmed = line.trim();
+        if let Some(after) = trimmed.strip_prefix("//!") {
+            module_docs.push(after.strip_prefix(' ').unwrap_or(after).to_string());
+        } else if !trimmed.is_empty() && !trimmed.starts_with("//") {
+            break;
+        }
+    }
+    let mod_span = SourceSpan::new(
+        rel_source,
+        SourcePosition {
+            byte: 0,
+            line: 1,
+            column: 0,
+        },
+        Some(SourcePosition {
+            byte: rust_source.len(),
+            line: lines.len().max(1),
+            column: 0,
+        }),
+    );
+    let mut mod_decl = SourceDeclaration::new(
+        SourceLanguage::Rust,
+        "rust-static-symbols",
+        module_name,
+        "::",
+        DeclarationKind::Module,
+        None,
+        None,
+        module_docs.join("\n"),
+        Visibility::Public,
+        mod_span,
+    );
+    mod_decl
+        .attributes
+        .insert("definition_path".into(), rel_source.to_string());
+    mod_decl
+        .attributes
+        .insert("definition_start_line".into(), "1".into());
+    mod_decl
+        .attributes
+        .insert("definition_end_line".into(), lines.len().max(1).to_string());
+    snapshot.declarations.push(mod_decl);
+
+    fn visit_symbols(
+        symbols: &[serde_json::Value],
+        prefix: &str,
+        lines: &[&str],
+        rel_source: &str,
+        include_private: bool,
+        include_tests: bool,
+        in_trait: bool,
+        declarations: &mut Vec<SourceDeclaration>,
+    ) {
+        for sym in symbols {
+            let Some(name) = sym.get("name").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            let sym_kind = sym
+                .get("kind")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let detail = sym
+                .get("detail")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(name);
+            let is_test = sym
+                .get("isTest")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let in_test_mod = sym
+                .get("inTestMod")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if (is_test || in_test_mod) && !include_tests {
+                continue;
+            }
+            let start_line = sym
+                .pointer("/range/start/line")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as usize;
+            let end_line = sym
+                .pointer("/range/end/line")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(start_line as u64) as usize;
+
+            if sym_kind == 5 {
+                // `impl` block: recurse into methods without emitting the `impl` itself
+                // unless methods are public.
+                if let Some(children) = sym.get("children").and_then(serde_json::Value::as_array) {
+                    let next_prefix = if prefix.is_empty() {
+                        name.to_string()
+                    } else {
+                        format!("{prefix}::{name}")
+                    };
+                    visit_symbols(
+                        children,
+                        &next_prefix,
+                        lines,
+                        rel_source,
+                        include_private,
+                        include_tests,
+                        false,
+                        declarations,
+                    );
+                }
+                continue;
+            }
+
+            let vis = if in_trait {
+                Visibility::Public
+            } else {
+                rust_visibility_at(lines, start_line)
+            };
+            if matches!(vis, Visibility::Private) && !include_private && !is_test {
+                continue;
+            }
+
+            let decl_kind = match sym_kind {
+                2 => DeclarationKind::Module,
+                6 => DeclarationKind::Method,
+                10 => DeclarationKind::Enum,
+                11 => DeclarationKind::Trait,
+                12 if detail.starts_with("macro_rules!") => DeclarationKind::Macro,
+                12 => DeclarationKind::Function,
+                14 if detail.contains("static ") => DeclarationKind::Static,
+                14 => DeclarationKind::Constant,
+                23 => DeclarationKind::Struct,
+                26 => DeclarationKind::TypeAlias,
+                _ => continue,
+            };
+
+            let qualified = if prefix.is_empty() {
+                name.to_string()
+            } else {
+                format!("{prefix}::{name}")
+            };
+            let docs = extract_rust_doc_comment(lines, start_line);
+            let span = SourceSpan::new(
+                rel_source,
+                SourcePosition {
+                    byte: 0,
+                    line: start_line + 1,
+                    column: 0,
+                },
+                Some(SourcePosition {
+                    byte: 0,
+                    line: end_line + 1,
+                    column: 0,
+                }),
+            );
+            let mut decl = SourceDeclaration::new(
+                SourceLanguage::Rust,
+                "rust-static-symbols",
+                &qualified,
+                "::",
+                decl_kind,
+                Some(detail.to_string()),
+                None,
+                docs,
+                vis,
+                span,
+            );
+            decl.add_alias(name);
+            decl.attributes
+                .insert("definition_path".into(), rel_source.to_string());
+            decl.attributes
+                .insert("definition_start_line".into(), (start_line + 1).to_string());
+            decl.attributes
+                .insert("definition_end_line".into(), (end_line + 1).to_string());
+            declarations.push(decl);
+
+            if let Some(children) = sym.get("children").and_then(serde_json::Value::as_array)
+                && !children.is_empty()
+            {
+                visit_symbols(
+                    children,
+                    &qualified,
+                    lines,
+                    rel_source,
+                    include_private,
+                    include_tests,
+                    sym_kind == 11,
+                    declarations,
+                );
+            }
+        }
+    }
+
+    visit_symbols(
+        &symbols,
+        module_name,
+        &lines,
+        rel_source,
+        include_private,
+        include_tests,
+        false,
+        &mut snapshot.declarations,
+    );
+    snapshot
+}
+
+/// # inline tests
 
 #[cfg(test)]
 mod tests {
@@ -13383,7 +14146,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         assert!(env.domaindata.is_empty());
     }
 
-    // ── H8a: get_outdated / remove_doc ────────────────────────────────────────
+    /// # H8a: get_outdated / remove_doc
 
     fn make_env_with_tempdir() -> (tempfile::TempDir, BuildEnvironment) {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -13774,7 +14537,7 @@ chapters:
         );
     }
 
-    // ── docname_join / toctree entry qualification ─────────────────────────────
+    /// # docname_join / toctree entry qualification
 
     #[test]
     fn docname_join_qualifies_entry_against_base_directory() {
@@ -13912,7 +14675,7 @@ chapters:
         );
     }
 
-    // ── H8b: environment persistence ──────────────────────────────────────────
+    /// # H8b: environment persistence
 
     #[test]
     fn load_persisted_returns_none_when_absent() {

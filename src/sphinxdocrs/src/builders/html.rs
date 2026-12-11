@@ -61,16 +61,18 @@ pub struct HtmlBuilder {
     /// [`crate::builders::dirhtml::DirhtmlBuilder`]).
     layout: HtmlOutputLayout,
 
+    /// docutilsrs common options.
+    common_options: CommonOptions,
+
     /// docutilsrs HTML5 writer options.
     html5_options: Html5Options,
 
-    /// docutilsrs common options.
-    common_options: CommonOptions,
 }
 
 #[derive(Default)]
 struct ViewCodeModule {
     source: String,
+    lexer: &'static str,
     tags: HashMap<String, (String, usize, usize)>,
     used: HashMap<String, (String, String)>,
 }
@@ -725,6 +727,7 @@ impl Builder for HtmlBuilder {
             .any(|extension| extension == "sphinx.ext.viewcode");
         let highlight_language = env.config.highlight_language();
         let mut viewcode_modules = HashMap::new();
+        let mut view_source_pages: BTreeMap<String, String> = BTreeMap::new();
 
         for docname in &docnames {
             sanitize_docname(docname)?;
@@ -761,6 +764,7 @@ impl Builder for HtmlBuilder {
             if viewcode_enabled {
                 self.attach_viewcode_links(env, &mut tree, docname, &mut viewcode_modules);
             }
+            collect_view_source_targets(&tree, docname, &mut view_source_pages);
             let image_prefix =
                 crate::util_osutil::relative_uri(&self.get_target_uri(docname), "_images");
             render_graphviz_nodes(
@@ -803,7 +807,10 @@ impl Builder for HtmlBuilder {
         }
 
         for (module_name, module) in &viewcode_modules {
-            let page_docname = format!("_modules/{}", module_name.replace('.', "/"));
+            let page_docname = format!(
+                "_modules/{}",
+                module_name.replace("::", "/").replace('.', "/")
+            );
             let page = self.render_viewcode_page(
                 &page_docname,
                 module_name,
@@ -822,7 +829,10 @@ impl Builder for HtmlBuilder {
             modules.sort();
             let mut body = String::from("<h1>All modules for which code is available</h1>\n<ul>\n");
             for module_name in modules {
-                let module_docname = format!("_modules/{}", module_name.replace('.', "/"));
+                let module_docname = format!(
+                    "_modules/{}",
+                    module_name.replace("::", "/").replace('.', "/")
+                );
                 let href = crate::util_osutil::relative_uri(
                     &index_uri,
                     &self.get_target_uri(&module_docname),
@@ -849,6 +859,22 @@ impl Builder for HtmlBuilder {
                 Self::render_embedded_or_wrap(index_docname, title, &body, &meta)
             };
             self.write_page(index_docname, &page, outdir)?;
+        }
+        for (rel_source, back_docname) in &view_source_pages {
+            if let Some(page) = self.render_view_source_page(
+                rel_source,
+                back_docname,
+                &highlight_language,
+                env,
+                real_theme.as_ref(),
+                &meta,
+            ) {
+                let dest = outdir.join("_sources").join(format!("{rel_source}.html"));
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(dest, page.as_bytes())?;
+            }
         }
 
         // genindex.html / py-modindex.html (H5e): real pages built from
@@ -1661,21 +1687,115 @@ impl HtmlBuilder {
         use crate::builders::Builder as _;
         use crate::util_osutil::relative_uri;
 
+        let rust_objects = env.rust_domain.source_objects();
+        let workspace_root = env.workspace_root_for_source_links();
         let source_uri = self.get_target_uri(docname);
         for node_id in 0..tree.nodes_len() {
-            let (ids, source_link, no_contents_entry) = match &tree.node(node_id).kind {
+            let (classes, ids, source_link, no_contents_entry) = match &tree.node(node_id).kind {
                 NodeKind::ObjectDescription {
                     classes,
                     ids,
                     source_link,
                     no_contents_entry,
                     ..
-                } if classes.split_whitespace().any(|class| class == "py") => {
-                    (ids.clone(), source_link.clone(), *no_contents_entry)
-                }
+                } => (
+                    classes.clone(),
+                    ids.clone(),
+                    source_link.clone(),
+                    *no_contents_entry,
+                ),
                 _ => continue,
             };
             if ids.is_empty() || source_link.is_some() || no_contents_entry {
+                continue;
+            }
+            if classes.split_whitespace().any(|class| class == "rust") {
+                let Some(entry) = rust_objects.iter().find(|entry| entry.anchor == ids) else {
+                    continue;
+                };
+                if entry.source.path.is_empty() {
+                    continue;
+                }
+                let src_rel = Path::new(&entry.source.path);
+                let src_abs = if src_rel.is_absolute() {
+                    src_rel.to_path_buf()
+                } else if workspace_root.join(src_rel).is_file() {
+                    workspace_root.join(src_rel)
+                } else {
+                    env.srcdir.join(src_rel)
+                };
+                let Ok(rust_source) = std::fs::read_to_string(&src_abs) else {
+                    continue;
+                };
+                let module_name = if matches!(
+                    entry.kind,
+                    crate::source_analysis::DeclarationKind::Module
+                ) {
+                    entry.name.clone()
+                } else {
+                    rust_objects
+                        .iter()
+                        .find(|candidate| {
+                            matches!(
+                                candidate.kind,
+                                crate::source_analysis::DeclarationKind::Module
+                            ) && candidate.source.path == entry.source.path
+                        })
+                        .map(|candidate| candidate.name.clone())
+                        .unwrap_or_else(|| {
+                            entry
+                                .name
+                                .rsplit_once("::")
+                                .map_or_else(|| entry.name.clone(), |(m, _)| m.to_string())
+                        })
+                };
+                let object_name = if matches!(
+                    entry.kind,
+                    crate::source_analysis::DeclarationKind::Module
+                ) {
+                    entry.name.clone()
+                } else {
+                    entry
+                        .name
+                        .strip_prefix(&format!("{module_name}::"))
+                        .unwrap_or(&entry.name)
+                        .to_string()
+                };
+                let module = modules
+                    .entry(module_name.clone())
+                    .or_insert_with(|| ViewCodeModule {
+                        source: rust_source.clone(),
+                        lexer: "rust",
+                        tags: HashMap::new(),
+                        used: HashMap::new(),
+                    });
+                let start = entry.source.start.line;
+                let end = entry
+                    .source
+                    .end
+                    .map_or(start, |pos| pos.line.max(start));
+                module.tags.insert(
+                    object_name.clone(),
+                    (entry.kind.as_str().to_string(), start, end),
+                );
+                let page_docname = format!(
+                    "_modules/{}",
+                    module_name.replace("::", "/").replace('.', "/")
+                );
+                let target_uri = self.get_target_uri(&page_docname);
+                let href = relative_uri(&source_uri, &target_uri);
+                let href = format!("{href}#{object_name}");
+                module
+                    .used
+                    .insert(object_name, (docname.to_string(), ids.clone()));
+                if let NodeKind::ObjectDescription { source_link, .. } =
+                    &mut tree.node_mut(node_id).kind
+                {
+                    *source_link = Some(href);
+                }
+                continue;
+            }
+            if !classes.split_whitespace().any(|class| class == "py") {
                 continue;
             }
 
@@ -1702,6 +1822,7 @@ impl HtmlBuilder {
                         module_name.clone(),
                         ViewCodeModule {
                             source,
+                            lexer: "python",
                             tags,
                             used: HashMap::new(),
                         },
@@ -1749,6 +1870,7 @@ impl HtmlBuilder {
                         module_name.clone(),
                         ViewCodeModule {
                             source,
+                            lexer: "python",
                             tags,
                             used: HashMap::new(),
                         },
@@ -1808,8 +1930,10 @@ impl HtmlBuilder {
 
         let lexer = if highlight_language == "none" {
             "text"
-        } else {
+        } else if module.lexer.is_empty() {
             "python"
+        } else {
+            module.lexer
         };
         let highlighted = pygmentsrs::highlight_with_backend(
             &module.source,
@@ -1832,6 +1956,15 @@ impl HtmlBuilder {
             lines.insert(1, after_pre.to_string());
         }
         let max_index = lines.len().saturating_sub(1);
+        for (line_number, line) in lines.iter_mut().enumerate().skip(1) {
+            if line.contains("</pre>") {
+                break;
+            }
+            *line = format!(
+                "<span id=\"L{line_number}\" class=\"viewcode-line\">{}</span>",
+                line
+            );
+        }
         for (line_number, tags) in &starts {
             let index = *line_number;
             if index >= lines.len() {
@@ -1862,9 +1995,11 @@ impl HtmlBuilder {
             }
         }
         let body = format!(
-            "<h1>Source code for {}</h1>\n{}\n",
+            "<h1>Source code for {}</h1>\n{}\n{}{}",
             crate::util_strypes::html_escape_text(module_name),
-            lines.join("\n")
+            VIEW_SOURCE_STYLE,
+            lines.join("\n"),
+            VIEW_SOURCE_RANGE_SCRIPT,
         );
         let title = format!("Source code for {module_name}");
         if let Some(renderer) = real_theme {
@@ -1881,6 +2016,160 @@ impl HtmlBuilder {
             Self::render_embedded_or_wrap(page_docname, &title, &body, meta)
         }
     }
+
+    fn render_view_source_page(
+        &self,
+        rel_source: &str,
+        back_docname: &str,
+        highlight_language: &str,
+        env: &BuildEnvironment,
+        real_theme: Option<&crate::theme_render::ThemeRenderer>,
+        meta: &PageMeta,
+    ) -> Option<String> {
+        use crate::builders::Builder as _;
+        use crate::util_osutil::relative_uri;
+
+        let workspace_root = env.workspace_root_for_source_links();
+        let abs_path = if workspace_root.join(rel_source).is_file() {
+            workspace_root.join(rel_source)
+        } else if env.srcdir.join(rel_source).is_file() {
+            env.srcdir.join(rel_source)
+        } else {
+            return None;
+        };
+        let source = std::fs::read_to_string(&abs_path).ok()?;
+        let lexer = if highlight_language == "none" {
+            "text"
+        } else {
+            lexer_for_source_path(&abs_path)
+        };
+        let highlighted = pygmentsrs::highlight_with_backend(
+            &source,
+            lexer,
+            "html",
+            pygmentsrs::Backend::Python,
+        )
+        .or_else(|| pygmentsrs::highlight(&source, lexer, "html"))
+        .unwrap_or_else(|| {
+            format!(
+                "<div class=\"highlight\"><pre>{}</pre></div>\n",
+                crate::util_strypes::html_escape_text(&source)
+            )
+        });
+        let mut lines = highlighted.lines().map(str::to_owned).collect::<Vec<_>>();
+        if let Some(first_line) = lines.first().cloned()
+            && let Some((before_pre, after_pre)) = first_line.split_once("<pre>")
+        {
+            lines[0] = format!("{before_pre}<pre>");
+            lines.insert(1, after_pre.to_string());
+        }
+
+        let symbol_anchors = collect_source_symbol_anchors(lexer, &source);
+        let total_source_lines = source.lines().count();
+        let width = total_source_lines.max(1).to_string().len().max(3);
+        let mut code_line = 0usize;
+        for line in &mut lines {
+            if line.contains("<pre>") || line.contains("</pre>") || line.starts_with("<div") || line.starts_with("</div") {
+                continue;
+            }
+            code_line += 1;
+            let mut anchor_html = String::new();
+            if let Some(anchors) = symbol_anchors.get(&code_line) {
+                for anchor in anchors {
+                    let esc = crate::util_strypes::html_escape_text(anchor);
+                    anchor_html.push_str(&format!("<span id=\"{esc}\"></span>"));
+                }
+            }
+            *line = format!(
+                "<span id=\"L{code_line}\" class=\"viewsource-line\">{anchor_html}<a class=\"viewsource-lineno\" href=\"#L{code_line}\">{code_line:>width$}</a> {line}</span>"
+            );
+        }
+
+        let page_docname = format!("_sources/{rel_source}");
+        let page_uri = format!("_sources/{rel_source}.html");
+        let back_uri = relative_uri(&page_uri, &self.get_target_uri(back_docname));
+        let title = format!("View source: {rel_source}");
+        let body = format!(
+            "<h1>View source: {}</h1>\n<p><a class=\"viewcode-back\" href=\"{}\">[docs]</a></p>\n{}{}\n{}",
+            crate::util_strypes::html_escape_text(rel_source),
+            crate::util_strypes::html_escape_text(&back_uri),
+            VIEW_SOURCE_STYLE,
+            lines.join("\n"),
+            VIEW_SOURCE_RANGE_SCRIPT,
+        );
+        Some(if let Some(renderer) = real_theme {
+            renderer
+                .render_page(env, &page_docname, &title, &body, "", None)
+                .unwrap_or_else(|_| {
+                    Self::render_embedded_or_wrap(&page_docname, &title, &body, meta)
+                })
+        } else {
+            Self::render_embedded_or_wrap(&page_docname, &title, &body, meta)
+        })
+    }
+}
+
+const VIEW_SOURCE_STYLE: &str = "<style>\n.viewsource-line, .viewcode-line { display: block; }\n.viewsource-lineno { color: #888; text-decoration: none; user-select: none; margin-right: 0.75em; }\n.viewsource-line:target, .viewcode-line:target, .viewsource-line.highlighted-line, .viewcode-line.highlighted-line { background: #fff3b0; }\n</style>\n";
+
+const VIEW_SOURCE_RANGE_SCRIPT: &str = "<script>\n(function() {\n  function highlightRange() {\n    document.querySelectorAll('.highlighted-line').forEach(function(el) { el.classList.remove('highlighted-line'); });\n    var h = window.location.hash.replace(/^#/, '');\n    var m = /^L(\\d+)(?:-L?(\\d+))?$/.exec(h);\n    if (!m) return;\n    var start = parseInt(m[1], 10), end = m[2] ? parseInt(m[2], 10) : start;\n    if (end < start) { var tmp = start; start = end; end = tmp; }\n    for (var i = start; i <= end; i++) {\n      var el = document.getElementById('L' + i);\n      if (el) el.classList.add('highlighted-line');\n    }\n    var first = document.getElementById('L' + start);\n    if (first && first.scrollIntoView) first.scrollIntoView({ block: 'center' });\n  }\n  window.addEventListener('hashchange', highlightRange);\n  highlightRange();\n})();\n</script>\n";
+
+fn collect_view_source_targets(
+    tree: &Doctree,
+    back_docname: &str,
+    out: &mut BTreeMap<String, String>,
+) {
+    for id in 0..tree.nodes_len() {
+        if let NodeKind::Reference { name, classes, .. } = &tree.node(id).kind
+            && classes.split_whitespace().any(|c| c == "view-source")
+            && let Some(rel) = name
+                .strip_prefix("_sources/")
+                .and_then(|s| s.strip_suffix(".html"))
+        {
+            out.entry(rel.to_string())
+                .or_insert_with(|| back_docname.to_string());
+        }
+    }
+}
+
+fn lexer_for_source_path(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "rs" => "rust",
+        "py" => "python",
+        "tex" | "latex" => "latex",
+        "md" => "markdown",
+        "rst" => "rst",
+        "toml" => "toml",
+        "json" => "json",
+        "yml" | "yaml" => "yaml",
+        _ => "text",
+    }
+}
+
+fn collect_source_symbol_anchors(lexer: &str, source: &str) -> HashMap<usize, Vec<String>> {
+    let mut anchors: HashMap<usize, Vec<String>> = HashMap::new();
+    if lexer == "rust" {
+        fn walk(symbols: &[serde_json::Value], anchors: &mut HashMap<usize, Vec<String>>) {
+            for sym in symbols {
+                if let Some(name) = sym.get("name").and_then(serde_json::Value::as_str)
+                    && let Some(line0) = sym
+                        .pointer("/range/start/line")
+                        .and_then(serde_json::Value::as_u64)
+                {
+                    let line1 = line0 as usize + 1;
+                    let list = anchors.entry(line1).or_default();
+                    if !list.iter().any(|existing| existing == name) {
+                        list.push(name.to_string());
+                    }
+                }
+                if let Some(children) = sym.get("children").and_then(serde_json::Value::as_array) {
+                    walk(children, anchors);
+                }
+            }
+        }
+        let symbols = crate::source_docs::embedded_lsp::rust_document_symbols(source);
+        walk(&symbols, &mut anchors);
+    }
+    anchors
 }
 
 // ── static file helpers ─────────────────────────────────────────────────────

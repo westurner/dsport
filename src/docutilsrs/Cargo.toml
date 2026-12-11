@@ -58,6 +58,7 @@ encoding_rs = "0.8.35"
 # transitive dependencies.
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
+serde_yaml = "0.9"
 
 [dev-dependencies]
 insta = { workspace = true }

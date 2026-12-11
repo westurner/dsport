@@ -182,44 +182,6 @@ fn emit_enter(
         | NodeKind::PendingXref { .. }
         | NodeKind::Subscript
         | NodeKind::Superscript => schedule_children(node, section_depth, tasks),
-        NodeKind::VersionModified { kind, version } => {
-            if !out.ends_with('\n') {
-                out.push('\n');
-            }
-            match para_mode {
-                ParaMode::Normal => out.push_str(".PP\n"),
-                ParaMode::ItemFirst => {}
-                ParaMode::ItemContinue => out.push_str(".sp\n"),
-            }
-            let prefix = match *kind {
-                "added" => "Added in version",
-                "changed" => "Changed in version",
-                "deprecated" => "Deprecated since version",
-                "removed" => "Removed in version",
-                _ => "Modified in version",
-            };
-            out.push_str("\\fI");
-            out.push_str(prefix);
-            out.push(' ');
-            out.push_str(&escape(version));
-            if node.children.is_empty() {
-                out.push_str(".\\fR\n");
-            } else {
-                out.push_str(":\\fR ");
-                schedule_indented_children(node, section_depth, tasks);
-            }
-        }
-        NodeKind::Rubric => {
-            if !out.ends_with('\n') {
-                out.push('\n');
-            }
-            match para_mode {
-                ParaMode::Normal => out.push_str(".PP\n"),
-                ParaMode::ItemFirst => {}
-                ParaMode::ItemContinue => out.push_str(".sp\n"),
-            }
-            schedule(node, section_depth, "\n", tasks);
-        }
         NodeKind::Admonition { kind } => {
             if !out.ends_with('\n') {
                 out.push('\n');
@@ -401,21 +363,41 @@ fn emit_enter(
             let _ = writeln!(out, "[image: {}]", uri);
         }
         NodeKind::Inline { classes } => {
-            let role_name = classes
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .windows(2)
-                .find_map(|pair| (pair[0] == "myst-role").then_some(pair[1]));
-            match role_name {
-                Some("program" | "command" | "cmd" | "option" | "confval" | "strong") => {
-                    out.push_str("\\fB");
-                    schedule(node, section_depth, "\\fR", tasks);
-                }
-                Some("file" | "manpage" | "doc" | "emphasis" | "title-reference") => {
-                    out.push_str("\\fI");
-                    schedule(node, section_depth, "\\fR", tasks);
-                }
-                _ => schedule_children(node, section_depth, tasks),
+            let tokens: Vec<&str> = classes.split_whitespace().collect();
+            let is_bold = tokens.iter().any(|&tok| {
+                matches!(
+                    tok,
+                    "cmd"
+                        | "command"
+                        | "confval"
+                        | "option"
+                        | "program"
+                        | "std-confval"
+                        | "std-option"
+                        | "strong"
+                ) || tok.starts_with("rust-")
+            });
+            let is_italic = !is_bold
+                && tokens.iter().any(|&tok| {
+                    matches!(
+                        tok,
+                        "doc"
+                            | "emphasis"
+                            | "file"
+                            | "manpage"
+                            | "source"
+                            | "std-source"
+                            | "title-reference"
+                    )
+                });
+            if is_bold {
+                out.push_str("\\fB");
+                schedule(node, section_depth, "\\fR", tasks);
+            } else if is_italic {
+                out.push_str("\\fI");
+                schedule(node, section_depth, "\\fR", tasks);
+            } else {
+                schedule_children(node, section_depth, tasks);
             }
         }
         NodeKind::Legend => schedule_children(node, section_depth, tasks),
@@ -475,7 +457,40 @@ fn emit_enter(
             schedule(node, section_depth, "\n", tasks);
         }
         NodeKind::Problematic { .. } => schedule_children(node, section_depth, tasks),
+        NodeKind::Raw { format } => {
+            if format == "manpage" || format == "troff" {
+                for &c in &node.children {
+                    if let NodeKind::Text(s) = &tree.node(c).kind {
+                        out.push_str(s);
+                    }
+                }
+            }
+        }
+        NodeKind::Reference {
+            refuri, classes, ..
+        } => {
+            let is_internal = classes.split_whitespace().any(|c| c == "internal");
+            let close = if refuri.is_empty() || is_internal {
+                String::new()
+            } else {
+                format!(" <{}>", refuri)
+            };
+            schedule(node, section_depth, close, tasks);
+        }
+        NodeKind::Rubric => {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            match para_mode {
+                ParaMode::Normal => out.push_str(".PP\n"),
+                ParaMode::ItemFirst => {}
+                ParaMode::ItemContinue => out.push_str(".sp\n"),
+            }
+            schedule(node, section_depth, "\n", tasks);
+        }
         NodeKind::Section { .. } => schedule_children(node, section_depth + 1, tasks),
+        NodeKind::SubstitutionDefinition { .. } | NodeKind::Target { .. } => {}
+        NodeKind::SubstitutionReference { refname } => out.push_str(&escape(refname)),
         NodeKind::Subtitle { .. } => {
             out.push_str(".SS ");
             schedule(node, section_depth, "\n", tasks);
@@ -490,27 +505,7 @@ fn emit_enter(
             let _ = write!(out, "{} ", macro_name);
             schedule(node, section_depth, "\n", tasks);
         }
-        NodeKind::Toctree { .. } => {}
         NodeKind::Transition => out.push_str(".br\n"),
-        NodeKind::Raw { format } => {
-            if format == "manpage" || format == "troff" {
-                for &c in &node.children {
-                    if let NodeKind::Text(s) = &tree.node(c).kind {
-                        out.push_str(s);
-                    }
-                }
-            }
-        }
-        NodeKind::Reference { refuri, .. } => {
-            let close = if refuri.is_empty() {
-                String::new()
-            } else {
-                format!(" <{}>", refuri)
-            };
-            schedule(node, section_depth, close, tasks);
-        }
-        NodeKind::SubstitutionDefinition { .. } | NodeKind::Target { .. } => {}
-        NodeKind::SubstitutionReference { refname } => out.push_str(&escape(refname)),
         NodeKind::Table => {
             if emit_tbl_table(tree, id, section_depth, out) {
                 *has_table = true;
@@ -530,6 +525,34 @@ fn emit_enter(
             }
             sub.push(Task::Append("\n".to_string()));
             push_all(tasks, sub);
+        },
+        NodeKind::Toctree { .. } => {}
+        NodeKind::VersionModified { kind, version } => {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            match para_mode {
+                ParaMode::Normal => out.push_str(".PP\n"),
+                ParaMode::ItemFirst => {}
+                ParaMode::ItemContinue => out.push_str(".sp\n"),
+            }
+            let prefix = match *kind {
+                "added" => "Added in version",
+                "changed" => "Changed in version",
+                "deprecated" => "Deprecated since version",
+                "removed" => "Removed in version",
+                _ => "Modified in version",
+            };
+            out.push_str("\\fI");
+            out.push_str(prefix);
+            out.push(' ');
+            out.push_str(&escape(version));
+            if node.children.is_empty() {
+                out.push_str(".\\fR\n");
+            } else {
+                out.push_str(":\\fR ");
+                schedule_indented_children(node, section_depth, tasks);
+            }
         }
     }
 }

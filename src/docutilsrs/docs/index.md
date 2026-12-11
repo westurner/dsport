@@ -51,6 +51,8 @@ porting roadmap.
    :caption: Package documentation
 
    cli
+   latex
+   api
 ```
 
 For the detailed source-to-page mapping and implementation sequence, see

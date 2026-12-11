@@ -44,6 +44,9 @@ tectonic_cli = []
 # Full Tectonic (src/tectonic) PDF compilation support (implies `tectonic_cli`).
 tectonic = ["tectonic_cli"]
 
+# Optional notebook parser/writer support; disabled in the core dependency set.
+notebooks = ["dep:nbconvertrs", "dep:nbformat"]
+
 [dependencies]
 pyo3 = { workspace = true, features = ["auto-initialize"] }
 clap = { workspace = true }
@@ -59,6 +62,8 @@ encoding_rs = "0.8.35"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 serde_yaml = "0.9"
+nbconvertrs = { path = "../nbconvertrs", optional = true }
+nbformat = { workspace = true, optional = true }
 
 [dev-dependencies]
 insta = { workspace = true }

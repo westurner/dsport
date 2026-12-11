@@ -13,6 +13,8 @@ pub mod csl;
 pub mod docindex;
 pub mod lean_blueprint;
 pub mod linked_data;
+#[cfg(feature = "notebooks")]
+pub mod nbconvertrs;
 pub mod webmcp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,15 +45,45 @@ pub(crate) fn lean_blueprint_enabled() -> bool {
     bibliography_extension_enabled(setting.as_deref())
 }
 
+#[cfg(feature = "notebooks")]
+pub(crate) fn nbconvertrs_enabled() -> bool {
+    nbconvertrs_enabled_with_env(std::env::var("SPHINXDOCRS_NBCONVERTRS").ok().as_deref())
+}
+
+#[cfg(feature = "notebooks")]
+fn nbconvertrs_enabled_with_env(setting: Option<&str>) -> bool {
+    extension_enabled(setting)
+}
+
+#[cfg(feature = "notebooks")]
+fn extension_enabled(setting: Option<&str>) -> bool {
+    let Some(setting) = setting else {
+        return true;
+    };
+    !matches!(
+        setting.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "no" | "off"
+    )
+}
+
 pub fn metadata(name: &str) -> Option<BuiltinMetadata> {
-    metadata_with_flags(name, bibtex_enabled(), lean_blueprint_enabled())
+    metadata_with_flags(
+        name,
+        bibtex_enabled(),
+        lean_blueprint_enabled(),
+        true,
+    )
 }
 
 fn metadata_with_flags(
     name: &str,
     bibtex_enabled: bool,
     lean_blueprint_enabled: bool,
+    nbconvertrs_enabled: bool,
 ) -> Option<BuiltinMetadata> {
+    #[cfg(not(feature = "notebooks"))]
+    let _ = nbconvertrs_enabled;
+
     match name {
         "sphinxdocrs::extensions::bibtex"
         | "sphinxdocrs.extensions.bibtex"
@@ -62,6 +94,14 @@ fn metadata_with_flags(
         }
         "sphinxdocrs::extensions::docindex" | "sphinxdocrs.extensions.docindex" => {
             Some(docindex::METADATA)
+        }
+        #[cfg(feature = "notebooks")]
+        "sphinxdocrs::extensions::nbconvertrs"
+        | "sphinxdocrs.extensions.nbconvertrs"
+        | "nbconvertrs"
+            if nbconvertrs_enabled =>
+        {
+            Some(nbconvertrs::METADATA)
         }
         "sphinxdocrs::extensions::webmcp" | "sphinxdocrs.extensions.webmcp" => {
             Some(webmcp::METADATA)
@@ -91,11 +131,28 @@ mod tests {
 
     #[test]
     fn disabled_extensions_fall_back_to_the_python_extension_path() {
-        assert!(metadata_with_flags("sphinxdocrs.bibtex", false, true).is_none());
-        assert!(metadata_with_flags("sphinxcontrib.bibtex", false, true).is_none());
-        assert!(metadata_with_flags("sphinxdocrs.extensions.docindex", false, true).is_some());
-        assert!(metadata_with_flags("sphinxcontrib.lean_blueprint", true, false).is_none());
-        assert!(metadata_with_flags("sphinxcontrib_lean_blueprint_rs", true, true).is_some());
+        assert!(metadata_with_flags("sphinxdocrs.bibtex", false, true, true).is_none());
+        assert!(metadata_with_flags("sphinxcontrib.bibtex", false, true, true).is_none());
+        assert!(
+            metadata_with_flags("sphinxdocrs.extensions.docindex", false, true, true).is_some()
+        );
+        assert!(metadata_with_flags("sphinxcontrib.lean_blueprint", true, false, true).is_none());
+        assert!(metadata_with_flags("sphinxcontrib_lean_blueprint_rs", true, true, true).is_some());
+        #[cfg(feature = "notebooks")]
+        {
+            assert!(metadata_with_flags("nbconvertrs", true, true, false).is_none());
+            assert!(metadata_with_flags("nbconvertrs", true, true, true).is_some());
+        }
+    }
+
+    #[cfg(feature = "notebooks")]
+    #[test]
+    fn notebook_extension_toggle_defaults_on_and_recognizes_false_values() {
+        assert!(super::nbconvertrs_enabled_with_env(None));
+        assert!(super::nbconvertrs_enabled_with_env(Some("1")));
+        assert!(!super::nbconvertrs_enabled_with_env(Some("0")));
+        assert!(!super::nbconvertrs_enabled_with_env(Some("false")));
+        assert!(!super::nbconvertrs_enabled_with_env(Some("off")));
     }
 }
 
@@ -109,6 +166,13 @@ pub fn setup(name: &str, app: &mut SphinxApp) -> Result<bool, AppError> {
         }
         "sphinxdocrs::extensions::docindex" | "sphinxdocrs.extensions.docindex" => {
             docindex::setup(app)?;
+            Ok(true)
+        }
+        #[cfg(feature = "notebooks")]
+        "sphinxdocrs::extensions::nbconvertrs"
+        | "sphinxdocrs.extensions.nbconvertrs"
+        | "nbconvertrs" => {
+            nbconvertrs::setup(app)?;
             Ok(true)
         }
         "sphinxdocrs::extensions::webmcp" | "sphinxdocrs.extensions.webmcp" => {

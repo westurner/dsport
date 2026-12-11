@@ -34,3 +34,6 @@
 [submodule "src/diffstat"]
 	path = src/diffstat
 	url = https://github.com/westurner/diffstat
+[submodule "src/nbconvertrs"]
+	path = src/nbconvertrs
+	url = https://github.com/westurner/nbconvertrs

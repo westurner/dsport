@@ -20,6 +20,8 @@ pub struct BuildArgs {
     pub confdir: Option<PathBuf>,
     pub noconfig: bool,
     pub confoverrides: HashMap<String, ConfValue>,
+    pub nb_markdown_format: Option<String>,
+    pub nb_cell_split: Option<String>,
     pub tags: Vec<String>,
     pub verbosity: u8,
     pub quiet: bool,
@@ -103,15 +105,12 @@ pub fn parse_args(argv: &[String]) -> Result<BuildArgs, ParseError> {
     );
     let confdir_raw = m.get_one::<String>("confdir").map(|s| s.as_str());
     let list_themes = m.get_flag("list_themes");
-    let confdir = if list_themes
-        && sourcedir.as_os_str().is_empty()
-        && confdir_raw.is_none()
-        && !noconfig
-    {
-        None
-    } else {
-        parse_confdir(noconfig, confdir_raw, &sourcedir)
-    };
+    let confdir =
+        if list_themes && sourcedir.as_os_str().is_empty() && confdir_raw.is_none() && !noconfig {
+            None
+        } else {
+            parse_confdir(noconfig, confdir_raw, &sourcedir)
+        };
 
     validate_filenames(force_all, &filenames)?;
 
@@ -157,6 +156,8 @@ pub fn parse_args(argv: &[String]) -> Result<BuildArgs, ParseError> {
         confdir,
         noconfig,
         confoverrides,
+        nb_markdown_format: m.get_one::<String>("nb_markdown_format").cloned(),
+        nb_cell_split: m.get_one::<String>("nb_cell_split").cloned(),
         tags,
         verbosity,
         quiet: m.get_flag("quiet"),
@@ -477,12 +478,7 @@ mod tests {
         assert!(parsed.outputdir.as_os_str().is_empty());
         assert_eq!(parsed.confdir, None);
 
-        let explicit = parse_args(&[
-            "--list-themes".into(),
-            "-c".into(),
-            "docs".into(),
-        ])
-        .unwrap();
+        let explicit = parse_args(&["--list-themes".into(), "-c".into(), "docs".into()]).unwrap();
         assert_eq!(explicit.confdir, Some(PathBuf::from("docs")));
     }
 
@@ -496,10 +492,22 @@ mod tests {
             "out".into(),
         ])
         .unwrap();
-        assert_eq!(
-            parsed.plugins,
-            vec!["first.extension", "second.extension"]
-        );
+        assert_eq!(parsed.plugins, vec!["first.extension", "second.extension"]);
+    }
+
+    #[test]
+    fn notebook_flags_are_parsed_for_config_overrides() {
+        let parsed = parse_args(&[
+            "--nb-markdown-format".into(),
+            "txt".into(),
+            "--nb-cell-split".into(),
+            "m1".into(),
+            "docs".into(),
+            "build".into(),
+        ])
+        .unwrap();
+        assert_eq!(parsed.nb_markdown_format.as_deref(), Some("txt"));
+        assert_eq!(parsed.nb_cell_split.as_deref(), Some("m1"));
     }
 
     #[test]

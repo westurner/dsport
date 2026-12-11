@@ -366,6 +366,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     transform_markdown,
                     transform_options: TransformOptions {
                         cell_split: transform_cell_split,
+                        ..TransformOptions::default()
                     },
                 },
             )?;
@@ -386,6 +387,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     transform_markdown,
                     transform_options: TransformOptions {
                         cell_split: transform_cell_split,
+                        ..TransformOptions::default()
                     },
                 },
             )?;
@@ -422,6 +424,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     transform_markdown,
                     transform_options: TransformOptions {
                         cell_split: transform_cell_split,
+                        ..TransformOptions::default()
                     },
                 },
             )?;

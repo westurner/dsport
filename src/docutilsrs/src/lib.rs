@@ -13,6 +13,10 @@ pub mod html5_writer;
 pub mod latex_ast;
 pub mod latex_writer;
 pub mod manpage_writer;
+#[cfg(feature = "notebooks")]
+pub mod notebook_parser;
+#[cfg(feature = "notebooks")]
+pub mod notebook_writer;
 pub mod odt_writer;
 pub mod parser;
 pub mod pdf;
@@ -39,6 +43,15 @@ pub use latex_ast::{
 };
 pub use latex_writer::{latex, latex_body};
 pub use manpage_writer::manpage;
+#[cfg(feature = "notebooks")]
+pub use notebook_parser::{
+    NotebookMarkdownMode, NotebookParseOptions, NotebookSourceParser, parse_notebook_to_doctree,
+    parse_notebook_to_doctree_with_options, register_notebook_parser,
+};
+#[cfg(feature = "notebooks")]
+pub use notebook_writer::{
+    notebook as write_notebook, notebook_from_doctree, notebook_with_format,
+};
 pub use odt_writer::odt;
 pub use parser::{
     TitlePromotion, command_option_id, parse_rst, parse_rst_for_sphinx,

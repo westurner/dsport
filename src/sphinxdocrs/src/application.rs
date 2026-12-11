@@ -387,6 +387,10 @@ impl SphinxApp {
         for ext_name in app.config.extensions() {
             app.load_extension(&ext_name)?;
         }
+        #[cfg(feature = "notebooks")]
+        if crate::extensions::nbconvertrs_enabled() {
+            app.load_extension("sphinxdocrs::extensions::nbconvertrs")?;
+        }
         let webmcp_setting = std::env::var("SPHINXDOCRS_WEBMCP").ok();
         if matches!(app.buildername.as_str(), "html" | "singlehtml")
             && webmcp_extension_enabled(webmcp_setting.as_deref())
@@ -1328,8 +1332,9 @@ class FakeApp:
                 ("entry-point-directive", "directive"),
                 ("entry-point-role", "role"),
             ] {
-                let (_plugin, setup) =
-                    load_explicit_python_plugin_entrypoint(py, name).unwrap().unwrap();
+                let (_plugin, setup) = load_explicit_python_plugin_entrypoint(py, name)
+                    .unwrap()
+                    .unwrap();
                 let app = globals
                     .get_item("FakeApp")
                     .unwrap()
@@ -1352,13 +1357,8 @@ class FakeApp:
                     .unwrap()
                     .is_none()
             );
-            let groups_value = globals
-                .get_item("groups")
-                .unwrap()
-                .unwrap();
-            let groups = groups_value
-                .cast::<PyDict>()
-                .unwrap();
+            let groups_value = globals.get_item("groups").unwrap().unwrap();
+            let groups = groups_value.cast::<PyDict>().unwrap();
             for (group, requested) in [
                 ("docutilsrs.parsers", "entry-point-parser"),
                 ("sphinxdocrs.domains", "entry-point-domain"),
@@ -1377,10 +1377,7 @@ class FakeApp:
                 .unwrap()
                 .setattr(
                     "entry_points",
-                    globals
-                        .get_item("original_entry_points")
-                        .unwrap()
-                        .unwrap(),
+                    globals.get_item("original_entry_points").unwrap().unwrap(),
                 )
                 .unwrap();
         });
@@ -1434,10 +1431,7 @@ importlib.metadata.entry_points = legacy_entry_points
                 .unwrap()
                 .setattr(
                     "entry_points",
-                    globals
-                        .get_item("original_entry_points")
-                        .unwrap()
-                        .unwrap(),
+                    globals.get_item("original_entry_points").unwrap().unwrap(),
                 )
                 .unwrap();
         });
@@ -1520,6 +1514,39 @@ importlib.metadata.entry_points = legacy_entry_points
             SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
         assert_eq!(app.buildername, "html");
         assert!(app.supports_native());
+    }
+
+    #[cfg(feature = "notebooks")]
+    #[test]
+    fn notebook_feature_registers_ipynb_source_parser() {
+        let src = make_src();
+        let out = TempDir::new().unwrap();
+        let dt = TempDir::new().unwrap();
+        let app =
+            SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+        assert_eq!(
+            app.config.source_suffix().get(".ipynb").map(String::as_str),
+            Some("notebook")
+        );
+    }
+
+    #[cfg(feature = "notebooks")]
+    #[test]
+    fn notebook_extension_preserves_explicit_source_suffix_mapping() {
+        let src = make_src();
+        std::fs::write(
+            src.path().join("conf.py"),
+            "source_suffix = {'.ipynb': 'myst'}\n",
+        )
+        .unwrap();
+        let out = TempDir::new().unwrap();
+        let dt = TempDir::new().unwrap();
+        let app =
+            SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+        assert_eq!(
+            app.config.source_suffix().get(".ipynb").map(String::as_str),
+            Some("myst")
+        );
     }
 
     #[test]

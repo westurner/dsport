@@ -23,8 +23,8 @@ the `runtimed` `nbformat` crate rather than by a second notebook model.
 
 ## Implementation status
 
-Phase 5 implementation checkpoint: native and Python parser registries and
-dispatch; fail-closed, request-scoped Python entry-point loading; Python facade
+Phase 5 implementation checkpoint (commit `89cce20`): native and Python parser
+registries and dispatch; fail-closed, request-scoped Python entry-point loading; Python facade
 registration for directives, roles, domains, source suffixes, source parsers,
 and standard object types; dynamic-domain xref/search dispatch and passive
 JSON persistence; metadata-only theme discovery and `--list-themes`; MyST
@@ -37,9 +37,25 @@ The 100% full-crate branch-coverage requirement remains unmet: the measured
 run was stopped at the user's urgency request. `cargo fmt --all -- --check`
 also reports pre-existing formatting differences outside this change; the
 new Rust files pass targeted rustfmt checks. Treat Phase 5 as still in
-progress until the coverage requirement is addressed. Phase 6 has not started;
-its crate consolidation, notebook safety options, `docutilsrs` notebook
-parser/writer, and `sphinxdocrs` core extension remain outstanding.
+progress until the coverage requirement is addressed.
+
+Phase 6 implementation checkpoint: `src/nbconvertrs` is the canonical package
+path and the older `src/sustainablefactory/src/transform_md` copy is untouched.
+The shared parser-safety policy now covers raw filtering, MIME/resource
+extraction, strict resource names, workflow path confinement, and safe atomic
+writes. `docutilsrs` has feature-gated native notebook parsing and writing;
+A reverse optional dependency from `nbconvertrs` to `docutilsrs` is not viable:
+Cargo rejects it as a package cycle, so shared options are mapped at the
+`docutilsrs` integration boundary.
+`sphinxdocrs` has an optional, default-enabled `nbconvertrs` core extension,
+configured source-suffix dispatch, MyST/plain-text modes, and config/CLI
+overrides. Phase 6 package tests, targeted Sphinx tests, and no-default-feature
+checks pass; the full Sphinx suite was not run. Nightly
+`cargo llvm-cov --branch -p nbconvertrs --all-targets` reports 53.36% total
+branch coverage (87.09% for `nbconvertrs/src/lib.rs`); the compatibility
+binary's duplicate source is not exercised. The original 100% full-crate
+branch-coverage requirement remains unmet; the root integration commit is
+pending and 100% must not be reported as achieved.
 
 ## Jupytext compatibility phases
 

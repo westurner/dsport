@@ -1689,6 +1689,8 @@ dependencies = [
  "insta",
  "mathrenderrs",
  "mockall",
+ "nbconvertrs",
+ "nbformat",
  "pygmentsrs",
  "pyo3",
  "rstest",

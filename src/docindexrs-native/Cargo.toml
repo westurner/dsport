@@ -12,7 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 docindexrs-core = { path = "../docindexrs-core" }
-nbconvertrs = { path = "../sustainablefactory/src/transform_md" }
+nbconvertrs = { path = "../nbconvertrs" }
 nbformat = { path = "../runtimed/crates/nbformat", version = "3.0.0" }
 rdfhdt = { path = "../rdfhdt" }
 reqwest = { version = "0.11", default-features = false, features = [

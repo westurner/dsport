@@ -44,6 +44,9 @@ csl-citeproc = ["dep:citeproc"]
 linked-data-oxigraph = ["dep:oxigraph"]
 linked-data-oxirs = ["dep:oxirs-core"]
 
+# Optional notebook parsing through the nbconvertrs core extension.
+notebooks = ["dep:nbconvertrs", "dep:nbformat", "docutilsrs/notebooks"]
+
 # Optional DocIndex artifact search support in `sphinxgrep` and `sphinx-outline-rs`.
 docindex-search = []
 docindexrs = ["docindex-search"]
@@ -61,7 +64,7 @@ http-reqwest = ["dep:reqwest"]
 sqlite-error-db = ["dep:rusqlite"]
 
 # Default feature set.
-default = ["syntax-highlighting", "search-stemming", "sandbox"]
+default = ["syntax-highlighting", "search-stemming", "sandbox", "notebooks"]
 
 # Forward subprocess-only Tectonic CLI support without coupling to `src/tectonic`.
 tectonic_cli = ["docutilsrs/tectonic_cli", "leanblueprintrs/tectonic_cli"]
@@ -112,8 +115,8 @@ docutilsrs = { path = "../docutilsrs" }
 leanblueprintrs = { path = "../leanblueprintrs" }
 docindexrs-native = { path = "../docindexrs-native" }
 diffstat = { path = "../diffstat" }
-nbconvertrs = { path = "../sustainablefactory/src/transform_md" }
-nbformat = { workspace = true }
+nbconvertrs = { path = "../nbconvertrs", optional = true }
+nbformat = { workspace = true, optional = true }
 myst-md-rs = { path = "../myst-md-rs" }
 pygmentsrs = { path = "../pygmentsrs" }
 minijinja = { path = "../minijinja/minijinja" }

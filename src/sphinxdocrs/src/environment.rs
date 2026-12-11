@@ -194,10 +194,7 @@ fn configval_to_yaml(val: &ConfigVal) -> serde_yaml::Value {
         ConfigVal::Map(entries) => {
             let mut map = serde_yaml::Mapping::new();
             for (k, v) in entries {
-                map.insert(
-                    serde_yaml::Value::String(k.clone()),
-                    configval_to_yaml(v),
-                );
+                map.insert(serde_yaml::Value::String(k.clone()), configval_to_yaml(v));
             }
             serde_yaml::Value::Mapping(map)
         }
@@ -485,6 +482,12 @@ impl std::fmt::Debug for EventsHandle {
 /// `env` (the argument passed to most events) are the one persistent
 /// `BuildEnvironment` object for the whole build.
 pub type SharedEnv = std::rc::Rc<std::cell::RefCell<BuildEnvironment>>;
+
+#[cfg(feature = "notebooks")]
+fn is_nbconvertrs_parser(parser: &str) -> bool {
+    matches!(parser, "notebook" | "nbconvertrs" | "ipynb")
+        || (parser.contains(':') && nbconvertrs::FormatId::parse(parser).is_ok())
+}
 
 impl BuildEnvironment {
     /// Construct a new `BuildEnvironment`.
@@ -789,7 +792,9 @@ impl BuildEnvironment {
                     Component::ParentDir => {
                         if !matches!(
                             normalized.components().next_back(),
-                            None | Some(Component::ParentDir | Component::RootDir | Component::Prefix(_))
+                            None | Some(
+                                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                            )
                         ) {
                             normalized.pop();
                         } else {
@@ -945,9 +950,38 @@ impl BuildEnvironment {
     }
 
     fn register_yaml_notebooks(&mut self) -> Result<(), BuildError> {
+        let canonical_srcdir = self.srcdir.canonicalize().map_err(|error| {
+            BuildError::Other(format!("failed to resolve source directory: {error}"))
+        })?;
+        let source_root = (!self.config.sphinx_compat()).then_some(canonical_srcdir.as_path());
+        let include_patterns = self.config.include_outside_srcroot_patterns();
+        let notebook_suffixes = self
+            .config
+            .source_suffix()
+            .into_iter()
+            .filter(|(_, parser)| {
+                #[cfg(feature = "notebooks")]
+                {
+                    is_nbconvertrs_parser(parser)
+                }
+                #[cfg(not(feature = "notebooks"))]
+                {
+                    let _ = parser;
+                    false
+                }
+            })
+            .map(|(suffix, _)| suffix)
+            .collect::<Vec<_>>();
         let mut targets = Vec::new();
-        let toc_path = self.srcdir.join("_toc.yml");
+        let toc_path = canonical_srcdir.join("_toc.yml");
         if toc_path.exists() {
+            if let Some(root) = source_root {
+                docutilsrs::check_include_source_root(&toc_path, root, &include_patterns)
+                    .map_err(BuildError::Other)?;
+            }
+            let toc_path = toc_path
+                .canonicalize()
+                .map_err(|error| BuildError::Other(error.to_string()))?;
             let data = std::fs::read_to_string(&toc_path).map_err(|e| {
                 BuildError::Other(format!("failed to read {}: {e}", toc_path.display()))
             })?;
@@ -971,30 +1005,50 @@ impl BuildEnvironment {
             .map(|path| self.srcdir.join(path))
             .collect();
         for path in source_paths {
+            if let Some(root) = source_root {
+                docutilsrs::check_include_source_root(&path, root, &include_patterns)
+                    .map_err(BuildError::Other)?;
+            }
             let source = std::fs::read_to_string(&path).map_err(|e| {
                 BuildError::Other(format!("failed to read {}: {e}", path.display()))
             })?;
             let expanded = expand_yaml_toctree_directives_with_options(
                 &source,
-                &self.srcdir,
+                &canonical_srcdir,
                 self.config.file_insertion_enabled(),
             )?;
             targets.extend(scan_toctree_entries_preserving_suffixes(&expanded));
         }
 
         for target in targets {
-            if !target.ends_with(".ipynb") || target.starts_with("/") || target.contains("://") {
+            if target.starts_with("/") || target.contains("://") {
                 continue;
             }
-            let path = self.srcdir.join(&target);
+            let Some(suffix) = notebook_suffixes
+                .iter()
+                .filter(|suffix| target.ends_with(suffix.as_str()))
+                .max_by_key(|suffix| suffix.len())
+            else {
+                continue;
+            };
+            let candidate = Path::new(&target);
+            let path = canonical_srcdir.join(candidate);
+            if let Some(root) = source_root {
+                if docutilsrs::check_include_source_root(&path, root, &include_patterns).is_err() {
+                    continue;
+                }
+            }
             let Ok(path) = path.canonicalize() else {
                 continue;
             };
-            let Ok(relative) = path.strip_prefix(&self.srcdir) else {
+            if !path.is_file() {
+                continue;
+            }
+            let Ok(relative) = path.strip_prefix(&canonical_srcdir) else {
                 continue;
             };
             let relative = relative.to_string_lossy().replace('\\', "/");
-            let Some(docname) = relative.strip_suffix(".ipynb") else {
+            let Some(docname) = relative.strip_suffix(suffix) else {
                 continue;
             };
             if self.project.docnames.insert(docname.to_string()) {
@@ -1132,23 +1186,6 @@ impl BuildEnvironment {
             source_root: myst_source_root,
             include_outside_srcroot_patterns,
         };
-        if path
-            .extension()
-            .is_some_and(|extension| extension == "ipynb")
-        {
-            let notebook: nbformat::v4::Notebook = serde_json::from_str(source).map_err(|e| {
-                BuildError::Other(format!("invalid notebook {}: {e}", path.display()))
-            })?;
-            let markdown = nbconvertrs::notebook_to_markdown(&notebook);
-            let options = self.myst_doctree_options(&myst_parser_options)?;
-            let parsed = myst_md_rs::parse_to_doctree_with_registered_roles_and_dependencies(
-                &markdown,
-                path.to_string_lossy().into_owned(),
-                &options,
-                &registered_roles,
-            );
-            return Ok((parsed.tree, parsed.included_files));
-        }
         let mut parsed_includes = Vec::new();
         let parser_name = self.parser_for_path(&path);
         let mut tree = match parser_name.as_str() {
@@ -1188,6 +1225,74 @@ impl BuildEnvironment {
                     })
                     .collect();
                 Ok(tree)
+            }
+            #[cfg(feature = "notebooks")]
+            parser if is_nbconvertrs_parser(parser) => {
+                let safety = nbconvertrs::ParserSafetyOptions {
+                    file_insertion_enabled,
+                    raw_enabled,
+                    root_prefix: parser_options.root_prefix.clone(),
+                    source_root: parser_options.source_root.clone(),
+                    include_outside_srcroot_patterns: parser_options
+                        .include_outside_srcroot_patterns
+                        .clone(),
+                };
+                let transform_options = nbconvertrs::TransformOptions {
+                    cell_split: self.config.nb_cell_split(),
+                    safety: safety.clone(),
+                };
+                let input_format = self.config.nb_input_format().unwrap_or_else(|| {
+                    if matches!(parser, "notebook" | "nbconvertrs" | "ipynb") {
+                        "ipynb".into()
+                    } else {
+                        parser.to_owned()
+                    }
+                });
+                match self.config.nb_markdown_format().as_str() {
+                    "myst" => {
+                        let notebook = nbconvertrs::source_to_notebook_with_options(
+                            source,
+                            &input_format,
+                            &transform_options,
+                        )
+                        .map_err(|error| BuildError::Other(error.to_string()))?;
+                        let exported = nbconvertrs::export_notebook_with_options(
+                            &notebook,
+                            "myst",
+                            nbconvertrs::ExportOptions {
+                                safety,
+                                ..nbconvertrs::ExportOptions::default()
+                            },
+                        )
+                        .map_err(|error| BuildError::Other(error.to_string()))?;
+                        let options = self.myst_doctree_options(&myst_parser_options)?;
+                        let parsed =
+                            myst_md_rs::parse_to_doctree_with_registered_roles_and_dependencies(
+                                &exported.body,
+                                path.to_string_lossy().into_owned(),
+                                &options,
+                                &registered_roles,
+                            );
+                        parsed_includes = parsed.included_files;
+                        Ok(parsed.tree)
+                    }
+                    "txt" | "text" => {
+                        docutilsrs::notebook_parser::parse_notebook_to_doctree_with_options(
+                            source,
+                            &path.to_string_lossy(),
+                            &docutilsrs::NotebookParseOptions {
+                                markdown_mode: docutilsrs::NotebookMarkdownMode::Text,
+                                input_format: Some(input_format),
+                                cell_split: self.config.nb_cell_split(),
+                                parser_options: myst_parser_options.clone(),
+                            },
+                        )
+                        .map_err(BuildError::Other)
+                    }
+                    other => Err(BuildError::Other(format!(
+                        "unknown nb_markdown_format {other:?}; expected 'myst' or 'txt'"
+                    ))),
+                }
             }
             parser => {
                 let source_path = path.to_string_lossy().into_owned();
@@ -1908,8 +2013,9 @@ impl BuildEnvironment {
 
         let mut warnings = Vec::new();
         for node_id in 0..tree.nodes_len() {
-            let NodeKind::ObjectDescription { classes, sig_text, .. } =
-                &tree.node(node_id).kind
+            let NodeKind::ObjectDescription {
+                classes, sig_text, ..
+            } = &tree.node(node_id).kind
             else {
                 continue;
             };
@@ -2122,12 +2228,9 @@ impl BuildEnvironment {
         };
         let qualified_source = qualify_rst_directive_options(&included_source);
         let source = qualified_source.as_deref().unwrap_or(&included_source);
-        let primary_domain_source = self
-            .config
-            .get("primary_domain")
-            .and_then(|value| {
-                qualify_primary_domain_data_directives(source, value.as_str().unwrap_or_default())
-            });
+        let primary_domain_source = self.config.get("primary_domain").and_then(|value| {
+            qualify_primary_domain_data_directives(source, value.as_str().unwrap_or_default())
+        });
         let source = primary_domain_source.as_deref().unwrap_or(source);
         let default_domain_source = qualify_cpp_default_domain(source);
         let source = default_domain_source.as_deref().unwrap_or(source);
@@ -2147,7 +2250,8 @@ impl BuildEnvironment {
         let source = expanded_grep_source.as_deref().unwrap_or(source);
         let highlighted_source = self.apply_highlight_language(source);
         let parse_source = highlighted_source.as_deref().unwrap_or(source);
-        let (mut tree, myst_includes) = self.parse_source_with_dependencies(docname, parse_source)?;
+        let (mut tree, myst_includes) =
+            self.parse_source_with_dependencies(docname, parse_source)?;
         if self.config.strip_signature_backslash() {
             self.domain_warnings
                 .extend(signature_expression_fallback_warnings(docname, &tree));
@@ -2232,7 +2336,8 @@ impl BuildEnvironment {
                 let (scanned_lean, _) = scan::scan_lean_domain_declarations(docname, parse_source);
                 for extra in scanned_lean {
                     if !snapshot.declarations.iter().any(|existing| {
-                        existing.qualified_name == extra.qualified_name && existing.kind == extra.kind
+                        existing.qualified_name == extra.qualified_name
+                            && existing.kind == extra.kind
                     }) {
                         snapshot.declarations.push(extra);
                     }
@@ -2950,10 +3055,11 @@ impl BuildEnvironment {
                             .config
                             .get("source_lsp_definition_url_template")
                             .and_then(|value| value.as_str().map(str::to_owned));
-                        let rendered = crate::autodoc::render_source_rst_with_definition_url_template(
-                            &descriptions,
-                            url_template.as_deref(),
-                        );
+                        let rendered =
+                            crate::autodoc::render_source_rst_with_definition_url_template(
+                                &descriptions,
+                                url_template.as_deref(),
+                            );
 
                         output.push(line.to_string());
                         for opt in &lines[(index + 1)..next] {
@@ -3008,8 +3114,7 @@ impl BuildEnvironment {
         for ancestor in self.srcdir.ancestors() {
             let cargo = ancestor.join("Cargo.toml");
             if cargo.is_file()
-                && std::fs::read_to_string(&cargo)
-                    .is_ok_and(|text| text.contains("[workspace]"))
+                && std::fs::read_to_string(&cargo).is_ok_and(|text| text.contains("[workspace]"))
             {
                 return ancestor.to_path_buf();
             }
@@ -3025,7 +3130,9 @@ impl BuildEnvironment {
         let (raw_path, raw_fragment) = raw_target
             .trim()
             .split_once('#')
-            .map_or((raw_target.trim(), None), |(p, f)| (p.trim(), Some(f.trim())));
+            .map_or((raw_target.trim(), None), |(p, f)| {
+                (p.trim(), Some(f.trim()))
+            });
         if raw_path.is_empty() || raw_path.contains("://") {
             return None;
         }
@@ -3057,7 +3164,9 @@ impl BuildEnvironment {
             .ok()?
             .to_string_lossy()
             .replace('\\', "/");
-        let fragment = raw_fragment.filter(|f| !f.is_empty()).map(normalize_source_fragment);
+        let fragment = raw_fragment
+            .filter(|f| !f.is_empty())
+            .map(normalize_source_fragment);
         Some((resolved, format!("_sources/{rel}.html"), fragment))
     }
 
@@ -3181,13 +3290,13 @@ impl BuildEnvironment {
                         workspace_root.join(candidate)
                     };
                     if resolved.is_file() {
-                        let rust_source = read_source_file(&resolved, &self.config.source_encoding())
-                            .map_err(|e| {
-                                BuildError::Other(format!(
-                                    "failed to read {}: {e}",
-                                    resolved.display()
-                                ))
-                            })?;
+                        let rust_source = read_source_file(
+                            &resolved,
+                            &self.config.source_encoding(),
+                        )
+                        .map_err(|e| {
+                            BuildError::Other(format!("failed to read {}: {e}", resolved.display()))
+                        })?;
                         let rel_source = resolved
                             .canonicalize()
                             .ok()
@@ -3220,7 +3329,8 @@ impl BuildEnvironment {
                             fn analyze(
                                 &self,
                                 _request: &SourceAnalysisRequest,
-                            ) -> Result<AnalysisSnapshot, AnalysisError> {
+                            ) -> Result<AnalysisSnapshot, AnalysisError>
+                            {
                                 Ok(self.0.clone())
                             }
                         }
@@ -3235,10 +3345,11 @@ impl BuildEnvironment {
                             .config
                             .get("source_lsp_definition_url_template")
                             .and_then(|value| value.as_str().map(str::to_owned));
-                        let rendered = crate::autodoc::render_source_rst_with_definition_url_template(
-                            &descriptions,
-                            url_template.as_deref(),
-                        );
+                        let rendered =
+                            crate::autodoc::render_source_rst_with_definition_url_template(
+                                &descriptions,
+                                url_template.as_deref(),
+                            );
 
                         let pad = " ".repeat(indent);
                         if !rendered.is_empty() {
@@ -3408,12 +3519,11 @@ impl BuildEnvironment {
                     })?
                 };
                 let format = match format_raw.as_deref() {
-                    Some(raw) if !raw.is_empty() => crate::outline::OutlineFormat::from_str_lossy(
-                        raw,
-                    )
-                    .ok_or_else(|| {
-                        BuildError::Other(format!("unknown outline :format: {raw:?}"))
-                    })?,
+                    Some(raw) if !raw.is_empty() => {
+                        crate::outline::OutlineFormat::from_str_lossy(raw).ok_or_else(|| {
+                            BuildError::Other(format!("unknown outline :format: {raw:?}"))
+                        })?
+                    }
                     _ => crate::outline::OutlineFormat::Tree,
                 };
                 let resolve_rel = |raw: &str| {
@@ -3592,14 +3702,12 @@ impl BuildEnvironment {
                             docindex_type_opt = Some(rest.trim().to_string());
                         } else if let Some(rest) = opt_line.strip_prefix(":sandbox:") {
                             let raw_sb = rest.trim();
-                            sandbox_mode =
-                                crate::grep::GrepSandboxMode::from_str_lossy(raw_sb).ok_or_else(
-                                    || {
-                                        BuildError::Other(format!(
-                                            "unknown sphinxgrep :sandbox: {raw_sb:?}"
-                                        ))
-                                    },
-                                )?;
+                            sandbox_mode = crate::grep::GrepSandboxMode::from_str_lossy(raw_sb)
+                                .ok_or_else(|| {
+                                    BuildError::Other(format!(
+                                        "unknown sphinxgrep :sandbox: {raw_sb:?}"
+                                    ))
+                                })?;
                         } else if opt_line == ":no-sandbox:" {
                             sandbox_mode = crate::grep::GrepSandboxMode::Off;
                         } else if opt_line == ":include-build:" {
@@ -4416,12 +4524,17 @@ impl BuildEnvironment {
             }
             let names = children
                 .iter()
-                .flat_map(|&child| text_content(tree, child).split_whitespace().map(str::to_string).collect::<Vec<_>>())
+                .flat_map(|&child| {
+                    text_content(tree, child)
+                        .split_whitespace()
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
                 .filter(|name| {
                     !name.is_empty()
-                        && name
-                            .chars()
-                            .all(|character| character.is_ascii_alphanumeric() || "._~".contains(character))
+                        && name.chars().all(|character| {
+                            character.is_ascii_alphanumeric() || "._~".contains(character)
+                        })
                 })
                 .collect::<Vec<_>>();
             if names.is_empty() {
@@ -4456,8 +4569,9 @@ impl BuildEnvironment {
                     });
                     let (signature, summary) = match details {
                         Some((objtype, stored_signature)) => {
-                            if let Some((module_name, object_name)) =
-                                target.as_ref().and_then(|resolved| resolved.anchor.rsplit_once('.'))
+                            if let Some((module_name, object_name)) = target
+                                .as_ref()
+                                .and_then(|resolved| resolved.anchor.rsplit_once('.'))
                             {
                                 let inspected = match objtype.as_str() {
                                     "class" | "exception" => {
@@ -4489,7 +4603,9 @@ impl BuildEnvironment {
                                     Err(error) => {
                                         eprintln!(
                                             "Warning: autosummary: cannot introspect {}: {error}",
-                                            target.as_ref().map_or(name.as_str(), |target| target.anchor.as_str())
+                                            target.as_ref().map_or(name.as_str(), |target| target
+                                                .anchor
+                                                .as_str())
                                         );
                                         (stored_signature, String::new())
                                     }
@@ -4801,9 +4917,9 @@ impl BuildEnvironment {
     }
 
     fn resolve_signature_references(&self, tree: &mut Doctree, docname: &str) {
-        use crate::domains::Domain as _;
         use crate::builders::Builder as _;
         use crate::builders::html::HtmlBuilder;
+        use crate::domains::Domain as _;
         use crate::util_osutil::relative_uri;
 
         let builder = HtmlBuilder::new();
@@ -4865,11 +4981,9 @@ impl BuildEnvironment {
                                 }
                             };
                             (href, "reference internal".to_string())
-                        } else if let Some(target) = self.resolve_external_xref(
-                            "py",
-                            &reference.reftype,
-                            &reference.target,
-                        ) {
+                        } else if let Some(target) =
+                            self.resolve_external_xref("py", &reference.reftype, &reference.target)
+                        {
                             (target.uri.clone(), "reference external".to_string())
                         } else {
                             return None;
@@ -5233,138 +5347,133 @@ impl BuildEnvironment {
             // `domain` is `"std"` for a bare std-domain reftype
             // (`Inline{classes: "ref"}`), `"rst"` for a domain-prefixed one,
             // or explicitly stored on a `NodeKind::PendingXref`.
-            let (
-                is_pending_xref,
-                domain,
-                reftype,
-                raw_target,
-                explicit_title,
-                program,
-            ) = match &tree.node(id).kind
-            {
-                NodeKind::PendingXref {
-                    reftype,
-                    reftarget,
-                    refdomain,
-                    refprogram,
-                    refexplicit,
-                    ..
-                } => {
-                    let content = flatten_text(tree, id);
-                    let exp_title = if *refexplicit { Some(content) } else { None };
-                    let dom = if refdomain.is_empty() {
-                        "std".to_string()
-                    } else {
-                        refdomain.clone()
-                    };
-                    (
-                        true,
-                        dom,
-                        reftype.clone(),
-                        reftarget.clone(),
-                        exp_title,
-                        refprogram.clone(),
-                    )
-                }
-                NodeKind::Inline { classes } => {
-                    let role_class = classes.strip_prefix("myst-role ").unwrap_or(classes.as_str());
-                    if KNOWN_STD_REFTYPES.contains(&role_class) {
+            let (is_pending_xref, domain, reftype, raw_target, explicit_title, program) =
+                match &tree.node(id).kind {
+                    NodeKind::PendingXref {
+                        reftype,
+                        reftarget,
+                        refdomain,
+                        refprogram,
+                        refexplicit,
+                        ..
+                    } => {
                         let content = flatten_text(tree, id);
-                        let (raw_target, explicit_title) =
-                            crate::domains::scan::split_phrase(&content);
-                        (
-                            false,
-                            "std".to_string(),
-                            role_class.to_string(),
-                            raw_target,
-                            explicit_title,
-                            None,
-                        )
-                    } else if role_class.split_whitespace().any(|c| c == "std-event")
-                        && !role_class.split_whitespace().any(|c| c == "std")
-                    {
-                        let content = flatten_text(tree, id);
-                        let (raw_target, explicit_title) =
-                            crate::domains::scan::split_phrase(&content);
-                        (
-                            false,
-                            "std".to_string(),
-                            "event".to_string(),
-                            raw_target,
-                            explicit_title,
-                            None,
-                        )
-                    } else if role_class.split_whitespace().next() == Some("xref") {
-                        let mut parts = role_class.split_whitespace();
-                        let _ = parts.next();
-                        let (Some(domain), Some(rc)) = (parts.next(), parts.next()) else {
-                            continue;
+                        let exp_title = if *refexplicit { Some(content) } else { None };
+                        let dom = if refdomain.is_empty() {
+                            "std".to_string()
+                        } else {
+                            refdomain.clone()
                         };
-                        let Some(reftype) = rc
-                            .strip_prefix(domain)
-                            .and_then(|name| name.strip_prefix('-'))
-                        else {
-                            continue;
-                        };
-                        let content = flatten_text(tree, id);
-                        let (raw_target, explicit_title) =
-                            crate::domains::scan::split_phrase(&content);
                         (
-                            false,
-                            domain.to_string(),
-                            reftype.to_string(),
-                            raw_target,
-                            explicit_title,
-                            None,
+                            true,
+                            dom,
+                            reftype.clone(),
+                            reftarget.clone(),
+                            exp_title,
+                            refprogram.clone(),
                         )
-                    } else if let Some(objtype) =
-                        self.std_domain.object_type_for_role(role_class)
-                    {
-                        let content = flatten_text(tree, id);
-                        let (raw_target, explicit_title) =
-                            crate::domains::scan::split_phrase(&content);
-                        (
-                            false,
-                            "std".to_string(),
-                            objtype.to_string(),
-                            raw_target,
-                            explicit_title,
-                            None,
-                        )
-                    } else {
-                        match role_class.split_once(':') {
-                            Some(("rst", rt)) if KNOWN_RST_REFTYPES.contains(&rt) => {
-                                let content = flatten_text(tree, id);
-                                let (raw_target, explicit_title) =
-                                    crate::domains::scan::split_phrase(&content);
-                                (
-                                    false,
-                                    "rst".to_string(),
-                                    rt.to_string(),
-                                    raw_target,
-                                    explicit_title,
-                                    None,
-                                )
+                    }
+                    NodeKind::Inline { classes } => {
+                        let role_class = classes
+                            .strip_prefix("myst-role ")
+                            .unwrap_or(classes.as_str());
+                        if KNOWN_STD_REFTYPES.contains(&role_class) {
+                            let content = flatten_text(tree, id);
+                            let (raw_target, explicit_title) =
+                                crate::domains::scan::split_phrase(&content);
+                            (
+                                false,
+                                "std".to_string(),
+                                role_class.to_string(),
+                                raw_target,
+                                explicit_title,
+                                None,
+                            )
+                        } else if role_class.split_whitespace().any(|c| c == "std-event")
+                            && !role_class.split_whitespace().any(|c| c == "std")
+                        {
+                            let content = flatten_text(tree, id);
+                            let (raw_target, explicit_title) =
+                                crate::domains::scan::split_phrase(&content);
+                            (
+                                false,
+                                "std".to_string(),
+                                "event".to_string(),
+                                raw_target,
+                                explicit_title,
+                                None,
+                            )
+                        } else if role_class.split_whitespace().next() == Some("xref") {
+                            let mut parts = role_class.split_whitespace();
+                            let _ = parts.next();
+                            let (Some(domain), Some(rc)) = (parts.next(), parts.next()) else {
+                                continue;
+                            };
+                            let Some(reftype) = rc
+                                .strip_prefix(domain)
+                                .and_then(|name| name.strip_prefix('-'))
+                            else {
+                                continue;
+                            };
+                            let content = flatten_text(tree, id);
+                            let (raw_target, explicit_title) =
+                                crate::domains::scan::split_phrase(&content);
+                            (
+                                false,
+                                domain.to_string(),
+                                reftype.to_string(),
+                                raw_target,
+                                explicit_title,
+                                None,
+                            )
+                        } else if let Some(objtype) =
+                            self.std_domain.object_type_for_role(role_class)
+                        {
+                            let content = flatten_text(tree, id);
+                            let (raw_target, explicit_title) =
+                                crate::domains::scan::split_phrase(&content);
+                            (
+                                false,
+                                "std".to_string(),
+                                objtype.to_string(),
+                                raw_target,
+                                explicit_title,
+                                None,
+                            )
+                        } else {
+                            match role_class.split_once(':') {
+                                Some(("rst", rt)) if KNOWN_RST_REFTYPES.contains(&rt) => {
+                                    let content = flatten_text(tree, id);
+                                    let (raw_target, explicit_title) =
+                                        crate::domains::scan::split_phrase(&content);
+                                    (
+                                        false,
+                                        "rst".to_string(),
+                                        rt.to_string(),
+                                        raw_target,
+                                        explicit_title,
+                                        None,
+                                    )
+                                }
+                                Some((dom, rt)) => {
+                                    let content = flatten_text(tree, id);
+                                    let (raw_target, explicit_title) =
+                                        crate::domains::scan::split_phrase(&content);
+                                    (
+                                        false,
+                                        dom.to_string(),
+                                        rt.to_string(),
+                                        raw_target,
+                                        explicit_title,
+                                        None,
+                                    )
+                                }
+                                _ => continue,
                             }
-                            Some((dom, rt)) => {
-                                let content = flatten_text(tree, id);
-                                let (raw_target, explicit_title) =
-                                    crate::domains::scan::split_phrase(&content);
-                                (
-                                    false,
-                                    dom.to_string(),
-                                    rt.to_string(),
-                                    raw_target,
-                                    explicit_title,
-                                    None,
-                                )
-                            }
-                            _ => continue,
                         }
                     }
-                }
-                _ => continue,
-            };
+                    _ => continue,
+                };
 
             let content = flatten_text(tree, id);
             // A leading `!` disables cross-reference resolution entirely
@@ -5604,9 +5713,10 @@ impl BuildEnvironment {
                 "rust" => self
                     .rust_domain
                     .resolve_xref(self, docname, &reftype, &target),
-                custom_domain => self.custom_domains.get(custom_domain).and_then(|custom| {
-                    custom.resolve_xref(self, docname, &reftype, &target)
-                }),
+                custom_domain => self
+                    .custom_domains
+                    .get(custom_domain)
+                    .and_then(|custom| custom.resolve_xref(self, docname, &reftype, &target)),
             };
             let external = resolved
                 .is_none()
@@ -6529,8 +6639,7 @@ fn is_non_smartquotable_node(kind: &NodeKind) -> bool {
                     | "samp"
                     | "source"
                     | "token"
-            )
-            || class.starts_with("c:")
+            ) || class.starts_with("c:")
                 || class.starts_with("cpp:")
                 || class.starts_with("js:")
                 || class.starts_with("lean:")
@@ -7713,10 +7822,7 @@ fn qualify_cpp_default_domain(source: &str) -> Option<String> {
     })
 }
 
-fn cpp_default_domain_has_multiline_signatures(
-    lines: &[&str],
-    cpp_directives: &[&str],
-) -> bool {
+fn cpp_default_domain_has_multiline_signatures(lines: &[&str], cpp_directives: &[&str]) -> bool {
     let mut default_domain = "";
     for (index, line) in lines.iter().enumerate() {
         let trimmed = line.trim_start();
@@ -7802,10 +7908,7 @@ fn expand_cpp_default_role_shorthands(lines: &mut [String]) -> bool {
                 continue;
             }
             let indent = line.len() - line.trim_start().len();
-            lines[index] = format!(
-                "{}:cpp:{role}:`{target}`",
-                &line[..indent]
-            );
+            lines[index] = format!("{}:cpp:{role}:`{target}`", &line[..indent]);
             changed = true;
         }
         paragraph.clear();
@@ -8425,20 +8528,17 @@ fn apply_signature_line_wrapping(
     for node_id in 0..tree.nodes_len() {
         let candidate = match &tree.node(node_id).kind {
             NodeKind::ObjectDescription {
-                classes,
-                sig_text,
-                ..
-            } if classes.split_whitespace().any(|class| matches!(class, "c" | "cpp")) => {
+                classes, sig_text, ..
+            } if classes
+                .split_whitespace()
+                .any(|class| matches!(class, "c" | "cpp")) =>
+            {
                 let domain = if classes.split_whitespace().any(|class| class == "c") {
                     "c"
                 } else {
                     "cpp"
                 };
-                Some((
-                    domain,
-                    sig_text.clone(),
-                    tree.node(node_id).line,
-                ))
+                Some((domain, sig_text.clone(), tree.node(node_id).line))
             }
             _ => None,
         };
@@ -8502,8 +8602,7 @@ fn has_single_line_parameter_option(source: &str, line: Option<u32>, signature: 
 
 fn wrap_domain_function_signature(signature: &str, maximum: usize) -> Option<String> {
     let (directive, declaration) = signature.split_once(' ')?;
-    if !matches!(directive, "c:function" | "cpp:function")
-        || declaration.chars().count() <= maximum
+    if !matches!(directive, "c:function" | "cpp:function") || declaration.chars().count() <= maximum
     {
         return None;
     }
@@ -8817,9 +8916,7 @@ fn normalize_cpp_class_specifiers(tree: &mut Doctree) {
                     .replace("virtual protected ", "protected virtual ")
                     .replace("virtual private ", "private virtual ")
                     .replace(" final :", " :");
-                let declaration = declaration
-                    .strip_suffix(" final")
-                    .unwrap_or(&declaration);
+                let declaration = declaration.strip_suffix(" final").unwrap_or(&declaration);
                 format!("{directive} {declaration}")
             }
             _ => continue,
@@ -9208,8 +9305,8 @@ fn cpp_split_leading_requires(prefix: &str) -> (Option<&str>, &str) {
 fn cpp_return_type_start(source: &str) -> Option<usize> {
     const RETURN_TYPE_STARTS: &[&str] = &[
         "auto", "bool", "char", "char8_t", "char16_t", "char32_t", "class", "const", "double",
-        "enum", "float", "int", "long", "short", "signed", "std::", "struct", "typename",
-        "union", "unsigned", "using", "void", "volatile", "wchar_t",
+        "enum", "float", "int", "long", "short", "signed", "std::", "struct", "typename", "union",
+        "unsigned", "using", "void", "volatile", "wchar_t",
     ];
     let mut at_token_start = true;
     for (index, character) in source.char_indices() {
@@ -9281,11 +9378,7 @@ fn cpp_split_constraint_operator<'a>(
                 .is_none_or(char::is_whitespace);
             if rest.starts_with(alternative) && before_is_boundary {
                 let after = &rest[alternative.len()..];
-                if after
-                    .chars()
-                    .next()
-                    .is_none_or(char::is_whitespace)
-                {
+                if after.chars().next().is_none_or(char::is_whitespace) {
                     return Some((&source[..index], after));
                 }
             }
@@ -9339,34 +9432,34 @@ fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> O
     let declaration = crate::domains::strip_cpp_attributes(declaration);
     let (name, parameters, qualifiers, leading_constraint, return_type, trailing_constraint) =
         if is_function {
-        let open = declaration.find('(')?;
-        let close = cpp_matching_paren(&declaration, open)?;
-        let name = declaration[..open].split_whitespace().last()?;
-        let name_start = declaration[..open].rfind(name)?;
-        let (leading_constraint, return_type) =
-            cpp_split_leading_requires(&declaration[..name_start]);
-        let (qualifiers, trailing_return, trailing_constraint) =
-            cpp_split_trailing_requires(&declaration[close + 1..]);
-        (
-            name,
-            Some(&declaration[open + 1..close]),
-            qualifiers,
-            leading_constraint,
-            trailing_return.or_else(|| (!return_type.is_empty()).then_some(return_type)),
-            trailing_constraint,
-        )
-    } else {
-        let (leading_constraint, _) = cpp_split_leading_requires(&declaration);
-        (
-            crate::domains::parameter_name(&declaration)
-                .or_else(|| crate::domains::last_top_level_word(&declaration))?,
-            None,
-            "",
-            leading_constraint,
-            None,
-            None,
-        )
-    };
+            let open = declaration.find('(')?;
+            let close = cpp_matching_paren(&declaration, open)?;
+            let name = declaration[..open].split_whitespace().last()?;
+            let name_start = declaration[..open].rfind(name)?;
+            let (leading_constraint, return_type) =
+                cpp_split_leading_requires(&declaration[..name_start]);
+            let (qualifiers, trailing_return, trailing_constraint) =
+                cpp_split_trailing_requires(&declaration[close + 1..]);
+            (
+                name,
+                Some(&declaration[open + 1..close]),
+                qualifiers,
+                leading_constraint,
+                trailing_return.or_else(|| (!return_type.is_empty()).then_some(return_type)),
+                trailing_constraint,
+            )
+        } else {
+            let (leading_constraint, _) = cpp_split_leading_requires(&declaration);
+            (
+                crate::domains::parameter_name(&declaration)
+                    .or_else(|| crate::domains::last_top_level_word(&declaration))?,
+                None,
+                "",
+                leading_constraint,
+                None,
+                None,
+            )
+        };
     if is_function && name.contains("operator") {
         return None;
     }
@@ -9408,7 +9501,10 @@ fn cpp_domain_id(declaration: &str, is_function: bool, scope: Option<&str>) -> O
     {
         member_qualifiers.push('K');
     }
-    if qualifiers.split_whitespace().any(|qualifier| qualifier == "&") {
+    if qualifiers
+        .split_whitespace()
+        .any(|qualifier| qualifier == "&")
+    {
         member_qualifiers.push('R');
     } else if qualifiers
         .split_whitespace()
@@ -9574,8 +9670,7 @@ fn cpp_template_template_parameter_id(parameter: &str) -> Option<String> {
     }
     let close = close?;
     let inner_parameters = split_cpp_parameters(&rest[1..close]);
-    let (Some(constraint), _) = cpp_split_leading_requires(rest[close + 1..].trim_start())
-    else {
+    let (Some(constraint), _) = cpp_split_leading_requires(rest[close + 1..].trim_start()) else {
         return None;
     };
     let inner_id = match inner_parameters.len() {
@@ -13189,7 +13284,8 @@ mod tests {
         let doctreedir = dir.path().join("doctrees");
         std::fs::create_dir_all(&srcdir).unwrap();
 
-        let demo_lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h14/lean/Demo.lean");
+        let demo_lean =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h14/lean/Demo.lean");
         std::fs::copy(&demo_lean, srcdir.join("Demo.lean")).unwrap();
 
         let api_rst = ".. lean:module:: Demo\n\n   :source: Demo.lean\n";
@@ -13203,12 +13299,8 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         std::fs::write(srcdir.join("index.rst"), index_rst).unwrap();
 
         let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
-        let mut env = BuildEnvironment::new(
-            SphinxConfig::new_defaults(),
-            project,
-            &srcdir,
-            &doctreedir,
-        );
+        let mut env =
+            BuildEnvironment::new(SphinxConfig::new_defaults(), project, &srcdir, &doctreedir);
         env.read_one("Demo").unwrap();
         env.read_one("index").unwrap();
 
@@ -14229,9 +14321,15 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         assert!(!rewritten.contains(".. code-block:: none"));
     }
 
+    #[cfg(feature = "notebooks")]
     #[test]
     fn parse_source_rejects_invalid_notebooks() {
+        docutilsrs::notebook_parser::register_notebook_parser().unwrap();
         let (_tmp, mut env) = make_env_with_tempdir();
+        env.config.set(
+            "source_suffix",
+            ConfigVal::Map(vec![(".ipynb".into(), ConfigVal::Str("notebook".into()))]),
+        );
         env.project
             .docname_to_path
             .insert("broken".into(), "broken.ipynb".into());
@@ -14239,7 +14337,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             .parse_source("broken", "not json")
             .unwrap_err()
             .to_string();
-        assert!(error.contains("invalid notebook"));
+        assert!(error.contains("notebook error"));
     }
 
     #[test]
@@ -14451,8 +14549,21 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         let doctreedir = tmp.path().join("doctrees");
         std::fs::create_dir_all(&srcdir).unwrap();
         std::fs::create_dir_all(&doctreedir).unwrap();
-        let config = SphinxConfig::new_defaults();
-        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        #[allow(unused_mut)]
+        let mut config = SphinxConfig::new_defaults();
+        #[cfg(feature = "notebooks")]
+        config.set(
+            "source_suffix",
+            ConfigVal::Map(vec![
+                (".rst".into(), ConfigVal::Str("restructuredtext".into())),
+                (".ipynb".into(), ConfigVal::Str("notebook".into())),
+            ]),
+        );
+        #[cfg(feature = "notebooks")]
+        let source_suffix = &[(".rst", "restructuredtext"), (".ipynb", "notebook")];
+        #[cfg(not(feature = "notebooks"))]
+        let source_suffix = &[(".rst", "restructuredtext")];
+        let project = EnvProject::new(&srcdir, source_suffix);
         let env = BuildEnvironment::new(config, project, &srcdir, &doctreedir);
         (tmp, env)
     }
@@ -14461,6 +14572,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         std::fs::write(env.srcdir.join(relative_path), contents).unwrap();
     }
 
+    #[cfg(feature = "notebooks")]
     fn write_toc(env: &BuildEnvironment, contents: &str) {
         write_src_file(env, "_toc.yml", contents);
     }
@@ -14497,6 +14609,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         );
     }
 
+    #[cfg(feature = "notebooks")]
     #[test]
     fn register_yaml_notebooks_adds_targets_titles_and_root_toctree() {
         let (_tmp, mut env) = make_env_with_tempdir();
@@ -14545,7 +14658,7 @@ chapters:
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "notebooks"))]
     #[test]
     fn register_yaml_notebooks_skips_invalid_and_out_of_root_targets() {
         use std::os::unix::fs::symlink;
@@ -14585,6 +14698,7 @@ chapters:
         );
     }
 
+    #[cfg(feature = "notebooks")]
     #[test]
     fn register_yaml_notebooks_keeps_chapters_with_external_root() {
         let (_tmp, mut env) = make_env_with_tempdir();
@@ -14603,6 +14717,7 @@ chapters:
         assert!(env.toctree_includes.is_empty());
     }
 
+    #[cfg(feature = "notebooks")]
     #[test]
     fn register_yaml_notebooks_reads_source_directives_and_reports_read_errors() {
         let (_tmp, mut env) = make_env_with_tempdir();
@@ -15138,20 +15253,109 @@ chapters:
         )));
     }
 
+    #[cfg(feature = "notebooks")]
     #[test]
     fn parse_source_rejects_invalid_notebook_json() {
+        docutilsrs::notebook_parser::register_notebook_parser().unwrap();
         let mut config = SphinxConfig::new_defaults();
         config.set(
             "source_suffix",
-            ConfigVal::Map(vec![(".ipynb".into(), ConfigVal::Str("myst".into()))]),
+            ConfigVal::Map(vec![(".ipynb".into(), ConfigVal::Str("notebook".into()))]),
         );
-        let project = EnvProject::new("/tmp/src", &[(".ipynb", "myst")]);
+        let project = EnvProject::new("/tmp/src", &[(".ipynb", "notebook")]);
         let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
         let error = env
             .parse_source("broken.ipynb", "not-json")
             .unwrap_err()
             .to_string();
-        assert!(error.contains("invalid notebook"));
+        assert!(error.contains("notebook error"));
+    }
+
+    #[cfg(feature = "notebooks")]
+    #[test]
+    fn parse_source_dispatches_ipynb_through_the_configured_parser() {
+        docutilsrs::notebook_parser::register_notebook_parser().unwrap();
+        let mut config = SphinxConfig::new_defaults();
+        config.set(
+            "source_suffix",
+            ConfigVal::Map(vec![(".ipynb".into(), ConfigVal::Str("notebook".into()))]),
+        );
+        let project = EnvProject::new("/tmp/src", &[(".ipynb", "notebook")]);
+        let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
+        let source = r##"{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"markdown","id":"md-0","metadata":{},"source":"# Notebook title\n\nNotebook body.\n"}]}"##;
+        let tree = env.parse_source("guide", source).unwrap();
+        let text = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Text(value) => Some(value.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(text.contains("Notebook title"));
+        assert!(text.contains("Notebook body."));
+    }
+
+    #[cfg(feature = "notebooks")]
+    #[test]
+    fn notebook_text_mode_keeps_markdown_literal_and_honors_raw_policy() {
+        let mut config = SphinxConfig::new_defaults();
+        config.set(
+            "source_suffix",
+            ConfigVal::Map(vec![(".ipynb".into(), ConfigVal::Str("notebook".into()))]),
+        );
+        config.set("nb_markdown_format", ConfigVal::Str("txt".into()));
+        config.set("raw_enabled", ConfigVal::Bool(false));
+        let project = EnvProject::new("/tmp/src", &[(".ipynb", "notebook")]);
+        let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
+        let source = r##"{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"markdown","id":"md-0","metadata":{},"source":".. raw:: html\n\n<script>literal</script>\n```python\nnot code\n```"},{"cell_type":"raw","id":"raw-0","metadata":{},"source":"unsafe raw cell"}]}"##;
+        let tree = env.parse_source("guide", source).unwrap();
+        assert!(
+            !(0..tree.nodes_len()).any(|id| matches!(tree.node(id).kind, NodeKind::Raw { .. }))
+        );
+        assert!(
+            !(0..tree.nodes_len())
+                .any(|id| matches!(tree.node(id).kind, NodeKind::LiteralBlock { .. }))
+        );
+        assert!((0..tree.nodes_len()).any(|id| {
+            matches!(&tree.node(id).kind, NodeKind::Text(text) if text.contains(".. raw:: html"))
+        }));
+    }
+
+    #[cfg(feature = "notebooks")]
+    #[test]
+    fn notebook_parser_uses_script_format_override_and_reports_unknown_markdown_mode() {
+        let mut config = SphinxConfig::new_defaults();
+        config.set(
+            "source_suffix",
+            ConfigVal::Map(vec![(".py".into(), ConfigVal::Str("py:percent".into()))]),
+        );
+        config.set("nb_input_format", ConfigVal::Str("py:percent".into()));
+        config.set("nb_markdown_format", ConfigVal::Str("text".into()));
+        let project = EnvProject::new("/tmp/src", &[(".py", "py:percent")]);
+        let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
+        let tree = env
+            .parse_source("script", "# %%\nprint('script')\n")
+            .unwrap();
+        assert!(
+            (0..tree.nodes_len())
+                .any(|id| matches!(tree.node(id).kind, NodeKind::LiteralBlock { .. }))
+        );
+
+        let mut config = SphinxConfig::new_defaults();
+        config.set(
+            "source_suffix",
+            ConfigVal::Map(vec![(".ipynb".into(), ConfigVal::Str("notebook".into()))]),
+        );
+        config.set("nb_markdown_format", ConfigVal::Str("invalid".into()));
+        let project = EnvProject::new("/tmp/src", &[(".ipynb", "notebook")]);
+        let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
+        let error = env
+            .parse_source(
+                "guide",
+                r#"{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[]}"#,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unknown nb_markdown_format"));
     }
 
     #[test]
@@ -15525,8 +15729,12 @@ chapters:
     #[test]
     fn resolve_xref_nodes_keeps_bang_disabled_roles_disabled_across_repeated_passes() {
         let mut env = make_env();
-        env.std_domain
-            .note_object("confval", "html_sidebars", "config", "confval-html_sidebars");
+        env.std_domain.note_object(
+            "confval",
+            "html_sidebars",
+            "config",
+            "confval-html_sidebars",
+        );
         env.py_domain
             .note_object("data", "root_doc", "templating", "root_doc", "");
 

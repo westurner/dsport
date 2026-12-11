@@ -7,7 +7,7 @@ use pyo3::types::PyDict;
 
 #[test]
 fn registered_native_directive_overrides_builtin_dispatch() {
-    register_native_directive("note", |_args, content| {
+    register_native_directive("note", |_args, content, _options, _base_dir, _depth| {
         let body = content
             .iter()
             .map(|line| line.trim())
@@ -47,6 +47,9 @@ fn python_directive_can_nested_parse_content() {
         "",
         &["nested *content*".to_string()],
         1,
+        &docutilsrs::ParserOptions::default(),
+        std::path::Path::new("."),
+        0,
     );
     assert!(
         direct.is_some(),

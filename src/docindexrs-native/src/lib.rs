@@ -234,7 +234,8 @@ fn collect_files(
             "md" | "markdown" | "txt" if options.transform_markdown => {
                 let notebook = markdown_to_notebook(&text, &options.transform_options)
                     .map_err(|error| NativeError::Backend(error.to_string()))?;
-                let content = notebook_to_markdown(&notebook);
+                let content = notebook_to_markdown(&notebook)
+                    .map_err(|error| NativeError::Backend(error.to_string()))?;
                 let title = content
                     .lines()
                     .find_map(|line| line.strip_prefix("# "))
@@ -393,6 +394,7 @@ mod tests {
                     transform_markdown: true,
                     transform_options: TransformOptions {
                         cell_split: Some("m1".into()),
+                        ..TransformOptions::default()
                     },
                 },
             )

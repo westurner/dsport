@@ -116,6 +116,19 @@ pub fn build_parser() -> Command {
                 .help("override a setting in configuration file"),
         )
         .arg(
+            Arg::new("nb_markdown_format")
+                .long("nb-markdown-format")
+                .value_name("myst|txt")
+                .value_parser(["myst", "txt", "text"])
+                .help("parse notebook Markdown cells as MyST or plain text"),
+        )
+        .arg(
+            Arg::new("nb_cell_split")
+                .long("nb-cell-split")
+                .value_name("POLICY")
+                .help("split notebook Markdown cells using an nbconvertrs policy"),
+        )
+        .arg(
             Arg::new("htmldefine")
                 .short('A')
                 .long("html-define")

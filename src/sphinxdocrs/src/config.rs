@@ -918,10 +918,7 @@ impl SphinxConfig {
         &self.registered_themes
     }
 
-    pub(crate) fn add_registered_source_suffixes(
-        &mut self,
-        suffixes: &HashMap<String, String>,
-    ) {
+    pub(crate) fn add_registered_source_suffixes(&mut self, suffixes: &HashMap<String, String>) {
         self.registered_source_suffixes.extend(suffixes.clone());
     }
 
@@ -1662,6 +1659,24 @@ impl SphinxConfig {
             "Enable docutils/MyST raw directives, raw HTML, and raw roles",
         );
         add(
+            "nb_markdown_format",
+            Str("myst".into()),
+            Env,
+            "Parse notebook Markdown cells as MyST or plain text",
+        );
+        add(
+            "nb_input_format",
+            Str(String::new()),
+            Env,
+            "Override automatic nbconvertrs input format detection",
+        );
+        add(
+            "nb_cell_split",
+            Str(String::new()),
+            Env,
+            "Notebook Markdown cell splitting policy",
+        );
+        add(
             "root_prefix",
             Null,
             Env,
@@ -1680,12 +1695,42 @@ impl SphinxConfig {
             "Glob patterns (relative to srcdir, or absolute) of files outside srcdir allowed in include directives",
         );
         // Upstream MyST-Parser (`MdParserConfig`) options
-        add("myst_commonmark_only", Bool(false), Env, "Use strict CommonMark parser");
-        add("myst_gfm_only", Bool(false), Env, "Use strict GitHub Flavored Markdown parser");
-        add("myst_enable_extensions", List(vec![]), Env, "Enabled MyST syntax extensions");
-        add("myst_disable_syntax", List(vec![]), Env, "Disabled CommonMark syntax elements");
-        add("myst_all_links_external", Bool(false), Env, "Parse all links as external hyperlinks");
-        add("myst_links_external_new_tab", Bool(false), Env, "Open external links in a new tab");
+        add(
+            "myst_commonmark_only",
+            Bool(false),
+            Env,
+            "Use strict CommonMark parser",
+        );
+        add(
+            "myst_gfm_only",
+            Bool(false),
+            Env,
+            "Use strict GitHub Flavored Markdown parser",
+        );
+        add(
+            "myst_enable_extensions",
+            List(vec![]),
+            Env,
+            "Enabled MyST syntax extensions",
+        );
+        add(
+            "myst_disable_syntax",
+            List(vec![]),
+            Env,
+            "Disabled CommonMark syntax elements",
+        );
+        add(
+            "myst_all_links_external",
+            Bool(false),
+            Env,
+            "Parse all links as external hyperlinks",
+        );
+        add(
+            "myst_links_external_new_tab",
+            Bool(false),
+            Env,
+            "Open external links in a new tab",
+        );
         add(
             "myst_url_schemes",
             List(vec![
@@ -1697,24 +1742,109 @@ impl SphinxConfig {
             Env,
             "URI schemes converted to external links",
         );
-        add("myst_fence_as_directive", List(vec![]), Env, "Code fences interpreted as directives");
-        add("myst_number_code_blocks", List(vec![]), Env, "Languages to line-number in code blocks");
-        add("myst_title_to_header", Bool(false), Env, "Convert front-matter title to H1");
-        add("myst_heading_anchors", Int(0), Env, "Heading level depth to assign HTML anchors");
+        add(
+            "myst_fence_as_directive",
+            List(vec![]),
+            Env,
+            "Code fences interpreted as directives",
+        );
+        add(
+            "myst_number_code_blocks",
+            List(vec![]),
+            Env,
+            "Languages to line-number in code blocks",
+        );
+        add(
+            "myst_title_to_header",
+            Bool(false),
+            Env,
+            "Convert front-matter title to H1",
+        );
+        add(
+            "myst_heading_anchors",
+            Int(0),
+            Env,
+            "Heading level depth to assign HTML anchors",
+        );
         add("myst_html_meta", Map(vec![]), Env, "HTML meta tags");
-        add("myst_footnote_sort", Bool(true), Env, "Sort footnotes by reference order");
-        add("myst_footnote_transition", Bool(true), Env, "Insert transition before sorted footnotes");
-        add("myst_words_per_minute", Int(200), Env, "Words per minute for reading speed");
-        add("myst_substitutions", Map(vec![]), Env, "MyST substitutions mapping");
-        add("myst_sub_delimiters", List(vec![Str("{".into()), Str("}".into())]), Env, "Substitution delimiters");
-        add("myst_linkify_fuzzy_links", Bool(true), Env, "Recognise URLs without schema prefixes");
-        add("myst_dmath_allow_labels", Bool(true), Env, "Parse `$$...$$ (label)`");
-        add("myst_dmath_allow_space", Bool(true), Env, "Allow spaces in `$ ... $`");
-        add("myst_dmath_allow_digits", Bool(true), Env, "Allow digits adjacent to `$`");
-        add("myst_dmath_double_inline", Bool(false), Env, "Parse inline `$$ ... $$`");
-        add("myst_enable_checkboxes", Bool(false), Env, "Enable tasklist checkboxes");
-        add("myst_strikethrough_single_tilde", Bool(false), Env, "Allow single tilde strikethrough");
-        add("myst_colon_fence_exact_match", Bool(false), Env, "Require matching colon fence count");
+        add(
+            "myst_footnote_sort",
+            Bool(true),
+            Env,
+            "Sort footnotes by reference order",
+        );
+        add(
+            "myst_footnote_transition",
+            Bool(true),
+            Env,
+            "Insert transition before sorted footnotes",
+        );
+        add(
+            "myst_words_per_minute",
+            Int(200),
+            Env,
+            "Words per minute for reading speed",
+        );
+        add(
+            "myst_substitutions",
+            Map(vec![]),
+            Env,
+            "MyST substitutions mapping",
+        );
+        add(
+            "myst_sub_delimiters",
+            List(vec![Str("{".into()), Str("}".into())]),
+            Env,
+            "Substitution delimiters",
+        );
+        add(
+            "myst_linkify_fuzzy_links",
+            Bool(true),
+            Env,
+            "Recognise URLs without schema prefixes",
+        );
+        add(
+            "myst_dmath_allow_labels",
+            Bool(true),
+            Env,
+            "Parse `$$...$$ (label)`",
+        );
+        add(
+            "myst_dmath_allow_space",
+            Bool(true),
+            Env,
+            "Allow spaces in `$ ... $`",
+        );
+        add(
+            "myst_dmath_allow_digits",
+            Bool(true),
+            Env,
+            "Allow digits adjacent to `$`",
+        );
+        add(
+            "myst_dmath_double_inline",
+            Bool(false),
+            Env,
+            "Parse inline `$$ ... $$`",
+        );
+        add(
+            "myst_enable_checkboxes",
+            Bool(false),
+            Env,
+            "Enable tasklist checkboxes",
+        );
+        add(
+            "myst_strikethrough_single_tilde",
+            Bool(false),
+            Env,
+            "Allow single tilde strikethrough",
+        );
+        add(
+            "myst_colon_fence_exact_match",
+            Bool(false),
+            Env,
+            "Require matching colon fence count",
+        );
         // Intersphinx
         add(
             "intersphinx_mapping",
@@ -2461,6 +2591,30 @@ impl SphinxConfig {
             .unwrap_or(true)
     }
 
+    /// `nb_markdown_format` — parse notebook Markdown as MyST or plain text.
+    pub fn nb_markdown_format(&self) -> String {
+        self.get("nb_markdown_format")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "myst".into())
+            .to_ascii_lowercase()
+    }
+
+    /// `nb_input_format` — optional `nbconvertrs` input format override.
+    pub fn nb_input_format(&self) -> Option<String> {
+        self.get("nb_input_format")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    }
+
+    /// `nb_cell_split` — optional Markdown cell split policy.
+    pub fn nb_cell_split(&self) -> Option<String> {
+        self.get("nb_cell_split")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    }
+
     /// `sphinx_compat` — match upstream Sphinx/MyST-Parser include path
     /// resolution instead of confining MyST includes to `srcdir`.
     /// Falls back to `SPHINXDOCRS_COMPAT` when not set via `conf.py` or `-D`.
@@ -2475,7 +2629,11 @@ impl SphinxConfig {
         {
             return val;
         }
-        if let Some(val) = self.raw_config.get("sphinx_compat").and_then(|v| v.as_bool()) {
+        if let Some(val) = self
+            .raw_config
+            .get("sphinx_compat")
+            .and_then(|v| v.as_bool())
+        {
             return val;
         }
         if let Some(env_val) = env_val {
@@ -2615,6 +2773,26 @@ mod sphinx_config_tests {
     fn defaults_language() {
         let cfg = SphinxConfig::new_defaults();
         assert_eq!(cfg.language(), "en");
+    }
+
+    #[test]
+    fn notebook_configuration_defaults_and_overrides_are_typed() {
+        let defaults = SphinxConfig::new_defaults();
+        assert_eq!(defaults.nb_markdown_format(), "myst");
+        assert_eq!(defaults.nb_input_format(), None);
+        assert_eq!(defaults.nb_cell_split(), None);
+
+        let config = SphinxConfig::new(
+            HashMap::new(),
+            HashMap::from([
+                ("nb_markdown_format".into(), "TEXT".into()),
+                ("nb_input_format".into(), " py:percent ".into()),
+                ("nb_cell_split".into(), " m1 ".into()),
+            ]),
+        );
+        assert_eq!(config.nb_markdown_format(), "text");
+        assert_eq!(config.nb_input_format().as_deref(), Some("py:percent"));
+        assert_eq!(config.nb_cell_split().as_deref(), Some("m1"));
     }
 
     #[test]
@@ -3433,7 +3611,10 @@ imgmath_dvisvgm = 'dvisvgm-custom'
         raw.insert("sphinx_compat".into(), ConfigVal::Bool(true));
         raw.insert(
             "include_outside_srcroot_patterns".into(),
-            ConfigVal::List(vec![ConfigVal::Str("../README.md".into()), ConfigVal::Int(1)]),
+            ConfigVal::List(vec![
+                ConfigVal::Str("../README.md".into()),
+                ConfigVal::Int(1),
+            ]),
         );
         let cfg = SphinxConfig::new(raw.clone(), HashMap::new());
         assert!(cfg.sphinx_compat());

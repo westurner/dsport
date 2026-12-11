@@ -23,9 +23,9 @@ use sphinxdocrs::build::output_diff::{
     render_build_output, resolve_doctree_dir, resolve_output_dir, resolve_source_dir,
     snapshot_before_build, write_report,
 };
-use sphinxdocrs::build::parse_args;
-use sphinxdocrs::config::SphinxConfig;
+use sphinxdocrs::build::{BuildArgs, parse_args};
 use sphinxdocrs::cli::io::{py_fallback_requested, run_python_impl};
+use sphinxdocrs::config::SphinxConfig;
 use sphinxdocrs::scan::scan_requirements;
 
 fn main() {
@@ -105,11 +105,7 @@ fn main() {
         };
 
         // Collect -D overrides (convert ConfValue to String).
-        let overrides: HashMap<String, String> = parsed
-            .confoverrides
-            .iter()
-            .map(|(k, v)| (k.clone(), v.to_string()))
-            .collect();
+        let overrides = confoverrides(&parsed);
 
         // H8c: -q/-Q/-w FILE resolved once, consulted for every status/
         // warning line and the final warn-file write below.
@@ -228,13 +224,26 @@ fn main() {
     run_python_impl("sphinx.cmd.build", &argv);
 }
 
+fn confoverrides(parsed: &BuildArgs) -> HashMap<String, String> {
+    let mut overrides = parsed
+        .confoverrides
+        .iter()
+        .map(|(key, value)| (key.clone(), value.to_string()))
+        .collect::<HashMap<_, _>>();
+    if let Some(format) = &parsed.nb_markdown_format {
+        overrides.insert("nb_markdown_format".into(), format.clone());
+    }
+    if let Some(cell_split) = &parsed.nb_cell_split {
+        overrides.insert("nb_cell_split".into(), cell_split.clone());
+    }
+    overrides
+}
+
 fn list_themes(parsed: &sphinxdocrs::build::BuildArgs) -> i32 {
     let confdir = parsed.confdir.as_deref();
     if confdir.is_none() && parsed.plugins.is_empty() {
         let config = SphinxConfig::new_defaults();
-        for theme in
-            sphinxdocrs::theme_static::list_available_themes(Some(&config), &[], None)
-        {
+        for theme in sphinxdocrs::theme_static::list_available_themes(Some(&config), &[], None) {
             println!("{}\t{}", theme.name, theme.source);
         }
         return 0;
@@ -263,13 +272,7 @@ fn list_themes(parsed: &sphinxdocrs::build::BuildArgs) -> i32 {
         .iter()
         .map(|(key, value)| (key.clone(), value.to_string()))
         .collect();
-    let mut app = match SphinxApp::new(
-        sourcedir,
-        &outputdir,
-        &doctreedir,
-        "html",
-        overrides,
-    ) {
+    let mut app = match SphinxApp::new(sourcedir, &outputdir, &doctreedir, "html", overrides) {
         Ok(app) => app,
         Err(error) => {
             eprintln!("sphinx-build-rs: cannot load theme-listing configuration: {error}");
@@ -451,8 +454,35 @@ fn record_error_log(
             eprintln!("sphinxdocrs: failed to record build diagnostics: {error}");
         }
     }
+
     #[cfg(not(feature = "sqlite-error-db"))]
     {
         let _ = (parsed, command, logpath, warnings, build_error);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confoverrides;
+    use sphinxdocrs::build::parse_args;
+
+    #[test]
+    fn notebook_cli_flags_override_define_values() {
+        let parsed = parse_args(&[
+            "docs".into(),
+            "build".into(),
+            "-D".into(),
+            "nb_markdown_format=myst".into(),
+            "-D".into(),
+            "nb_cell_split=old".into(),
+            "--nb-markdown-format".into(),
+            "txt".into(),
+            "--nb-cell-split".into(),
+            "m1".into(),
+        ])
+        .unwrap();
+        let overrides = confoverrides(&parsed);
+        assert_eq!(overrides["nb_markdown_format"], "txt");
+        assert_eq!(overrides["nb_cell_split"], "m1");
     }
 }

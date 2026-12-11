@@ -26,20 +26,25 @@ pub mod writer;
 pub mod xml_writer;
 pub mod zip_writer;
 
+pub use cli::ParserOptions;
 pub use doctree::{Doctree, NodeAttributeValue, NodeKind};
 pub use encoding::{SourceDecodeError, decode_source, decode_source_auto};
 pub use html5_writer::html5;
 pub use latex_ast::{
     LatexDocumentAst, LatexItem, LatexMetadata, LatexSectionNode, TexFrontmatterSplit,
-    TexIncludedFile, parse_tex_file, parse_tex_str, parse_tex_to_doctree,
-    parse_tex_to_doctree_with_dependencies, split_tex_frontmatter,
+    TexIncludedFile, parse_tex_file, parse_tex_file_with_options, parse_tex_str,
+    parse_tex_str_with_options, parse_tex_to_doctree, parse_tex_to_doctree_with_dependencies,
+    parse_tex_to_doctree_with_dependencies_and_options, parse_tex_to_doctree_with_options,
+    split_tex_frontmatter,
 };
 pub use latex_writer::{latex, latex_body};
 pub use manpage_writer::manpage;
 pub use odt_writer::odt;
 pub use parser::{
-    TitlePromotion, command_option_id, parse_rst, parse_rst_for_sphinx, parse_rst_with_options,
-    parse_rst_with_options_and_docutils_links, parse_rst_with_source,
+    TitlePromotion, command_option_id, parse_rst, parse_rst_for_sphinx,
+    parse_rst_for_sphinx_with_options, parse_rst_with_common_options, parse_rst_with_options,
+    parse_rst_with_options_and_docutils_links, parse_rst_with_security_options,
+    parse_rst_with_source,
 };
 pub use pdf::{
     PdfBackend, PdfError, RatexPreflightReport, SystemTexRunner, TexProcessRunner,
@@ -71,9 +76,27 @@ impl DocumentFormat {
 
 /// Parse source text into a [`Doctree`] according to [`DocumentFormat`].
 pub fn parse_document(source: &str, source_path: &str, format: DocumentFormat) -> Doctree {
+    parse_document_with_options(source, source_path, format, &ParserOptions::default())
+}
+
+/// Parse source text into a [`Doctree`] according to [`DocumentFormat`],
+/// enforcing [`ParserOptions`].
+pub fn parse_document_with_options(
+    source: &str,
+    source_path: &str,
+    format: DocumentFormat,
+    options: &ParserOptions,
+) -> Doctree {
     match format {
-        DocumentFormat::Rst => parse_rst_with_source(source, source_path),
-        DocumentFormat::Tex => parse_tex_to_doctree(source, source_path),
+        DocumentFormat::Rst => parse_rst_with_security_options(
+            source,
+            source_path,
+            TitlePromotion::Promote,
+            true,
+            false,
+            options,
+        ),
+        DocumentFormat::Tex => parse_tex_to_doctree_with_options(source, source_path, options),
     }
 }
 pub use text_writer::text;

@@ -1,4 +1,40 @@
 use clap::Args;
+use std::path::PathBuf;
+
+/// Parser-time security and path-resolution options shared by `docutilsrs`
+/// native parsers (`.rst` and `.tex`/`.latex`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParserOptions {
+    /// Enable file-insertion directives (`.. include::`, `.. literalinclude::`,
+    /// `.. raw:: :file:`, `.. csv-table:: :file:`, LaTeX `\input`, `\include`,
+    /// `\lstinputlisting`, `\VerbatimInput`, `\verbatiminput`).
+    pub file_insertion_enabled: bool,
+    /// Enable `.. raw::` directives and `:raw:` (or derived) roles.
+    pub raw_enabled: bool,
+    /// Optional prefix prepended when an included path starts with `/`.
+    pub root_prefix: Option<PathBuf>,
+    /// Optional root directory that file inclusions must remain within.
+    pub source_root: Option<PathBuf>,
+}
+
+impl Default for ParserOptions {
+    fn default() -> Self {
+        Self {
+            file_insertion_enabled: true,
+            raw_enabled: true,
+            root_prefix: None,
+            source_root: None,
+        }
+    }
+}
+
+fn parse_cli_bool(val: &str) -> Option<bool> {
+    match val.trim().to_ascii_lowercase().as_str() {
+        "" | "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct CommonOptions {
@@ -20,7 +56,7 @@ pub struct CommonOptions {
     #[arg(long = "exit-status", num_args = 0..=1)]
     pub exit_status: Option<String>,
 
-    #[arg(long = "file-insertion-enabled", num_args = 0..=1)]
+    #[arg(long = "file-insertion-enabled", num_args = 0, default_missing_value = "true")]
     pub file_insertion_enabled: Option<String>,
 
     #[arg(long = "footnote-backlinks", num_args = 0..=1)]
@@ -65,7 +101,7 @@ pub struct CommonOptions {
     #[arg(long = "no-doc-title", num_args = 0..=1)]
     pub no_doc_title: Option<String>,
 
-    #[arg(long = "no-file-insertion", num_args = 0..=1)]
+    #[arg(long = "no-file-insertion", num_args = 0, default_missing_value = "true")]
     pub no_file_insertion: Option<String>,
 
     #[arg(long = "no-footnote-backlinks", num_args = 0..=1)]
@@ -74,7 +110,7 @@ pub struct CommonOptions {
     #[arg(long = "no-generator", num_args = 0..=1)]
     pub no_generator: Option<String>,
 
-    #[arg(long = "no-raw", num_args = 0..=1)]
+    #[arg(long = "no-raw", num_args = 0, default_missing_value = "true")]
     pub no_raw: Option<String>,
 
     #[arg(long = "no-section-numbering", num_args = 0..=1)]
@@ -113,7 +149,7 @@ pub struct CommonOptions {
     #[arg(long = "pep-references", num_args = 0..=1)]
     pub pep_references: Option<String>,
 
-    #[arg(long = "raw-enabled", num_args = 0..=1)]
+    #[arg(long = "raw-enabled", num_args = 0, default_missing_value = "true")]
     pub raw_enabled: Option<String>,
 
     #[arg(long = "record-dependencies", num_args = 0..=1)]
@@ -503,4 +539,80 @@ pub struct OdtOptions {
 
     #[arg(long = "table-border-thickness", num_args = 0..=1)]
     pub table_border_thickness: Option<String>,
+}
+
+impl CommonOptions {
+    /// Resolve whether file insertion is enabled from `--no-file-insertion`
+    /// and `--file-insertion-enabled` (defaults to `true`).
+    pub fn file_insertion_is_enabled(&self) -> bool {
+        if self
+            .no_file_insertion
+            .as_deref()
+            .and_then(parse_cli_bool)
+            == Some(true)
+        {
+            return false;
+        }
+        if let Some(enabled) = self
+            .file_insertion_enabled
+            .as_deref()
+            .and_then(parse_cli_bool)
+        {
+            return enabled;
+        }
+        true
+    }
+
+    /// Resolve whether `.. raw::` directives and `:raw:` roles are enabled
+    /// from `--no-raw` and `--raw-enabled` (defaults to `true`).
+    pub fn raw_is_enabled(&self) -> bool {
+        if self.no_raw.as_deref().and_then(parse_cli_bool) == Some(true) {
+            return false;
+        }
+        if let Some(enabled) = self.raw_enabled.as_deref().and_then(parse_cli_bool) {
+            return enabled;
+        }
+        true
+    }
+
+    /// Convert [`CommonOptions`] into [`ParserOptions`].
+    pub fn parser_options(&self) -> ParserOptions {
+        ParserOptions {
+            file_insertion_enabled: self.file_insertion_is_enabled(),
+            raw_enabled: self.raw_is_enabled(),
+            root_prefix: self
+                .root_prefix
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
+            source_root: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn common_options_resolve_file_insertion_and_raw_flags() {
+        let mut opts = CommonOptions::default();
+        assert!(opts.file_insertion_is_enabled());
+        assert!(opts.raw_is_enabled());
+
+        opts.file_insertion_enabled = Some("off".into());
+        opts.raw_enabled = Some("false".into());
+        assert!(!opts.file_insertion_is_enabled());
+        assert!(!opts.raw_is_enabled());
+
+        let mut no_flags = CommonOptions::default();
+        no_flags.no_file_insertion = Some(String::new());
+        no_flags.no_raw = Some("1".into());
+        no_flags.root_prefix = Some("/sandbox".into());
+        let parsed = no_flags.parser_options();
+        assert!(!parsed.file_insertion_enabled);
+        assert!(!parsed.raw_enabled);
+        assert_eq!(parsed.root_prefix, Some(PathBuf::from("/sandbox")));
+    }
 }

@@ -1637,6 +1637,19 @@ impl SphinxConfig {
             Html,
             "Generate the general index",
         );
+        // Docutils security / parser controls
+        add(
+            "file_insertion_enabled",
+            Bool(true),
+            Env,
+            "Enable docutils/Sphinx file-insertion directives (include, literalinclude, raw :file:)",
+        );
+        add(
+            "raw_enabled",
+            Bool(true),
+            Env,
+            "Enable docutils/MyST raw directives, raw HTML, and raw roles",
+        );
         // Intersphinx
         add(
             "intersphinx_mapping",
@@ -2365,6 +2378,20 @@ impl SphinxConfig {
         self.get("html_show_docutils_links")
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
+    }
+
+    /// `file_insertion_enabled` — allow file-insertion directives across RST, MyST, and LaTeX.
+    pub fn file_insertion_enabled(&self) -> bool {
+        self.get("file_insertion_enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+    }
+
+    /// `raw_enabled` — allow `.. raw::` directives, raw HTML, and `:raw:` roles.
+    pub fn raw_enabled(&self) -> bool {
+        self.get("raw_enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
     }
 
     /// `html_sourcelink_suffix`.

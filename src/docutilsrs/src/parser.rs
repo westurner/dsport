@@ -67,6 +67,7 @@ pub fn parse_rst_with_options_and_docutils_links(
         title_promotion == TitlePromotion::Promote,
         show_docutils_links,
         false,
+        &crate::cli::ParserOptions::default(),
     )
 }
 
@@ -77,12 +78,69 @@ pub fn parse_rst_for_sphinx(
     title_promotion: TitlePromotion,
     show_docutils_links: bool,
 ) -> Doctree {
+    parse_rst_for_sphinx_with_options(
+        source,
+        source_path,
+        title_promotion,
+        show_docutils_links,
+        &crate::cli::ParserOptions::default(),
+    )
+}
+
+/// Parse rST using Sphinx's anonymous-target ID allocation behavior and
+/// explicit [`crate::cli::ParserOptions`].
+pub fn parse_rst_for_sphinx_with_options(
+    source: &str,
+    source_path: &str,
+    title_promotion: TitlePromotion,
+    show_docutils_links: bool,
+    options: &crate::cli::ParserOptions,
+) -> Doctree {
     parse_rst_impl(
         source,
         source_path,
         title_promotion == TitlePromotion::Promote,
         show_docutils_links,
         true,
+        options,
+    )
+}
+
+/// Parse rST enforcing [`crate::cli::ParserOptions`].
+pub fn parse_rst_with_security_options(
+    source: &str,
+    source_path: &str,
+    title_promotion: TitlePromotion,
+    show_docutils_links: bool,
+    sphinx_compat: bool,
+    options: &crate::cli::ParserOptions,
+) -> Doctree {
+    parse_rst_impl(
+        source,
+        source_path,
+        title_promotion == TitlePromotion::Promote,
+        show_docutils_links,
+        sphinx_compat,
+        options,
+    )
+}
+
+/// Parse rST enforcing flags from [`crate::cli::CommonOptions`].
+pub fn parse_rst_with_common_options(
+    source: &str,
+    source_path: &str,
+    title_promotion: TitlePromotion,
+    show_docutils_links: bool,
+    common: &crate::cli::CommonOptions,
+) -> Doctree {
+    let options = common.parser_options();
+    parse_rst_impl(
+        source,
+        source_path,
+        title_promotion == TitlePromotion::Promote,
+        show_docutils_links,
+        false,
+        &options,
     )
 }
 
@@ -92,6 +150,7 @@ fn parse_rst_impl(
     promote_title: bool,
     show_docutils_links: bool,
     sphinx_compat: bool,
+    security: &crate::cli::ParserOptions,
 ) -> Doctree {
     let _role_lock = crate::roles::lock_global();
     let mut tree = Doctree::new_document(source_path);
@@ -104,7 +163,17 @@ fn parse_rst_impl(
     let lines: Vec<&str> = expanded_source.lines().collect();
     collect_substitutions(&lines, &mut subs);
 
-    let blocks = parse_blocks(&lines, 0, 1);
+    let base_dir = std::path::Path::new(source_path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .to_path_buf();
+    let block_opts = BlockParseOpts {
+        security,
+        base_dir: &base_dir,
+        include_depth: 0,
+    };
+    let blocks = parse_blocks_with_opts(&lines, 0, 1, block_opts);
     let mut ctx = ParseCtx {
         subs,
         anon_target_count: 0,
@@ -118,6 +187,8 @@ fn parse_rst_impl(
         unknown_cite_roles_are_errors: sphinx_compat,
         unknown_roles: Vec::new(),
         inline_ref_sites: Vec::new(),
+        security: security.clone(),
+        base_dir,
     };
     for block in blocks {
         emit_block(&mut tree, document, &mut ctx, block);
@@ -556,6 +627,15 @@ pub struct ParseCtx {
     /// `<problematic>` placeholders and a `system-messages` section for
     /// unresolved targets.
     pub(crate) inline_ref_sites: Vec<(NodeId, u32, String)>,
+    pub(crate) security: crate::cli::ParserOptions,
+    pub(crate) base_dir: std::path::PathBuf,
+}
+
+#[derive(Clone, Copy)]
+struct BlockParseOpts<'a> {
+    security: &'a crate::cli::ParserOptions,
+    base_dir: &'a std::path::Path,
+    include_depth: usize,
 }
 
 pub(crate) struct UnknownInterpretedRole {
@@ -638,6 +718,10 @@ pub enum Block {
     DefaultRole(Option<String>),
     Program(Option<String>),
     SystemMessage {
+        line: u32,
+        message: String,
+    },
+    Warning {
         line: u32,
         message: String,
     },
@@ -802,6 +886,25 @@ pub struct TableCell {
 // ────────────────────────────────────────────────────────────────────────────
 
 fn parse_blocks(lines: &[&str], base_indent: usize, base_line: u32) -> Vec<Block> {
+    let default_opts = crate::cli::ParserOptions::default();
+    parse_blocks_with_opts(
+        lines,
+        base_indent,
+        base_line,
+        BlockParseOpts {
+            security: &default_opts,
+            base_dir: std::path::Path::new("."),
+            include_depth: 0,
+        },
+    )
+}
+
+fn parse_blocks_with_opts(
+    lines: &[&str],
+    base_indent: usize,
+    base_line: u32,
+    opts: BlockParseOpts<'_>,
+) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut i = 0;
     // Section detection: track underline level → integer.
@@ -838,7 +941,7 @@ fn parse_blocks(lines: &[&str], base_indent: usize, base_line: u32) -> Vec<Block
                 }
                 end += 1;
             }
-            let body = parse_blocks(&lines[body_start..end], 0, 0);
+            let body = parse_blocks_with_opts(&lines[body_start..end], 0, 0, opts);
             blocks.push(Block::Section {
                 title,
                 level,
@@ -860,7 +963,7 @@ fn parse_blocks(lines: &[&str], base_indent: usize, base_line: u32) -> Vec<Block
 
         // Explicit markup block: `.. name:: ...` / `.. _target: uri` /
         // `.. |name| directive::` / `.. comment text`.
-        if let Some(b) = parse_explicit(lines, &mut i, base_indent) {
+        if let Some(b) = parse_explicit(lines, &mut i, base_indent, opts) {
             blocks.push(b);
             continue;
         }
@@ -930,7 +1033,7 @@ fn parse_blocks(lines: &[&str], base_indent: usize, base_line: u32) -> Vec<Block
                         item_lines.pop();
                     }
                     let refs: Vec<&str> = item_lines.iter().map(|s| s.as_str()).collect();
-                    items.push(parse_blocks(&refs, item_indent, 0));
+                    items.push(parse_blocks_with_opts(&refs, item_indent, 0, opts));
                 } else {
                     break;
                 }
@@ -1000,7 +1103,7 @@ fn parse_blocks(lines: &[&str], base_indent: usize, base_line: u32) -> Vec<Block
                     item_lines.pop();
                 }
                 let refs: Vec<&str> = item_lines.iter().map(|s| s.as_str()).collect();
-                items.push(parse_blocks(&refs, item_indent, 0));
+                items.push(parse_blocks_with_opts(&refs, item_indent, 0, opts));
             }
             blocks.push(Block::EnumeratedList {
                 enumtype,
@@ -1013,13 +1116,13 @@ fn parse_blocks(lines: &[&str], base_indent: usize, base_line: u32) -> Vec<Block
         }
 
         // Field list (`:Name: value`).
-        if let Some(fl) = parse_field_list(lines, &mut i, base_indent) {
+        if let Some(fl) = parse_field_list(lines, &mut i, base_indent, opts) {
             blocks.push(fl);
             continue;
         }
 
         // Definition list (`term\n    definition`).
-        if let Some(dl) = parse_def_list(lines, &mut i, base_indent) {
+        if let Some(dl) = parse_def_list(lines, &mut i, base_indent, opts) {
             blocks.push(dl);
             continue;
         }
@@ -1044,7 +1147,7 @@ fn parse_blocks(lines: &[&str], base_indent: usize, base_line: u32) -> Vec<Block
             while quote_lines.last().map(|s| s.is_empty()).unwrap_or(false) {
                 quote_lines.pop();
             }
-            let children = parse_blocks(&quote_lines, qb_indent, 0);
+            let children = parse_blocks_with_opts(&quote_lines, qb_indent, 0, opts);
             blocks.push(Block::BlockQuote(children));
             continue;
         }
@@ -1547,7 +1650,12 @@ fn field_marker(line: &str) -> Option<(String, &str)> {
     Some((name.to_string(), body))
 }
 
-fn parse_field_list(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Option<Block> {
+fn parse_field_list(
+    lines: &[&str],
+    i_ref: &mut usize,
+    base_indent: usize,
+    opts: BlockParseOpts<'_>,
+) -> Option<Block> {
     let mut i = *i_ref;
     let l = lines[i];
     if !at_indent(l, base_indent) {
@@ -1607,7 +1715,7 @@ fn parse_field_list(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Op
             body_lines.pop();
         }
         let refs: Vec<&str> = body_lines.iter().map(|s| s.as_str()).collect();
-        let body_blocks = parse_blocks(&refs, body_indent, 0);
+        let body_blocks = parse_blocks_with_opts(&refs, body_indent, 0, opts);
         let body_text = body_lines
             .iter()
             .map(|s| s.trim_start().to_string())
@@ -1629,7 +1737,12 @@ fn parse_field_list(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Op
 // Definition lists
 // ────────────────────────────────────────────────────────────────────────────
 
-fn parse_def_list(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Option<Block> {
+fn parse_def_list(
+    lines: &[&str],
+    i_ref: &mut usize,
+    base_indent: usize,
+    opts: BlockParseOpts<'_>,
+) -> Option<Block> {
     let i_start = *i_ref;
     // Definition-list items may have multiple consecutive terms sharing a
     // single indented definition, as in glossary entries with synonyms.
@@ -1748,7 +1861,7 @@ fn parse_def_list(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Opti
             def_lines.pop();
         }
         let refs: Vec<&str> = def_lines.iter().map(|s| s.as_str()).collect();
-        let definition = parse_blocks(&refs, def_indent, 0);
+        let definition = parse_blocks_with_opts(&refs, def_indent, 0, opts);
         items.push(DefItem { terms, definition });
     }
     if items.is_empty() {
@@ -1768,7 +1881,12 @@ fn is_explicit_start(line: &str) -> bool {
     line.starts_with(".. ") || line == ".." || line.starts_with("__ ")
 }
 
-fn parse_explicit(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Option<Block> {
+fn parse_explicit(
+    lines: &[&str],
+    i_ref: &mut usize,
+    base_indent: usize,
+    opts: BlockParseOpts<'_>,
+) -> Option<Block> {
     let i = *i_ref;
     let l = lines[i];
     if !at_indent(l, base_indent) {
@@ -1856,7 +1974,7 @@ fn parse_explicit(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Opti
             body_lines.pop();
         }
         let body_refs: Vec<&str> = body_lines.iter().map(|s| s.as_str()).collect();
-        let body = parse_blocks(&body_refs, 0, 0);
+        let body = parse_blocks_with_opts(&body_refs, 0, 0, opts);
         return Some(if is_citation_label(&label) {
             Block::Citation { label, body }
         } else {
@@ -1876,7 +1994,14 @@ fn parse_explicit(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Opti
             });
         }
         if directive == "image" {
-            let content = parse_directive(lines, i_ref, base_indent, directive.to_string(), dargs);
+            let content = parse_directive(
+                lines,
+                i_ref,
+                base_indent,
+                directive.to_string(),
+                dargs,
+                opts,
+            );
             return Some(Block::SubstitutionDefinition {
                 name: subname,
                 text: String::new(),
@@ -1896,7 +2021,14 @@ fn parse_explicit(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Opti
 
     // Directive: `name:: args`.
     if let Some((directive, dargs)) = split_directive(rest) {
-        return Some(parse_directive(lines, i_ref, base_indent, directive, dargs));
+        return Some(parse_directive(
+            lines,
+            i_ref,
+            base_indent,
+            directive,
+            dargs,
+            opts,
+        ));
     }
 
     // Comment: anything else under `..`.
@@ -2018,6 +2150,7 @@ fn parse_object_body(
     lines: &[&str],
     i_ref: &mut usize,
     base_indent: usize,
+    opts: BlockParseOpts<'_>,
 ) -> (Vec<Block>, bool, bool) {
     let Some(indent) = peek_inner_indent(lines, *i_ref, base_indent) else {
         return (Vec::new(), false, false);
@@ -2057,7 +2190,11 @@ fn parse_object_body(
         }
     }
     let refs: Vec<&str> = body.iter().map(String::as_str).collect();
-    (parse_blocks(&refs, indent, 0), no_index, no_contents_entry)
+    (
+        parse_blocks_with_opts(&refs, indent, 0, opts),
+        no_index,
+        no_contents_entry,
+    )
 }
 
 fn collect_signature_aliases(
@@ -2101,13 +2238,62 @@ fn parse_directive_inline_or_indented(
     inner.join("\n")
 }
 
+fn resolve_rst_include_path(
+    raw_path: &str,
+    opts: BlockParseOpts<'_>,
+) -> Result<std::path::PathBuf, String> {
+    let req = std::path::Path::new(raw_path);
+    let candidate = if req.is_absolute() {
+        if let Some(prefix) = &opts.security.root_prefix {
+            prefix.join(raw_path.trim_start_matches('/'))
+        } else {
+            req.to_path_buf()
+        }
+    } else {
+        let joined = opts.base_dir.join(req);
+        if joined.exists() || opts.security.source_root.is_some() {
+            joined
+        } else if req.exists() {
+            req.to_path_buf()
+        } else {
+            joined
+        }
+    };
+    if let Some(root) = &opts.security.source_root {
+        let canon_root = root.canonicalize().unwrap_or_else(|_| root.clone());
+        let check_path = if candidate.exists() {
+            candidate
+                .canonicalize()
+                .unwrap_or_else(|_| candidate.clone())
+        } else {
+            let mut norm = std::path::PathBuf::new();
+            for comp in candidate.components() {
+                match comp {
+                    std::path::Component::CurDir => {}
+                    std::path::Component::ParentDir => {
+                        norm.pop();
+                    }
+                    other => norm.push(other),
+                }
+            }
+            norm
+        };
+        if !check_path.starts_with(&canon_root) {
+            return Err(format!("path {raw_path:?} escapes source root"));
+        }
+    }
+    Ok(candidate)
+}
+
 fn parse_directive(
     lines: &[&str],
     i_ref: &mut usize,
     base_indent: usize,
     name: String,
     args: &str,
+    opts: BlockParseOpts<'_>,
 ) -> Block {
+    let source_line = *i_ref as u32 + 1;
     let mut args = args.to_string();
     if name.starts_with("cpp:") {
         while args.trim_end().ends_with('\\') {
@@ -2183,7 +2369,7 @@ fn parse_directive(
             if let Some(ci) = content_indent {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                let mut more = parse_blocks(&refs, ci, 0);
+                let mut more = parse_blocks_with_opts(&refs, ci, 0, opts);
                 child_blocks.append(&mut more);
             }
             Block::Admonition {
@@ -2233,7 +2419,7 @@ fn parse_directive(
             if let Some(ci) = content_indent {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks(&refs, ci, 0);
+                children = parse_blocks_with_opts(&refs, ci, 0, opts);
             }
             Block::GenericAdmonition {
                 title,
@@ -2248,7 +2434,7 @@ fn parse_directive(
             if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks(&refs, ci, 0);
+                children = parse_blocks_with_opts(&refs, ci, 0, opts);
             }
             Block::Container { classes, children }
         }
@@ -2264,7 +2450,7 @@ fn parse_directive(
             if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                let mut more = parse_blocks(&refs, ci, 0);
+                let mut more = parse_blocks_with_opts(&refs, ci, 0, opts);
                 child_blocks.append(&mut more);
             }
             Block::Epigraph {
@@ -2283,7 +2469,7 @@ fn parse_directive(
             if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                let children = parse_blocks(&refs, ci, 0);
+                let children = parse_blocks_with_opts(&refs, ci, 0, opts);
                 Block::Container { classes, children }
             } else {
                 Block::PendingClass(classes)
@@ -2432,7 +2618,7 @@ fn parse_directive(
                         }
                         k += 1;
                     }
-                    let inner = parse_blocks(&lines[start..k], ind, 0);
+                    let inner = parse_blocks_with_opts(&lines[start..k], ind, 0, opts);
                     *i_ref = k;
                     let mut iter = inner.into_iter();
                     if let Some(first) = iter.next() {
@@ -2573,9 +2759,67 @@ fn parse_directive(
             let format = args.trim().to_string();
             *i_ref += 1;
             let inner = consume_indented_text(lines, i_ref, base_indent);
-            Block::Raw {
-                format,
-                text: inner.join("\n"),
+            let mut file_opt: Option<String> = None;
+            let mut url_opt: Option<String> = None;
+            let mut option_lines = 0usize;
+            for line in &inner {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = field_marker(trimmed)
+                    && matches!(k.as_str(), "file" | "url" | "encoding" | "class")
+                {
+                    if k == "file" {
+                        file_opt = Some(v.trim().to_string());
+                    } else if k == "url" {
+                        url_opt = Some(v.trim().to_string());
+                    }
+                    option_lines += 1;
+                } else {
+                    break;
+                }
+            }
+            if !opts.security.raw_enabled
+                || (!opts.security.file_insertion_enabled
+                    && (file_opt.is_some() || url_opt.is_some()))
+            {
+                return Block::Warning {
+                    line: source_line,
+                    message: "\"raw\" directive disabled.".to_string(),
+                };
+            }
+            let body_text = inner[option_lines..].join("\n").trim_start_matches('\n').to_string();
+            if let Some(file_path) = file_opt {
+                if !body_text.trim().is_empty() {
+                    return Block::SystemMessage {
+                        line: source_line,
+                        message: "\"raw\" directive may not both specify an external file and have content.".to_string(),
+                    };
+                }
+                match resolve_rst_include_path(&file_path, opts) {
+                    Ok(resolved) => match std::fs::read_to_string(&resolved) {
+                        Ok(text) => Block::Raw { format, text },
+                        Err(err) => Block::SystemMessage {
+                            line: source_line,
+                            message: format!("Problems with \"raw\" directive path {file_path:?}: {err}"),
+                        },
+                    },
+                    Err(msg) => Block::Warning {
+                        line: source_line,
+                        message: format!("\"raw\" directive: {msg}"),
+                    },
+                }
+            } else if let Some(url) = url_opt {
+                Block::Warning {
+                    line: source_line,
+                    message: format!("\"raw\" directive URL fetching is not supported: {url}"),
+                }
+            } else {
+                Block::Raw {
+                    format,
+                    text: inner.join("\n"),
+                }
             }
         }
         "math" => {
@@ -2620,7 +2864,7 @@ fn parse_directive(
             if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks(&refs, ci, 0);
+                children = parse_blocks_with_opts(&refs, ci, 0, opts);
             }
             Block::VersionModified {
                 kind,
@@ -2635,7 +2879,7 @@ fn parse_directive(
             if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks(&refs, ci, 0);
+                children = parse_blocks_with_opts(&refs, ci, 0, opts);
             }
             Block::Container {
                 classes: format!("only {}", tag),
@@ -2666,7 +2910,7 @@ fn parse_directive(
             if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                let mut body = parse_blocks(&refs, ci, 0);
+                let mut body = parse_blocks_with_opts(&refs, ci, 0, opts);
                 children.append(&mut body);
             }
             Block::GenericAdmonition {
@@ -2681,7 +2925,7 @@ fn parse_directive(
             if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks(&refs, ci, 0);
+                children = parse_blocks_with_opts(&refs, ci, 0, opts);
             }
             Block::Container {
                 classes: "glossary".to_string(),
@@ -2695,7 +2939,7 @@ fn parse_directive(
             if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks(&refs, ci, 0);
+                children = parse_blocks_with_opts(&refs, ci, 0, opts);
             }
             Block::ObjectDescription {
                 classes: name.clone(),
@@ -2909,7 +3153,7 @@ fn parse_directive(
                 Vec::new()
             };
             let (children, no_index, no_contents_entry) =
-                parse_object_body(lines, i_ref, base_indent);
+                parse_object_body(lines, i_ref, base_indent, opts);
             Block::ObjectDescription {
                 classes,
                 ids: if no_index { String::new() } else { ids },
@@ -2923,7 +3167,8 @@ fn parse_directive(
         | "autoexception" | "attribute" | "autosummary" => {
             let title = args.trim().to_string();
             *i_ref += 1;
-            let (children, _, no_contents_entry) = parse_object_body(lines, i_ref, base_indent);
+            let (children, _, no_contents_entry) =
+                parse_object_body(lines, i_ref, base_indent, opts);
             let qualified_attribute = name == "autoattribute" && title.contains('.');
             let qualified_autoclass = name == "autoclass" && title.contains('.');
             Block::ObjectDescription {
@@ -3044,7 +3289,7 @@ fn parse_directive(
             if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                let mut body = parse_blocks(&refs, ci, 0);
+                let mut body = parse_blocks_with_opts(&refs, ci, 0, opts);
                 children.append(&mut body);
             }
             Block::Container {
@@ -3054,18 +3299,17 @@ fn parse_directive(
         }
         "role" => {
             let spec = args.trim();
-            let role_name = if let Some(idx) = spec.find('(') {
+            if let Some(idx) = spec.find('(') {
                 let (r, rest) = spec.split_at(idx);
                 let base = rest.trim_matches(|c| c == '(' || c == ')').trim();
-                if !base.is_empty() {
-                    crate::roles::register_local_role(r.trim(), base);
+                let r = r.trim();
+                if !r.is_empty() && !base.is_empty() {
+                    let canonical =
+                        crate::roles::role(base).unwrap_or_else(|| base.to_lowercase());
+                    crate::roles::register_local_role(r, &canonical);
                 }
-                r.trim()
-            } else {
-                spec
-            };
-            if !role_name.is_empty() {
-                crate::roles::register_local_role(role_name, role_name);
+            } else if !spec.is_empty() {
+                crate::roles::register_local_role(spec, spec);
             }
             *i_ref += 1;
             let _inner = consume_indented_text(lines, i_ref, base_indent);
@@ -3116,7 +3360,7 @@ fn parse_directive(
             if let Some(ci) = content_indent {
                 let inner = consume_indented_lines(lines, i_ref, ci);
                 let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                let blocks = parse_blocks(&refs, ci, 0);
+                let blocks = parse_blocks_with_opts(&refs, ci, 0, opts);
                 if let Some(Block::BulletList { items, .. }) = blocks.first() {
                     for row_item in items {
                         let mut row_cells = Vec::new();
@@ -3193,6 +3437,7 @@ fn parse_directive(
             let _title = args.trim().to_string();
             *i_ref += 1;
             let mut header_rows = 0;
+            let mut has_external_source = false;
             let mut j = *i_ref;
             while j < lines.len() && lines[j].trim().is_empty() {
                 j += 1;
@@ -3212,6 +3457,8 @@ fn parse_directive(
                     if let Some((k, v)) = field_marker(stripped) {
                         if k.as_str() == "header-rows" {
                             header_rows = v.trim().parse().unwrap_or(0);
+                        } else if matches!(k.as_str(), "file" | "url") {
+                            has_external_source = true;
                         }
                         j += 1;
                     } else {
@@ -3221,6 +3468,12 @@ fn parse_directive(
                 *i_ref = j;
             }
             let inner = consume_indented_text(lines, i_ref, base_indent);
+            if has_external_source && !opts.security.file_insertion_enabled {
+                return Block::Warning {
+                    line: source_line,
+                    message: "\"csv-table\" directive disabled.".to_string(),
+                };
+            }
             let mut head = Vec::new();
             let mut body = Vec::new();
             for (idx, line) in inner.into_iter().enumerate() {
@@ -3255,12 +3508,38 @@ fn parse_directive(
             let path = args.trim();
             *i_ref += 1;
             let _inner = consume_indented_text(lines, i_ref, base_indent);
-            if let Ok(content) = std::fs::read_to_string(path) {
-                let inc_lines: Vec<&str> = content.lines().collect();
-                let blocks = parse_blocks(&inc_lines, 0, 0);
-                Block::PluginResult(blocks)
-            } else {
-                Block::Comment(format!("include: file not found: {path}"))
+            if !opts.security.file_insertion_enabled {
+                return Block::Warning {
+                    line: source_line,
+                    message: "\"include\" directive disabled.".to_string(),
+                };
+            }
+            if opts.include_depth >= 16 {
+                return Block::Warning {
+                    line: source_line,
+                    message: format!("\"include\" depth limit exceeded for {path:?}"),
+                };
+            }
+            match resolve_rst_include_path(path, opts) {
+                Ok(resolved) => {
+                    if let Ok(content) = std::fs::read_to_string(&resolved) {
+                        let inc_lines: Vec<&str> = content.lines().collect();
+                        let child_base = resolved.parent().unwrap_or(opts.base_dir);
+                        let child_opts = BlockParseOpts {
+                            security: opts.security,
+                            base_dir: child_base,
+                            include_depth: opts.include_depth + 1,
+                        };
+                        let blocks = parse_blocks_with_opts(&inc_lines, 0, 0, child_opts);
+                        Block::PluginResult(blocks)
+                    } else {
+                        Block::Comment(format!("include: file not found: {path}"))
+                    }
+                }
+                Err(msg) => Block::Warning {
+                    line: source_line,
+                    message: format!("\"include\" directive: {msg}"),
+                },
             }
         }
         "literalinclude" => {
@@ -3295,21 +3574,35 @@ fn parse_directive(
                 *i_ref = j;
             }
             let _inner = consume_indented_text(lines, i_ref, base_indent);
-            if let Ok(content) = std::fs::read_to_string(path) {
-                let classes = if language.is_empty() {
-                    "code".to_string()
-                } else {
-                    format!("code {language}")
+            if !opts.security.file_insertion_enabled {
+                return Block::Warning {
+                    line: source_line,
+                    message: "\"literalinclude\" directive disabled.".to_string(),
                 };
-                let tokens = crate::code_block::tokenize(&language, &content);
-                Block::LiteralBlock {
-                    text: content,
-                    classes,
-                    caption: None,
-                    tokens,
+            }
+            match resolve_rst_include_path(path, opts) {
+                Ok(resolved) => {
+                    if let Ok(content) = std::fs::read_to_string(&resolved) {
+                        let classes = if language.is_empty() {
+                            "code".to_string()
+                        } else {
+                            format!("code {language}")
+                        };
+                        let tokens = crate::code_block::tokenize(&language, &content);
+                        Block::LiteralBlock {
+                            text: content,
+                            classes,
+                            caption: None,
+                            tokens,
+                        }
+                    } else {
+                        Block::Comment(format!("literalinclude: file not found: {path}"))
+                    }
                 }
-            } else {
-                Block::Comment(format!("literalinclude: file not found: {path}"))
+                Err(msg) => Block::Warning {
+                    line: source_line,
+                    message: format!("\"literalinclude\" directive: {msg}"),
+                },
             }
         }
         "rst:directive" | "rst:role" => {
@@ -3377,7 +3670,8 @@ fn parse_directive(
                 next += 1;
             }
             *i_ref = next;
-            let (children, _, no_contents_entry) = parse_object_body(lines, i_ref, base_indent);
+            let (children, _, no_contents_entry) =
+                parse_object_body(lines, i_ref, base_indent, opts);
             Block::ObjectDescription {
                 classes,
                 ids,
@@ -3424,7 +3718,8 @@ fn parse_directive(
             };
             *i_ref += 1;
             let aliases = collect_signature_aliases(lines, i_ref, base_indent, &name);
-            let (children, _, no_contents_entry) = parse_object_body(lines, i_ref, base_indent);
+            let (children, _, no_contents_entry) =
+                parse_object_body(lines, i_ref, base_indent, opts);
             Block::ObjectDescription {
                 classes: "rst directive:option".to_string(),
                 ids,
@@ -3436,7 +3731,6 @@ fn parse_directive(
         }
         _ => {
             // Unknown directive: consult native Rust registry first, then Python plugin registry.
-            let source_line = *i_ref as u32 + 1;
             *i_ref += 1;
             let inner = consume_indented_text(lines, i_ref, base_indent);
             let content_refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
@@ -3449,7 +3743,7 @@ fn parse_directive(
             if crate::plugins::has_plugin(&name) {
                 if let Some(rst) = crate::plugins::invoke_plugin(&name, &args, &body_text) {
                     let rst_lines: Vec<&str> = rst.lines().collect();
-                    let blocks = parse_blocks(&rst_lines, 0, 0);
+                    let blocks = parse_blocks_with_opts(&rst_lines, 0, 0, opts);
                     return Block::PluginResult(blocks);
                 }
             }
@@ -4027,6 +4321,8 @@ mod rich_paragraph_tests {
             unknown_cite_roles_are_errors: false,
             unknown_roles: Vec::new(),
             inline_ref_sites: Vec::new(),
+            security: crate::cli::ParserOptions::default(),
+            base_dir: std::path::PathBuf::from("."),
         };
         emit_block(
             &mut tree,
@@ -4072,6 +4368,8 @@ mod rich_paragraph_tests {
             unknown_cite_roles_are_errors: false,
             unknown_roles: Vec::new(),
             inline_ref_sites: Vec::new(),
+            security: crate::cli::ParserOptions::default(),
+            base_dir: std::path::PathBuf::from("."),
         };
         emit_block(
             &mut tree,
@@ -4393,6 +4691,20 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                         level: 3,
                         line: Some(line),
                         ty: "ERROR",
+                        ids: String::new(),
+                        backrefs: String::new(),
+                    },
+                );
+                let paragraph = tree.append(system, NodeKind::Paragraph);
+                tree.append(paragraph, NodeKind::Text(message));
+            }
+            Block::Warning { line, message } => {
+                let system = tree.append(
+                    parent,
+                    NodeKind::SystemMessage {
+                        level: 2,
+                        line: Some(line),
+                        ty: "WARNING",
                         ids: String::new(),
                         backrefs: String::new(),
                     },
@@ -5022,7 +5334,12 @@ fn emit_cell_content(tree: &mut Doctree, entry: NodeId, ctx: &mut ParseCtx, line
     // multi-paragraph cells produce one `<paragraph>` per blank-line
     // separated chunk.
     let refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
-    let blocks = parse_blocks(&refs, 0, 0);
+    let cell_opts = BlockParseOpts {
+        security: &ctx.security,
+        base_dir: &ctx.base_dir,
+        include_depth: 0,
+    };
+    let blocks = parse_blocks_with_opts(&refs, 0, 0, cell_opts);
     for b in blocks {
         emit_block(tree, entry, ctx, b);
     }
@@ -6214,6 +6531,29 @@ fn emit_role(
         .unwrap_or_else(|| role.to_lowercase());
     if let Some(node_kind) = crate::plugins::invoke_native_role(&canonical, role, content) {
         tree.append(parent, node_kind);
+        return;
+    }
+    if canonical == "raw" && !ctx.security.raw_enabled {
+        let node = tree.append(
+            parent,
+            NodeKind::Problematic {
+                ids: String::new(),
+                refid: String::new(),
+            },
+        );
+        push_text(tree, node, raw_markup);
+        let system = tree.append(
+            parent,
+            NodeKind::SystemMessage {
+                level: 2,
+                line: (ctx.current_line > 0).then_some(ctx.current_line),
+                ty: "WARNING",
+                ids: String::new(),
+                backrefs: String::new(),
+            },
+        );
+        let paragraph = tree.append(system, NodeKind::Paragraph);
+        push_text(tree, paragraph, "raw (and derived) roles disabled");
         return;
     }
     if ctx.unknown_cite_roles_are_errors && canonical == "cite" {

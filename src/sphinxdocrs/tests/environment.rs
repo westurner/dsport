@@ -1055,5 +1055,117 @@ fn source_role_and_rust_autodoc_viewcode_emit_line_and_symbol_anchors() {
     assert!(viewcode_html.contains("id=\"L4\""), "{viewcode_html}");
 }
 
+#[test]
+fn file_insertion_and_raw_disabled_flags_are_enforced_across_rst_myst_and_latex() {
+    use sphinxdocrs::application::SphinxApp;
+    use std::collections::HashMap;
+
+    let tmp = TempDir::new().unwrap();
+    let srcdir = tmp.path().join("src");
+    let outdir = tmp.path().join("out");
+    let doctrees = tmp.path().join("doctrees");
+    std::fs::create_dir_all(&srcdir).unwrap();
+
+    std::fs::write(srcdir.join("secret_rst.rst"), "SECRET_RST_TEXT\n").unwrap();
+    std::fs::write(srcdir.join("secret_code.rs"), "fn secret_fn() {}\n").unwrap();
+    std::fs::write(srcdir.join("secret_md.md"), "SECRET_MD_TEXT\n").unwrap();
+    std::fs::write(srcdir.join("secret_tex.tex"), "SECRET_TEX_TEXT\n").unwrap();
+    std::fs::write(srcdir.join("_toc.yml"), "format: jb-book\nroot: index\nchapters:\n  - file: secret_rst\n").unwrap();
+    std::fs::write(
+        srcdir.join("conf.py"),
+        concat!(
+            "project = 'Security Test'\n",
+            "extensions = []\n",
+            "file_insertion_enabled = False\n",
+            "raw_enabled = False\n",
+            "source_suffix = {\n",
+            "    '.rst': 'restructuredtext',\n",
+            "    '.md': 'myst',\n",
+            "    '.tex': 'latex',\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("index.rst"),
+        concat!(
+            "Index\n=====\n\n",
+            ".. toctree::\n\n   page_rst\n   page_myst\n   page_tex\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("page_rst.rst"),
+        concat!(
+            "RST Page\n========\n\n",
+            ".. include:: secret_rst.rst\n\n",
+            ".. literalinclude:: secret_code.rs\n\n",
+            ".. toctreeyml:: _toc.yml\n\n",
+            ".. raw:: html\n\n   <div id=\"evil-rst\">raw</div>\n\n",
+            "Inline :raw:`<span id=\"evil-role\">r</span>`.\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("page_myst.md"),
+        concat!(
+            "# MyST Page\n\n",
+            "```{include} secret_md.md\n```\n\n",
+            "<div id=\"evil-myst-html\">raw</div>\n\n",
+            "Inline {raw}`<span>r</span>`.\n\n",
+            "```{eval-rst}\n.. include:: secret_rst.rst\n\n.. raw:: html\n\n   <div id=\"evil-eval\">x</div>\n```\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        srcdir.join("page_tex.tex"),
+        concat!(
+            "\\title{TeX Page}\n",
+            "\\section{Body}\n",
+            "\\input{secret_tex}\n",
+            "\\lstinputlisting{secret_code.rs}\n",
+            "\\VerbatimInput{secret_code.rs}\n",
+        ),
+    )
+    .unwrap();
+
+    let mut app = SphinxApp::new(&srcdir, &outdir, &doctrees, "html", HashMap::new()).unwrap();
+    app.build().unwrap();
+
+    let rst_html = std::fs::read_to_string(outdir.join("page_rst.html")).unwrap();
+    assert!(!rst_html.contains("SECRET_RST_TEXT"), "{rst_html}");
+    assert!(!rst_html.contains("secret_fn"), "{rst_html}");
+    assert!(!rst_html.contains("evil-rst"), "{rst_html}");
+    assert!(!rst_html.contains("<span id=\"evil-role\">"), "{rst_html}");
+    assert!(rst_html.contains("toctreeyml"), "{rst_html}");
+    assert!(rst_html.contains("file insertion disabled"), "{rst_html}");
+
+    let myst_html = std::fs::read_to_string(outdir.join("page_myst.html")).unwrap();
+    assert!(!myst_html.contains("SECRET_MD_TEXT"), "{myst_html}");
+    assert!(!myst_html.contains("SECRET_RST_TEXT"), "{myst_html}");
+    assert!(!myst_html.contains("evil-myst-html"), "{myst_html}");
+    assert!(!myst_html.contains("evil-eval"), "{myst_html}");
+
+    let tex_html = std::fs::read_to_string(outdir.join("page_tex.html")).unwrap();
+    assert!(!tex_html.contains("SECRET_TEX_TEXT"), "{tex_html}");
+    assert!(!tex_html.contains("secret_fn"), "{tex_html}");
+
+    let rst_xml = docutilsrs::pseudo_xml(&app.env.borrow().get_doctree("page_rst").unwrap());
+    assert!(rst_xml.contains("include") && rst_xml.contains("directive disabled."), "{rst_xml}");
+    assert!(rst_xml.contains("literalinclude") && rst_xml.contains("directive disabled."), "{rst_xml}");
+    assert!(rst_xml.contains("raw") && rst_xml.contains("directive disabled."), "{rst_xml}");
+    assert!(rst_xml.contains("raw (and derived) roles disabled"), "{rst_xml}");
+
+    let myst_xml = docutilsrs::pseudo_xml(&app.env.borrow().get_doctree("page_myst").unwrap());
+    assert!(myst_xml.contains("include") && myst_xml.contains("directive disabled."), "{myst_xml}");
+    assert!(myst_xml.contains("HTML disabled."), "{myst_xml}");
+    assert!(myst_xml.contains("raw (and derived) roles disabled"), "{myst_xml}");
+
+    let tex_xml = docutilsrs::pseudo_xml(&app.env.borrow().get_doctree("page_tex").unwrap());
+    assert!(tex_xml.contains("\\input file insertion disabled."), "{tex_xml}");
+    assert!(tex_xml.contains("\\lstinputlisting file insertion disabled."), "{tex_xml}");
+    assert!(tex_xml.contains("\\VerbatimInput file insertion disabled."), "{tex_xml}");
+}
+
 
 

@@ -110,7 +110,7 @@ into `Doctree` via {rust:func}`docutilsrs::latex_ast::parse_tex_file`,
 {rust:func}`docutilsrs::latex_ast::parse_tex_str`,
 {rust:func}`docutilsrs::latex_ast::parse_tex_to_doctree`, and
 {rust:func}`docutilsrs::latex_ast::parse_tex_to_doctree_with_dependencies`
-(see {doc}`api` and {source}`src/docutilsrs/src/latex_ast.rs#L198-L228`).
+(see {doc}`api` and {source}`src/docutilsrs/src/latex_ast.rs#L234-L275`).
 
 ### YAML Frontmatter in `.tex` / `.latex`
 
@@ -161,10 +161,10 @@ Custom Title <chapters/orbits.tex>
   balancing and `\label{...}` extraction).
 - **Recursive inputs & literal listings:** `\input{...}` and `\include{...}`
   (with `.tex` extension fallback and cycle protection;
-  {source}`src/docutilsrs/src/latex_ast.rs#L628-L642`), plus
+  {source}`src/docutilsrs/src/latex_ast.rs#L739-L780`), plus
   `\lstinputlisting[...]{...}`, `\VerbatimInput{...}`, and
   `\verbatiminput{...}`
-  ({source}`src/docutilsrs/src/latex_ast.rs#L643-L667`), returned as
+  ({source}`src/docutilsrs/src/latex_ast.rs#L781-L826`), returned as
   {rust:struct}`docutilsrs::latex_ast::TexIncludedFile` and verified by
   {source}`parse_tex_to_doctree_records_input_include_and_literal_listing_dependencies <src/docutilsrs/src/latex_ast.rs#parse_tex_to_doctree_records_input_include_and_literal_listing_dependencies>`.
 
@@ -263,11 +263,11 @@ before running `ratex`.
 | --- | --- | --- | --- |
 | MyST `{include}` (default) | **Parsed as MyST** (`parse_to_doctree_inner`); nested `{include}` / `{eval-rst}` / `.. raw::` execute; writer escapes prose | Canonicalized and confined to `source_root` (`starts_with`) + cycle stack ({source}`resolve_include_path <src/myst-md-rs/src/doctree.rs#resolve_include_path>`) | Untrusted `.md` can inject `.. raw:: html` / `.. raw:: latex` via `{eval-rst}`; path traversal & escaping symlinks are blocked |
 | MyST `{include}` (`:literal:` / `:code:`) | **Not parsed** (`NodeKind::LiteralBlock`); HTML writer escapes `<>&"`; supports `:start-line:`, `:end-line:`, `:start-after:`, `:end-before:` | Confined to `source_root` + cycle stack ({source}`handle_include <src/myst-md-rs/src/doctree.rs#handle_include>`) | `latex_writer` emits `\begin{verbatim}...\end{verbatim}` without escaping an embedded `\end{verbatim}` line; `manpage_writer` emits `.nf`...`.fi` without escaping leading `.`/`\` roff lines |
-| RST `.. include::` | **Parsed as RST** (`parse_blocks` in {source}`parser.rs <src/docutilsrs/src/parser.rs#L3254-L3265>`; pre-expanded in `sphinxdocrs` with depth limit 16) | **No `source_root` confinement**; `docutilsrs` `--no-file-insertion` CLI flag is parsed but not yet enforced | `../` or absolute paths can read outside project root; untrusted RST can inject `.. raw:: html`/`latex`; `:literal:` / `:code:` / `<standard.txt>` not handled on RST `include` in `docutilsrs` |
-| RST `.. literalinclude::` | **Not parsed as RST** (`NodeKind::LiteralBlock` / `.. code-block::`); HTML writer escapes `<>&"` | **No `source_root` confinement**; relative or absolute paths allowed ({source}`parser.rs <src/docutilsrs/src/parser.rs#L3266-L3310>`) | Arbitrary-file read outside `srcdir` if untrusted input is built; same `latex_writer` `\end{verbatim}` and `manpage_writer` `.nf`/`.fi` breakout caveats |
-| LaTeX `\input` / `\include` | **Parsed as LaTeX AST** (`parse_tex_file_into`, cycle-guarded `visited` set); prose becomes escaped `NodeKind::Text` | **No `source_root` confinement** (`base_dir.join(...)` at {source}`latex_ast.rs <src/docutilsrs/src/latex_ast.rs#L628-L642>`) | `docutilsrs` never executes TeX `\write18`, **but** external TeX engines (`latexmk`, `tectonic`, `ratex`) expand macros and `\write18` (`preflight_tex_for_ratex` warns on `\write18`); `../` paths are not blocked |
-| LaTeX `\lstinputlisting`, `\VerbatimInput`, `\verbatiminput` | **Not parsed as LaTeX** (`NodeKind::LiteralBlock` / `verbatim`); HTML writer escapes `<>&"` | **No `source_root` confinement** (`base_dir.join(...)` at {source}`latex_ast.rs <src/docutilsrs/src/latex_ast.rs#L643-L667>`) | Relative `../` or absolute paths outside `srcdir` are not blocked; `latex_writer` `\end{verbatim}` and `manpage_writer` `.nf`/`.fi` breakout caveats apply |
-| RST `.. raw::` (inline in `docutilsrs`) | **Unescaped passthrough** (`NodeKind::Raw`) for matching output format (`html`, `latex`, `manpage`/`troff`) | Inline-only in `docutilsrs` (`:file:`/`:url:` not parsed); `--raw-enabled` CLI flag not yet enforced | Direct XSS / LaTeX / roff injection by design when enabled on untrusted documents |
+| RST `.. include::` | **Parsed as RST** ({source}`parser.rs <src/docutilsrs/src/parser.rs#L3507-L3544>`; pre-expanded in `sphinxdocrs` with depth limit 16) | Enforces `--no-file-insertion` / `ParserOptions::file_insertion_enabled`, `--root-prefix`, and optional `ParserOptions::source_root` | Without `source_root`, `../` or absolute paths can read outside project root; untrusted RST can inject `.. raw::` when `raw_enabled` is true |
+| RST `.. literalinclude::` | **Not parsed as RST** (`NodeKind::LiteralBlock` / `.. code-block::`); HTML writer escapes `<>&"` | Enforces `--no-file-insertion` / `ParserOptions::file_insertion_enabled`, `--root-prefix`, and optional `ParserOptions::source_root` ({source}`parser.rs <src/docutilsrs/src/parser.rs#L3545-L3602>`) | Without `source_root`, relative/absolute paths are allowed; same `latex_writer` `\end{verbatim}` and `manpage_writer` `.nf`/`.fi` breakout caveats |
+| LaTeX `\input` / `\include` | **Parsed as LaTeX AST** (`parse_tex_file_into`, cycle-guarded `visited` set); prose becomes escaped `NodeKind::Text` | Enforces `ParserOptions::file_insertion_enabled` (`--no-file-insertion`), `root_prefix`, and optional `source_root` ({source}`latex_ast.rs <src/docutilsrs/src/latex_ast.rs#L739-L780>`) | `docutilsrs` never executes TeX `\write18`, **but** external TeX engines (`latexmk`, `tectonic`, `ratex`) expand macros and `\write18` (`preflight_tex_for_ratex` warns on `\write18`) |
+| LaTeX `\lstinputlisting`, `\VerbatimInput`, `\verbatiminput` | **Not parsed as LaTeX** (`NodeKind::LiteralBlock` / `verbatim`); HTML writer escapes `<>&"` | Enforces `ParserOptions::file_insertion_enabled` (`--no-file-insertion`), `root_prefix`, and optional `source_root` ({source}`latex_ast.rs <src/docutilsrs/src/latex_ast.rs#L781-L826>`) | Without `source_root`, relative `../` or absolute paths are not blocked; `latex_writer` `\end{verbatim}` and `manpage_writer` `.nf`/`.fi` breakout caveats apply |
+| RST `.. raw::` (directive & `:raw:` role) | **Unescaped passthrough** (`NodeKind::Raw`) for matching output format (`html`, `latex`, `manpage`/`troff`) | Enforces `--no-raw` / `ParserOptions::raw_enabled` on `.. raw::` and `:raw:` (plus `--no-file-insertion` on `:file:` / `:url:` and `.. csv-table:: :file:`) | Direct XSS / LaTeX / roff injection by design when enabled on untrusted documents |
 
 ### Trusted vs. Untrusted Input
 
@@ -348,32 +348,46 @@ library path you invoke:
      ```
 
 2. **Native Rust `docutilsrs` (`rst2html5-rs`, `rst2latex-rs`, `rst2man-rs`, `rst2odt-rs`, `rst2pseudoxml-rs`, and `docutilsrs::latex_ast`):**
-   - **Current limitation:** `CommonOptions` defines `--no-file-insertion`,
-     `--file-insertion-enabled`, `--no-raw`, and `--raw-enabled`
-     ({source}`cli.rs <src/docutilsrs/src/cli.rs#L24>`), and
-     {manpage}`rst2html5-rs(1)` documents `--no-raw` and `--no-file-insertion`,
-     **but** the native Rust parsers ({source}`parser.rs <src/docutilsrs/src/parser.rs#L3254-L3310>`
-     and {source}`latex_ast.rs <src/docutilsrs/src/latex_ast.rs#L628-L667>`) do
-     not yet enforce those flags (`parse_document` and `parse_tex_to_doctree`
-     do not accept `CommonOptions`).
-   - **Recommended mitigation today:**
-     - Route untrusted RST inputs through Python `docutils` /
-       {manpage}`docutils-rs(1)` with `--no-file-insertion --no-raw` (and
-       `_disable_config: True` in Python).
-     - If calling native `docutilsrs` in Rust on untrusted input, pre-reject or
-       strip `.. include::`, `.. literalinclude::`, `.. raw::`, `\input`,
-       `\include`, `\lstinputlisting`, `\VerbatimInput`, and `\verbatiminput`
-       before parsing, strip any `NodeKind::Raw` nodes before writing output,
-       and run the process inside an OS sandbox (empty working directory with no
-       read access to sensitive files).
+   - **CLI flags:** All five native Rust front ends accept
+     `--no-file-insertion` / `--file-insertion-enabled`, `--no-raw` /
+     `--raw-enabled`, and `--root-prefix` (resolved via
+     `CommonOptions::parser_options()` in
+     {source}`cli.rs <src/docutilsrs/src/cli.rs#L24>`) and pass them to
+     `parse_document_with_options`.
+   - **Rust API:** Pass explicit {rust:struct}`docutilsrs::cli::ParserOptions`
+     to `parse_document_with_options`, `parse_rst_with_security_options`,
+     `parse_rst_for_sphinx_with_options`, `parse_tex_file_with_options`, or
+     `parse_tex_to_doctree_with_options`:
+
+     ```rust
+     use docutilsrs::{DocumentFormat, ParserOptions, parse_document_with_options};
+
+     let opts = ParserOptions {
+         file_insertion_enabled: false,
+         raw_enabled: false,
+         root_prefix: None,
+         source_root: Some(safe_dir),
+     };
+     let tree = parse_document_with_options(source, "input.rst", DocumentFormat::Rst, &opts);
+     ```
+
+   - Disabled directives emit Docutils `WARNING` `SystemMessage` nodes
+     (`"include" directive disabled.`, `"literalinclude" directive disabled.`,
+     `"raw" directive disabled.`, `"csv-table" directive disabled.`,
+     `\input file insertion disabled.`, etc.), and disabled `:raw:` / derived
+     roles emit `NodeKind::Problematic` + `raw (and derived) roles disabled`.
+   - Note that `docutils.conf` auto-discovery is Python-only today; when using
+     native Rust binaries on untrusted input, pass `--no-file-insertion --no-raw`
+     explicitly and run inside an OS sandbox.
 3. **Rust `myst-md-rs` (`DoctreeOptions`):**
-   - `myst-md-rs` always confines `{include}` via `canonicalize()` +
-     `starts_with(source_root)` ({source}`resolve_include_path <src/myst-md-rs/src/doctree.rs#resolve_include_path>`).
-   - Point `DoctreeOptions::source_root` to an empty directory (or a
-     dedicated per-job directory containing only safe assets) so `{include}`
-     cannot read any host files. Note that `{eval-rst}` still delegates to
-     `docutilsrs`, so untrusted MyST sources must also guard against `.. raw::`,
-     `.. include::`, and `.. literalinclude::` inside `{eval-rst}` blocks.
+   - Set `DoctreeOptions { file_insertion_enabled: false, raw_enabled: false, source_root: Some(empty_dir), .. }`
+     ({source}`DoctreeOptions <src/myst-md-rs/src/doctree.rs#L22>`) to disable
+     MyST `{include}`, raw HTML passthrough (`<script>` / inline HTML),
+     `{raw}` directives/roles, and delegated `{eval-rst}` file-insertion /
+     `.. raw::` directives.
+   - Even when `file_insertion_enabled` is `true`, `myst-md-rs` confines
+     `{include}` via `canonicalize()` + `starts_with(source_root)`
+     ({source}`resolve_include_path <src/myst-md-rs/src/doctree.rs#resolve_include_path>`).
 
 ## See Also
 

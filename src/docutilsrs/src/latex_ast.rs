@@ -152,11 +152,27 @@ pub fn split_tex_frontmatter(source: &str) -> TexFrontmatterSplit<'_> {
 /// relative to each file's directory with cycle protection) into a typed
 /// [`LatexDocumentAst`].
 pub fn parse_tex_file(path: &Path) -> Result<LatexDocumentAst, std::io::Error> {
+    parse_tex_file_with_options(path, &crate::cli::ParserOptions::default())
+}
+
+/// Like [`parse_tex_file`], enforcing [`crate::cli::ParserOptions`]
+/// (`file_insertion_enabled`, `root_prefix`, and `source_root`).
+pub fn parse_tex_file_with_options(
+    path: &Path,
+    options: &crate::cli::ParserOptions,
+) -> Result<LatexDocumentAst, std::io::Error> {
     let mut visited = BTreeSet::new();
     let mut ast = LatexDocumentAst::default();
     let mut current_stack = Vec::new();
     let mut deps = Vec::new();
-    parse_tex_file_into(path, &mut visited, &mut current_stack, &mut ast, &mut deps)?;
+    parse_tex_file_into(
+        path,
+        &mut visited,
+        &mut current_stack,
+        &mut ast,
+        &mut deps,
+        options,
+    )?;
     pop_to_level(0, &mut current_stack, &mut ast.sections);
     Ok(ast)
 }
@@ -164,12 +180,22 @@ pub fn parse_tex_file(path: &Path) -> Result<LatexDocumentAst, std::io::Error> {
 /// Parse an in-memory `.tex` source string into a [`LatexDocumentAst`],
 /// resolving any `\input{...}` / `\include{...}` directives relative to `base_dir`.
 pub fn parse_tex_str(source: &str, base_dir: &Path) -> Result<LatexDocumentAst, std::io::Error> {
-    Ok(parse_tex_str_with_dependencies(source, base_dir)?.0)
+    parse_tex_str_with_options(source, base_dir, &crate::cli::ParserOptions::default())
+}
+
+/// Like [`parse_tex_str`], enforcing [`crate::cli::ParserOptions`].
+pub fn parse_tex_str_with_options(
+    source: &str,
+    base_dir: &Path,
+    options: &crate::cli::ParserOptions,
+) -> Result<LatexDocumentAst, std::io::Error> {
+    Ok(parse_tex_str_with_dependencies(source, base_dir, options)?.0)
 }
 
 fn parse_tex_str_with_dependencies(
     source: &str,
     base_dir: &Path,
+    options: &crate::cli::ParserOptions,
 ) -> Result<(LatexDocumentAst, Vec<TexIncludedFile>), std::io::Error> {
     let mut visited = BTreeSet::new();
     let mut ast = LatexDocumentAst::default();
@@ -182,6 +208,7 @@ fn parse_tex_str_with_dependencies(
         &mut current_stack,
         &mut ast,
         &mut deps,
+        options,
     )?;
     pop_to_level(0, &mut current_stack, &mut ast.sections);
     Ok((ast, deps))
@@ -190,7 +217,16 @@ fn parse_tex_str_with_dependencies(
 /// Parse `.tex` source directly into a `docutilsrs` [`Doctree`] so `.tex` works
 /// as a first-class document input format alongside `.rst`.
 pub fn parse_tex_to_doctree(source: &str, source_path: &str) -> Doctree {
-    parse_tex_to_doctree_with_dependencies(source, source_path).0
+    parse_tex_to_doctree_with_options(source, source_path, &crate::cli::ParserOptions::default())
+}
+
+/// Like [`parse_tex_to_doctree`], enforcing [`crate::cli::ParserOptions`].
+pub fn parse_tex_to_doctree_with_options(
+    source: &str,
+    source_path: &str,
+    options: &crate::cli::ParserOptions,
+) -> Doctree {
+    parse_tex_to_doctree_with_dependencies_and_options(source, source_path, options).0
 }
 
 /// Parse `.tex` source into a `docutilsrs` [`Doctree`] and return all
@@ -199,11 +235,25 @@ pub fn parse_tex_to_doctree_with_dependencies(
     source: &str,
     source_path: &str,
 ) -> (Doctree, Vec<TexIncludedFile>) {
+    parse_tex_to_doctree_with_dependencies_and_options(
+        source,
+        source_path,
+        &crate::cli::ParserOptions::default(),
+    )
+}
+
+/// Like [`parse_tex_to_doctree_with_dependencies`], enforcing [`crate::cli::ParserOptions`].
+pub fn parse_tex_to_doctree_with_dependencies_and_options(
+    source: &str,
+    source_path: &str,
+    options: &crate::cli::ParserOptions,
+) -> (Doctree, Vec<TexIncludedFile>) {
     let base_dir = Path::new(source_path)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let (ast, deps) = parse_tex_str_with_dependencies(source, base_dir).unwrap_or_default();
+    let (ast, deps) =
+        parse_tex_str_with_dependencies(source, base_dir, options).unwrap_or_default();
     let mut tree = Doctree::new_document(source_path);
     let root = tree.root();
 
@@ -276,6 +326,21 @@ fn append_item(tree: &mut Doctree, parent: NodeId, item: &LatexItem) {
                         anonymous: false,
                     },
                 );
+            } else if name == "__tex_warning"
+                && let Some(msg) = args.first()
+            {
+                let system = tree.append(
+                    parent,
+                    NodeKind::SystemMessage {
+                        level: 2,
+                        line: None,
+                        ty: "WARNING",
+                        ids: String::new(),
+                        backrefs: String::new(),
+                    },
+                );
+                let p = tree.append(system, NodeKind::Paragraph);
+                tree.append(p, NodeKind::Text(msg.clone()));
             }
         }
         LatexItem::Environment {
@@ -364,6 +429,7 @@ fn parse_tex_file_into(
     current_stack: &mut Vec<LatexSectionNode>,
     ast: &mut LatexDocumentAst,
     deps: &mut Vec<TexIncludedFile>,
+    options: &crate::cli::ParserOptions,
 ) -> Result<(), std::io::Error> {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if !visited.insert(canonical.clone()) {
@@ -372,7 +438,51 @@ fn parse_tex_file_into(
     ast.input_files.push(canonical);
     let text = fs::read_to_string(path)?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    parse_tex_str_into(&text, base_dir, visited, current_stack, ast, deps)
+    parse_tex_str_into(&text, base_dir, visited, current_stack, ast, deps, options)
+}
+
+fn resolve_tex_candidate(
+    base_dir: &Path,
+    rel_input: &str,
+    try_tex_extension: bool,
+    options: &crate::cli::ParserOptions,
+) -> Result<(PathBuf, PathBuf), String> {
+    let req = Path::new(rel_input);
+    let mut candidate = if req.is_absolute() {
+        if let Some(prefix) = &options.root_prefix {
+            prefix.join(rel_input.trim_start_matches('/'))
+        } else {
+            req.to_path_buf()
+        }
+    } else {
+        base_dir.join(req)
+    };
+    if try_tex_extension && !candidate.exists() && candidate.extension().is_none() {
+        candidate.set_extension("tex");
+    }
+    let dep_path = candidate.canonicalize().unwrap_or_else(|_| candidate.clone());
+    if let Some(root) = &options.source_root {
+        let canon_root = root.canonicalize().unwrap_or_else(|_| root.clone());
+        let check_path = if candidate.exists() {
+            dep_path.clone()
+        } else {
+            let mut norm = PathBuf::new();
+            for comp in candidate.components() {
+                match comp {
+                    std::path::Component::CurDir => {}
+                    std::path::Component::ParentDir => {
+                        norm.pop();
+                    }
+                    other => norm.push(other),
+                }
+            }
+            norm
+        };
+        if !check_path.starts_with(&canon_root) {
+            return Err(format!("path {rel_input:?} escapes source root"));
+        }
+    }
+    Ok((candidate, dep_path))
 }
 
 fn record_tex_dependency(deps: &mut Vec<TexIncludedFile>, path: PathBuf, is_literal: bool) {
@@ -498,6 +608,7 @@ fn parse_tex_str_into(
     current_stack: &mut Vec<LatexSectionNode>,
     ast: &mut LatexDocumentAst,
     deps: &mut Vec<TexIncludedFile>,
+    options: &crate::cli::ParserOptions,
 ) -> Result<(), std::io::Error> {
     let split = split_tex_frontmatter(source);
     apply_tex_frontmatter_metadata(split.front_matter.as_ref(), &mut ast.metadata);
@@ -629,14 +740,41 @@ fn parse_tex_str_into(
                     if let Some(rel_input) = args.first().map(|s| s.trim()).filter(|s| !s.is_empty())
                     {
                         flush_prose(&mut prose_buf, current_stack, &mut ast.preamble_items);
-                        let mut candidate = base_dir.join(rel_input);
-                        if !candidate.exists() && candidate.extension().is_none() {
-                            candidate.set_extension("tex");
-                        }
-                        let dep_path = candidate.canonicalize().unwrap_or_else(|_| candidate.clone());
-                        record_tex_dependency(deps, dep_path, false);
-                        if candidate.is_file() {
-                            parse_tex_file_into(&candidate, visited, current_stack, ast, deps)?;
+                        if !options.file_insertion_enabled {
+                            push_item(
+                                LatexItem::Command {
+                                    name: "__tex_warning".to_string(),
+                                    args: vec![format!("\\{cmd} file insertion disabled.")],
+                                },
+                                current_stack,
+                                &mut ast.preamble_items,
+                            );
+                        } else {
+                            match resolve_tex_candidate(base_dir, rel_input, true, options) {
+                                Ok((candidate, dep_path)) => {
+                                    record_tex_dependency(deps, dep_path, false);
+                                    if candidate.is_file() {
+                                        parse_tex_file_into(
+                                            &candidate,
+                                            visited,
+                                            current_stack,
+                                            ast,
+                                            deps,
+                                            options,
+                                        )?;
+                                    }
+                                }
+                                Err(msg) => {
+                                    push_item(
+                                        LatexItem::Command {
+                                            name: "__tex_warning".to_string(),
+                                            args: vec![format!("\\{cmd}: {msg}")],
+                                        },
+                                        current_stack,
+                                        &mut ast.preamble_items,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -644,26 +782,49 @@ fn parse_tex_str_into(
                     if let Some(rel_input) = args.first().map(|s| s.trim()).filter(|s| !s.is_empty())
                     {
                         flush_prose(&mut prose_buf, current_stack, &mut ast.preamble_items);
-                        let candidate = base_dir.join(rel_input);
-                        let dep_path = candidate.canonicalize().unwrap_or_else(|_| candidate.clone());
-                        record_tex_dependency(deps, dep_path, true);
-                        if let Ok(contents) = fs::read_to_string(&candidate) {
+                        if !options.file_insertion_enabled {
                             push_item(
-                                LatexItem::Environment {
-                                    name: "verbatim".to_string(),
-                                    optional_arg: None,
-                                    label: None,
-                                    body: contents,
+                                LatexItem::Command {
+                                    name: "__tex_warning".to_string(),
+                                    args: vec![format!("\\{cmd} file insertion disabled.")],
                                 },
                                 current_stack,
                                 &mut ast.preamble_items,
                             );
                         } else {
-                            push_item(
-                                LatexItem::Command { name: cmd, args },
-                                current_stack,
-                                &mut ast.preamble_items,
-                            );
+                            match resolve_tex_candidate(base_dir, rel_input, false, options) {
+                                Ok((candidate, dep_path)) => {
+                                    record_tex_dependency(deps, dep_path, true);
+                                    if let Ok(contents) = fs::read_to_string(&candidate) {
+                                        push_item(
+                                            LatexItem::Environment {
+                                                name: "verbatim".to_string(),
+                                                optional_arg: None,
+                                                label: None,
+                                                body: contents,
+                                            },
+                                            current_stack,
+                                            &mut ast.preamble_items,
+                                        );
+                                    } else {
+                                        push_item(
+                                            LatexItem::Command { name: cmd, args },
+                                            current_stack,
+                                            &mut ast.preamble_items,
+                                        );
+                                    }
+                                }
+                                Err(msg) => {
+                                    push_item(
+                                        LatexItem::Command {
+                                            name: "__tex_warning".to_string(),
+                                            args: vec![format!("\\{cmd}: {msg}")],
+                                        },
+                                        current_stack,
+                                        &mut ast.preamble_items,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -1105,5 +1266,56 @@ tail\end{note}
         let unterminated = "% ---\n% title: Broken\n\\section{Still body}\n";
         assert!(split_tex_frontmatter(unterminated).front_matter.is_none());
         assert_eq!(split_tex_frontmatter(unterminated).body, unterminated);
+    }
+
+    #[test]
+    fn tex_parser_enforces_file_insertion_disabled_and_source_root() {
+        let tmp = std::env::temp_dir().join(format!("docutilsrs_tex_sec_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let root = tmp.join("docs");
+        let outside = tmp.join("secret.txt");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&outside, "TOP_SECRET_VALUE\n").unwrap();
+        let inside_tex = root.join("child.tex");
+        std::fs::write(&inside_tex, "Inside child.\n").unwrap();
+        let main_tex = root.join("main.tex");
+        let src = "\\input{child}\n\\lstinputlisting{../secret.txt}\n\\VerbatimInput{../secret.txt}\n";
+        std::fs::write(&main_tex, src).unwrap();
+
+        let disabled_opts = crate::cli::ParserOptions {
+            file_insertion_enabled: false,
+            ..Default::default()
+        };
+        let (disabled_tree, disabled_deps) = parse_tex_to_doctree_with_dependencies_and_options(
+            src,
+            main_tex.to_str().unwrap(),
+            &disabled_opts,
+        );
+        let disabled_xml = crate::pseudo_xml(&disabled_tree);
+        assert!(!disabled_xml.contains("Inside child."), "{disabled_xml}");
+        assert!(!disabled_xml.contains("TOP_SECRET_VALUE"), "{disabled_xml}");
+        assert!(
+            disabled_xml.contains("file insertion disabled"),
+            "{disabled_xml}"
+        );
+        assert!(disabled_deps.is_empty());
+
+        let confined_opts = crate::cli::ParserOptions {
+            file_insertion_enabled: true,
+            source_root: Some(root.clone()),
+            ..Default::default()
+        };
+        let (confined_tree, confined_deps) = parse_tex_to_doctree_with_dependencies_and_options(
+            src,
+            main_tex.to_str().unwrap(),
+            &confined_opts,
+        );
+        let confined_xml = crate::pseudo_xml(&confined_tree);
+        assert!(confined_xml.contains("Inside child."), "{confined_xml}");
+        assert!(!confined_xml.contains("TOP_SECRET_VALUE"), "{confined_xml}");
+        assert!(confined_xml.contains("escapes source root"), "{confined_xml}");
+        assert_eq!(confined_deps.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -1,6 +1,6 @@
 use clap::{CommandFactory, Parser};
 use clap_complete::Shell;
-use docutilsrs::{parse_rst_with_source, pseudo_xml};
+use docutilsrs::{DocumentFormat, parse_document_with_options, pseudo_xml};
 use std::fs;
 
 #[derive(Parser, Debug)]
@@ -98,7 +98,12 @@ fn main() {
             |encoding| docutilsrs::decode_source(&bytes, encoding),
         )
         .unwrap_or_else(|err| panic!("Failed to decode input file: {err}"));
-    let tree = parse_rst_with_source(&source, &source_path);
+    let tree = parse_document_with_options(
+        &source,
+        &source_path,
+        DocumentFormat::from_path(std::path::Path::new(&source_path)),
+        &cli.common.parser_options(),
+    );
     let output = pseudo_xml(&tree);
 
     fs::write(&dest_path, output).expect("Failed to write output file");

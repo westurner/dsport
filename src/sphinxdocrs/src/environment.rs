@@ -463,6 +463,11 @@ impl BuildEnvironment {
     ) -> Self {
         let mut settings = default_settings();
         settings.insert("input_encoding".to_string(), config.source_encoding());
+        settings.insert(
+            "file_insertion_enabled".to_string(),
+            config.file_insertion_enabled().to_string(),
+        );
+        settings.insert("raw_enabled".to_string(), config.raw_enabled().to_string());
         // upstream injects `self` into settings['env'] — we skip that here.
 
         Self {
@@ -929,7 +934,11 @@ impl BuildEnvironment {
             let source = std::fs::read_to_string(&path).map_err(|e| {
                 BuildError::Other(format!("failed to read {}: {e}", path.display()))
             })?;
-            let expanded = expand_yaml_toctree_directives(&source, &self.srcdir)?;
+            let expanded = expand_yaml_toctree_directives_with_options(
+                &source,
+                &self.srcdir,
+                self.config.file_insertion_enabled(),
+            )?;
             targets.extend(scan_toctree_entries_preserving_suffixes(&expanded));
         }
 
@@ -1028,6 +1037,14 @@ impl BuildEnvironment {
     ) -> Result<(Doctree, Vec<myst_md_rs::IncludedFile>), BuildError> {
         let path = self.doc2path(docname);
         let registered_roles = sphinx_myst_roles(&self.registered_roles);
+        let file_insertion_enabled = self.config.file_insertion_enabled();
+        let raw_enabled = self.config.raw_enabled();
+        let parser_options = docutilsrs::ParserOptions {
+            file_insertion_enabled,
+            raw_enabled,
+            root_prefix: None,
+            source_root: None,
+        };
         if path
             .extension()
             .is_some_and(|extension| extension == "ipynb")
@@ -1039,6 +1056,8 @@ impl BuildEnvironment {
             let options = myst_md_rs::DoctreeOptions {
                 source_root: Some(self.srcdir.clone()),
                 sphinx_eval_rst: true,
+                file_insertion_enabled,
+                raw_enabled,
                 ..Default::default()
             };
             let parsed = myst_md_rs::parse_to_doctree_with_registered_roles_and_dependencies(
@@ -1053,17 +1072,20 @@ impl BuildEnvironment {
         let mut tree = match self.parser_for_path(&path).as_str() {
             "rst" | "rest" | "restructuredtext" => {
                 crate::roles::register_builtin_roles();
-                Ok(docutilsrs::parse_rst_for_sphinx(
+                Ok(docutilsrs::parse_rst_for_sphinx_with_options(
                     source,
                     docname,
                     docutilsrs::TitlePromotion::Preserve,
                     self.config.html_show_docutils_links(),
+                    &parser_options,
                 ))
             }
             "myst" | "markdown" => {
                 let options = myst_md_rs::DoctreeOptions {
                     source_root: Some(self.srcdir.clone()),
                     sphinx_eval_rst: true,
+                    file_insertion_enabled,
+                    raw_enabled,
                     ..Default::default()
                 };
                 let parsed = myst_md_rs::parse_to_doctree_with_registered_roles_and_dependencies(
@@ -1076,10 +1098,12 @@ impl BuildEnvironment {
                 Ok(parsed.tree)
             }
             "tex" | "latex" => {
-                let (tree, tex_includes) = docutilsrs::parse_tex_to_doctree_with_dependencies(
-                    source,
-                    &path.to_string_lossy(),
-                );
+                let (tree, tex_includes) =
+                    docutilsrs::parse_tex_to_doctree_with_dependencies_and_options(
+                        source,
+                        &path.to_string_lossy(),
+                        &parser_options,
+                    );
                 parsed_includes = tex_includes
                     .into_iter()
                     .map(|inc| myst_md_rs::IncludedFile {
@@ -1959,23 +1983,35 @@ impl BuildEnvironment {
                 }
             }
         }
-        let yaml_source = expand_yaml_toctree_directives(source, &self.srcdir)?;
+        let file_insertion_enabled = self.config.file_insertion_enabled();
+        let yaml_source = expand_yaml_toctree_directives_with_options(
+            source,
+            &self.srcdir,
+            file_insertion_enabled,
+        )?;
         let source_dir = self
             .doc2path(docname)
             .parent()
             .unwrap_or(self.srcdir.as_path())
             .to_path_buf();
-        let (included_source, rst_include_deps) = expand_rst_includes_with_dependencies(
-            &yaml_source,
-            &source_dir,
-            &self.config.source_encoding(),
-        );
-        let (included_source, rst_literalinclude_deps) =
+        let (included_source, rst_include_deps) = if file_insertion_enabled {
+            expand_rst_includes_with_dependencies(
+                &yaml_source,
+                &source_dir,
+                &self.config.source_encoding(),
+            )
+        } else {
+            (yaml_source, Vec::new())
+        };
+        let (included_source, rst_literalinclude_deps) = if file_insertion_enabled {
             expand_rst_literalincludes_with_dependencies(
                 &included_source,
                 &source_dir,
                 &self.config.source_encoding(),
-            );
+            )
+        } else {
+            (included_source, Vec::new())
+        };
         let qualified_source = qualify_rst_directive_options(&included_source);
         let source = qualified_source.as_deref().unwrap_or(&included_source);
         let primary_domain_source = self
@@ -2760,6 +2796,16 @@ impl BuildEnvironment {
                 if let Some(raw_source_path) = source_opt
                     && !raw_source_path.is_empty()
                 {
+                    if !self.config.file_insertion_enabled() {
+                        let prefix = " ".repeat(indent);
+                        output.push(format!(
+                            "{prefix}.. warning:: \"lean:module\" :source: file insertion disabled."
+                        ));
+                        output.push(String::new());
+                        changed = true;
+                        index = next;
+                        continue;
+                    }
                     let candidate = Path::new(&raw_source_path);
                     let resolved = if candidate.is_absolute() {
                         candidate.to_path_buf()
@@ -3006,6 +3052,16 @@ impl BuildEnvironment {
                 if let Some(raw_source_path) = source_opt
                     && !raw_source_path.is_empty()
                 {
+                    if !self.config.file_insertion_enabled() {
+                        let prefix = " ".repeat(indent);
+                        output.push(format!(
+                            "{prefix}.. warning:: \"rust:module\" :source: file insertion disabled."
+                        ));
+                        output.push(String::new());
+                        changed = true;
+                        index = next;
+                        continue;
+                    }
                     let candidate = Path::new(&raw_source_path);
                     let resolved = if candidate.is_absolute() {
                         candidate.to_path_buf()
@@ -6673,7 +6729,16 @@ fn dedent_yaml(lines: &[&str]) -> String {
         .join("\n")
 }
 
+#[cfg(test)]
 fn expand_yaml_toctree_directives(source: &str, srcdir: &Path) -> Result<String, BuildError> {
+    expand_yaml_toctree_directives_with_options(source, srcdir, true)
+}
+
+fn expand_yaml_toctree_directives_with_options(
+    source: &str,
+    srcdir: &Path,
+    file_insertion_enabled: bool,
+) -> Result<String, BuildError> {
     let lines: Vec<&str> = source.lines().collect();
     let mut output = String::new();
     let mut index = 0;
@@ -6703,6 +6768,14 @@ fn expand_yaml_toctree_directives(source: &str, srcdir: &Path) -> Result<String,
         }
         let body = dedent_yaml(&lines[body_start..body_end]);
         let argument = argument.trim();
+        let needs_external_file = !argument.is_empty() || body.trim().is_empty();
+        if needs_external_file && !file_insertion_enabled {
+            let prefix = &line[..indent];
+            output.push_str(prefix);
+            output.push_str(".. warning:: \"toctreeyml\" file insertion disabled.\n");
+            index = body_end;
+            continue;
+        }
         let toc_source = if !argument.is_empty() {
             let path = srcdir.join(argument);
             std::fs::read_to_string(&path).map_err(|e| {

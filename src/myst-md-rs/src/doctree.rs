@@ -29,6 +29,10 @@ pub struct DoctreeOptions {
     pub substitutions: BTreeMap<String, String>,
     /// Root directory that MyST include directives may read from.
     pub source_root: Option<PathBuf>,
+    /// Enable `{include}` and delegated RST file-insertion directives.
+    pub file_insertion_enabled: bool,
+    /// Enable raw HTML passthrough, `{raw}` directives/roles, and delegated RST `.. raw::`.
+    pub raw_enabled: bool,
 }
 
 impl Default for DoctreeOptions {
@@ -45,6 +49,8 @@ impl Default for DoctreeOptions {
             sphinx_eval_rst: false,
             substitutions: BTreeMap::new(),
             source_root: None,
+            file_insertion_enabled: true,
+            raw_enabled: true,
         }
     }
 }
@@ -287,6 +293,7 @@ fn parse_to_doctree_inner(
                     role_line,
                     source_path,
                     registered_roles,
+                    options.raw_enabled,
                 );
                 for id in start..tree.nodes_len() {
                     tree.set_line(id, role_line);
@@ -338,6 +345,7 @@ fn parse_to_doctree_inner(
                         line,
                         source_path,
                         registered_roles,
+                        options.raw_enabled,
                     );
                     pending_role = Some((name.to_owned(), line));
                 } else {
@@ -350,6 +358,7 @@ fn parse_to_doctree_inner(
                         line,
                         source_path,
                         registered_roles,
+                        options.raw_enabled,
                     );
                 }
             }
@@ -365,6 +374,7 @@ fn parse_to_doctree_inner(
                         role_line,
                         source_path,
                         registered_roles,
+                        options.raw_enabled,
                     );
                 } else {
                     let id = tree.append(parent, NodeKind::Literal);
@@ -398,16 +408,26 @@ fn parse_to_doctree_inner(
                 line,
                 source_path,
                 registered_roles,
+                options.raw_enabled,
             ),
             Event::Html(html) | Event::InlineHtml(html) => {
                 let parent = current_parent(&frames, &sections, root);
-                let raw = tree.append(
-                    parent,
-                    NodeKind::Raw {
-                        format: "html".into(),
-                    },
-                );
-                tree.append(raw, NodeKind::Text(html.into_string()));
+                if options.raw_enabled {
+                    let raw = tree.append(
+                        parent,
+                        NodeKind::Raw {
+                            format: "html".into(),
+                        },
+                    );
+                    tree.append(raw, NodeKind::Text(html.into_string()));
+                } else {
+                    append_include_warning(
+                        &mut tree,
+                        parent,
+                        line,
+                        "\"raw\" HTML disabled.".into(),
+                    );
+                }
             }
             Event::Rule => {
                 let parent = content_parent(&mut tree, &frames, &sections, root);
@@ -471,6 +491,7 @@ fn parse_to_doctree_inner(
             role_line,
             source_path,
             registered_roles,
+            options.raw_enabled,
         );
         for id in start..tree.nodes_len() {
             tree.set_line(id, role_line);
@@ -912,15 +933,29 @@ fn end_tag(
                 CodeKind::Directive { name, .. } if name == "eval-rst" => {
                     let source_line = tree.node(id).line.unwrap_or(0);
                     tree.detach(id);
+                    let parser_opts = docutilsrs::ParserOptions {
+                        file_insertion_enabled: options.file_insertion_enabled,
+                        raw_enabled: options.raw_enabled,
+                        root_prefix: None,
+                        source_root: options.source_root.clone(),
+                    };
                     let included = if options.sphinx_eval_rst {
-                        docutilsrs::parse_rst_for_sphinx(
+                        docutilsrs::parse_rst_for_sphinx_with_options(
                             &body,
                             "<eval-rst>",
                             docutilsrs::TitlePromotion::Preserve,
                             true,
+                            &parser_opts,
                         )
                     } else {
-                        docutilsrs::parse_rst_with_source(&body, "<eval-rst>")
+                        docutilsrs::parse_rst_with_security_options(
+                            &body,
+                            "<eval-rst>",
+                            docutilsrs::TitlePromotion::Promote,
+                            true,
+                            false,
+                            &parser_opts,
+                        )
                     };
                     clone_children_with_line_offset(
                         &included,
@@ -928,6 +963,16 @@ fn end_tag(
                         tree,
                         parent,
                         source_line,
+                    );
+                }
+                CodeKind::Directive { name, .. } if name == "raw" && !options.raw_enabled => {
+                    let line = tree.node(id).line.unwrap_or(1);
+                    tree.detach(id);
+                    append_include_warning(
+                        tree,
+                        parent,
+                        line,
+                        "\"raw\" directive disabled.".into(),
                     );
                 }
                 CodeKind::Directive { name, .. } if name == "date" => {
@@ -1074,6 +1119,7 @@ fn end_tag(
                                 line,
                                 source_path,
                                 registered_roles,
+                                options.raw_enabled,
                             );
                         }
                     } else if !parse_failed
@@ -1190,6 +1236,7 @@ fn end_tag(
                                         ""
                                     },
                                     registered_roles,
+                                    options.raw_enabled,
                                 );
                             }
                         }
@@ -1266,6 +1313,7 @@ fn append_text(
     line: u32,
     source_path: &str,
     registered_roles: &[String],
+    raw_enabled: bool,
 ) {
     if let Some(Frame::Code { body, .. }) = frames.last_mut() {
         body.push_str(text);
@@ -1280,7 +1328,15 @@ fn append_text(
         return;
     }
     let parent = content_parent(tree, frames, sections, root);
-    append_inline_text(tree, parent, text, line, source_path, registered_roles);
+    append_inline_text(
+        tree,
+        parent,
+        text,
+        line,
+        source_path,
+        registered_roles,
+        raw_enabled,
+    );
 }
 
 fn append_inline_text(
@@ -1290,6 +1346,7 @@ fn append_inline_text(
     line: u32,
     source_path: &str,
     registered_roles: &[String],
+    raw_enabled: bool,
 ) {
     for piece in role::split_text(text) {
         match piece {
@@ -1307,6 +1364,7 @@ fn append_inline_text(
                     line,
                     source_path,
                     registered_roles,
+                    raw_enabled,
                 );
             }
             role::Piece::InlineMath(content) => {
@@ -1321,6 +1379,7 @@ fn append_inline_text(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_role(
     tree: &mut Doctree,
     parent: NodeId,
@@ -1329,7 +1388,25 @@ fn append_role(
     line: u32,
     source_path: &str,
     registered_roles: &[String],
+    raw_enabled: bool,
 ) {
+    if name == "raw" && !raw_enabled {
+        let prob = tree.append(
+            parent,
+            NodeKind::Problematic {
+                ids: String::new(),
+                refid: String::new(),
+            },
+        );
+        tree.append(prob, NodeKind::Text(format!("{{raw}}`{content}`")));
+        append_include_warning(
+            tree,
+            parent,
+            line,
+            "raw (and derived) roles disabled".to_string(),
+        );
+        return;
+    }
     let id = tree.append(
         parent,
         NodeKind::Inline {
@@ -1644,6 +1721,15 @@ fn handle_include(
 ) {
     let line = tree.node(id).line.unwrap_or(1);
     tree.detach(id);
+    if !options.file_insertion_enabled {
+        append_include_warning(
+            tree,
+            parent,
+            line,
+            "\"include\" directive disabled.".to_string(),
+        );
+        return;
+    }
     let body_lines = body.lines().collect::<Vec<_>>();
     let parsed =
         match directives::parse_directive_text(&include_directive_spec(), argument, &body_lines) {
@@ -2983,5 +3069,44 @@ mod tests {
         ];
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(parsed.included_files, expected);
+    }
+
+    #[test]
+    fn myst_enforces_file_insertion_and_raw_disabled_flags() {
+        let root = std::env::temp_dir().join(format!(
+            "myst-sec-flags-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("secret.md"), "SECRET_INCLUDE\n").unwrap();
+        let source = concat!(
+            "# Title\n\n",
+            "```{include} secret.md\n```\n\n",
+            "<script>alert(1)</script>\n\n",
+            "Inline {raw}`<b>x</b>`.\n\n",
+            "```{eval-rst}\n.. include:: secret.md\n\n.. raw:: html\n\n   <p>raw</p>\n```\n",
+        );
+        let options = DoctreeOptions {
+            source_root: Some(root.clone()),
+            file_insertion_enabled: false,
+            raw_enabled: false,
+            ..Default::default()
+        };
+        let parsed = parse_to_doctree_with_registered_roles_and_dependencies(
+            source,
+            root.join("main.md").to_string_lossy().into_owned(),
+            &options,
+            &[],
+        );
+        let xml = docutilsrs::pseudo_xml(&parsed.tree);
+        assert!(!xml.contains("SECRET_INCLUDE"), "{xml}");
+        assert!(!xml.contains("<raw "), "{xml}");
+        assert!(xml.contains("\"include\" directive disabled."), "{xml}");
+        assert!(xml.contains("\"raw\" HTML disabled."), "{xml}");
+        assert!(xml.contains("raw (and derived) roles disabled"), "{xml}");
+        assert!(xml.contains("\"raw\" directive disabled."), "{xml}");
+        assert!(parsed.included_files.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

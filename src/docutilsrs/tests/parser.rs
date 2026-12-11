@@ -819,6 +819,93 @@ Repeated
 }
 
 #[test]
+fn rst_parser_enforces_file_insertion_raw_and_source_root_options() {
+    let tmp = std::env::temp_dir().join(format!("docutilsrs_rst_sec_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let root = tmp.join("docs");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("child.rst"), "Inside child.\n").unwrap();
+    std::fs::write(root.join("code.rs"), "fn inside() {}\n").unwrap();
+    std::fs::write(tmp.join("secret.txt"), "TOP_SECRET_VALUE\n").unwrap();
+
+    let source = concat!(
+        ".. role:: myhtml(raw)\n\n",
+        ".. include:: child.rst\n\n",
+        ".. literalinclude:: ../secret.txt\n\n",
+        ".. raw:: html\n\n   <script>alert(1)</script>\n\n",
+        ".. raw:: html\n   :file: ../secret.txt\n\n",
+        ".. csv-table::\n   :file: ../secret.txt\n\n",
+        "Inline :raw:`<b>x</b>` and :myhtml:`<i>y</i>`.\n",
+    );
+    let main_path = root.join("main.rst");
+
+    let disabled = docutilsrs::ParserOptions {
+        file_insertion_enabled: false,
+        raw_enabled: false,
+        root_prefix: None,
+        source_root: Some(root.clone()),
+    };
+    let disabled_tree = docutilsrs::parse_rst_with_security_options(
+        source,
+        main_path.to_str().unwrap(),
+        TitlePromotion::Promote,
+        true,
+        false,
+        &disabled,
+    );
+    let disabled_xml = pseudo_xml(&disabled_tree);
+    assert!(!disabled_xml.contains("Inside child."), "{disabled_xml}");
+    assert!(!disabled_xml.contains("TOP_SECRET_VALUE"), "{disabled_xml}");
+    assert!(!disabled_xml.contains("<raw "), "{disabled_xml}");
+    assert!(
+        disabled_xml.contains("\"include\" directive disabled."),
+        "{disabled_xml}"
+    );
+    assert!(
+        disabled_xml.contains("\"literalinclude\" directive disabled."),
+        "{disabled_xml}"
+    );
+    assert!(
+        disabled_xml.contains("\"raw\" directive disabled."),
+        "{disabled_xml}"
+    );
+    assert!(
+        disabled_xml.contains("\"csv-table\" directive disabled."),
+        "{disabled_xml}"
+    );
+    assert!(
+        disabled_xml.contains("raw (and derived) roles disabled"),
+        "{disabled_xml}"
+    );
+
+    let confined = docutilsrs::ParserOptions {
+        file_insertion_enabled: true,
+        raw_enabled: true,
+        root_prefix: None,
+        source_root: Some(root.clone()),
+    };
+    let confined_src = ".. include:: child.rst\n\n.. literalinclude:: ../secret.txt\n\n.. raw:: html\n\n   <p>ok</p>\n";
+    let confined_tree = docutilsrs::parse_rst_with_security_options(
+        confined_src,
+        main_path.to_str().unwrap(),
+        TitlePromotion::Promote,
+        true,
+        false,
+        &confined,
+    );
+    let confined_xml = pseudo_xml(&confined_tree);
+    assert!(confined_xml.contains("Inside child."), "{confined_xml}");
+    assert!(!confined_xml.contains("TOP_SECRET_VALUE"), "{confined_xml}");
+    assert!(confined_xml.contains("escapes source root"), "{confined_xml}");
+    assert!(
+        confined_xml.contains("<raw format=\"html\""),
+        "{confined_xml}"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn sphinx_footnote_references_share_generated_ids_with_figures_and_sections() {
     let source = "\
 Repeated

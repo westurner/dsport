@@ -68,14 +68,58 @@ Add parsers and writers for Jupytext's light and percent formats:
 
 ### Phase 5: docutilsrs and sphinxdocrs integration
 
-- nbconvertrs is an implementation of `jupytext` and `jupyter nbconvert` built on `runtimed` in Rust.
+- `nbconvertrs` is an implementation of `jupytext` and `jupyter nbconvert` built on `runtimed` in Rust.
 
-- add feature flags to make nbconvertrs support in docutils and sphinxdocrs optional.
-- add support to docutilsrs and sphinxdocrs for .ipynb and all of the formats supported by nbconvertrs.
-  - add conf.py params and cli params as necessary to indicate whether to read the markdown in notebooks as myst markdown or txt
-    - find and reuse the nbconvertrs conf and cli params for this
+- Add feature flags to make `nbconvertrs` support in `docutilsrs` and `sphinxdocrs` optional.
+- Add support to `docutilsrs` and `sphinxdocrs` for `.ipynb` and all of the formats supported by `nbconvertrs`:
+  - Add `conf.py` params and CLI params as necessary to indicate whether to read the Markdown in notebooks as MyST Markdown or plain text (`txt`), finding and reusing the `nbconvertrs` config and CLI params where applicable.
+  - Keep `src/nbconvertrs` and `src/sustainablefactory/src/transform_md` aligned (or consolidate the workspace path dependency used by `sphinxdocrs` and `docindexrs`).
 
-- nbconvertrs: add support for all of the common options in rst-parser-options.md (just like myst_md_rs) for example for --source-root, --include-outside-srcroot-patterns
+#### Safe parser safety options in `nbconvertrs`
+
+Implement the full set of common options documented in
+`src/docutilsrs/docs/rst-parser-options.md` in `nbconvertrs` (matching
+`docutilsrs::ParserOptions` and `myst_md_rs::DoctreeOptions`), across the
+library API, CLI (`nbconvertrs` and `transform-md`), workflow manifest/`_toc.yml`
+loaders, and `sphinxdocrs` integration:
+
+1. **Shared option model (`ParserSafetyOptions` / `TransformOptions` / `ExportOptions`)**:
+   - Define `ParserSafetyOptions` (embedded in or dereferenced by `TransformOptions` and `ExportOptions`, with `Default` matching `docutilsrs::ParserOptions`):
+     - `file_insertion_enabled: bool` (default: `true`)
+     - `raw_enabled: bool` (default: `true`)
+     - `root_prefix: Option<PathBuf>` (default: `None`)
+     - `source_root: Option<PathBuf>` (default: `None`)
+     - `include_outside_srcroot_patterns: Vec<String>` (default: empty)
+   - Provide `with_parser_options` / `parser_options` and `From<&docutilsrs::ParserOptions>` / `From<docutilsrs::ParserOptions>` conversions (gated behind an optional `docutils` feature flag so standalone `nbconvertrs` and `docindexrs` builds remain lightweight).
+   - Keep `TransformOptions::default()` ergonomic for existing callers such as `docindexrs-native` and `docindexrs-cli`.
+
+2. **Per-option enforcement semantics**:
+   - `raw_enabled` (`--raw-enabled` / `--no-raw`):
+     - Controls parsing and exporting raw cells (`Cell::Raw`, `{raw-cell}`, `raw` fences, `<!-- #raw -->` regions, script `[raw]` cells), raw HTML/script MIME payloads (`text/html`, `application/javascript`, `text/javascript` in `extract_resources` and HTML/rich exporters), and verbatim raw pass-through in `notebook_to_rst`, `notebook_to_asciidoc`, `notebook_to_markdown`, and `notebook_to_html`.
+     - When `raw_enabled == false`, omit or reject raw cells/blocks and raw HTML/JS MIME bundles (returning `TransformError::Configuration` or emitting structured diagnostics per policy) so notebooks cannot inject `.. raw::` directives or unescaped HTML/script payloads into downstream `docutilsrs`, `myst-md-rs`, or `sphinxdocrs` outputs.
+   - `file_insertion_enabled` (`--file-insertion-enabled` / `--no-file-insertion`):
+     - Disables external file reading/inclusion during conversion, export, and workflow runs (such as external attachment/asset loading, custom template loading from disk, include/transclusion directives, and external workflow source/output path resolution).
+     - When `sphinxdocrs` or `docutilsrs` converts `.ipynb` via `nbconvertrs` into MyST/RST (`src/sphinxdocrs/src/environment.rs`), forward `file_insertion_enabled` along with the other safety options into `myst_md_rs::DoctreeOptions` / `docutilsrs::ParserOptions` so notebook cells cannot bypass downstream include restrictions.
+   - `root_prefix` (`--root-prefix <dir>`):
+     - Optional prefix prepended when an included or referenced asset path starts with `/`, mirroring `docutilsrs::ParserOptions::root_prefix` and `myst_md_rs::DoctreeOptions::root_prefix`.
+   - `source_root` (`--source-root <dir>`) and `include_outside_srcroot_patterns` (`--include-outside-srcroot-patterns <glob>`):
+     - Confine filesystem reads and referenced relative paths (external attachments/resources, include paths, template paths, `--indir` inputs, `--sync` pairs, `_toc.yml` `manifest` / `source` paths, and manifest `record.source` / `record.outputs` paths) inside `source_root` when `Some(dir)` is set, while permitting explicit glob exceptions relative to `source_root` (or absolute) such as `../README.md`.
+     - Share or match `docutilsrs::check_include_source_root` and `docutilsrs::glob_match` security invariants:
+       - Segment-by-segment glob matching where `*`, `**`, `?`, and `[...]` never match `..` (so `../**/*.md` cannot climb to `../../`).
+       - Canonicalize `source_root` and existing target paths before prefix or glob checks so symlinks inside `source_root` pointing outside cannot bypass `include_outside_srcroot_patterns`.
+       - Lexically normalize `.`/`..` for non-existent target paths before matching.
+
+3. **CLI and documentation parity**:
+   - Add the `rst-parser-options.md` flags to `Args` in `src/nbconvertrs/src/main.rs` (shared with `transform-md`):
+     - `--no-file-insertion` and `--file-insertion-enabled` (`--no-file-insertion` takes precedence, matching `docutilsrs::cli::CommonOptions::file_insertion_is_enabled`)
+     - `--no-raw` and `--raw-enabled` (`--no-raw` takes precedence, matching `docutilsrs::cli::CommonOptions::raw_is_enabled`)
+     - `--root-prefix <DIR>`
+     - `--source-root <DIR>`
+     - `--include-outside-srcroot-patterns <GLOB>` (repeatable and comma-delimited via `clap::ArgAction::Append` + `value_delimiter = ','`)
+   - Update `src/nbconvertrs/docs/nbconvertrs.md` to document/include the shared parser safety options from `rst-parser-options.md`.
+
+4. **`sphinxdocrs` `.ipynb` wiring**:
+   - Update `BuildEnvironment::parse_source_with_dependencies` (`src/sphinxdocrs/src/environment.rs`) so `.ipynb` conversion passes `TransformOptions` / `ExportOptions` built from `SphinxConfig` (`file_insertion_enabled`, `raw_enabled`, `root_prefix`, `source_root` respecting `sphinx_compat`, `include_outside_srcroot_patterns`) instead of calling `notebook_to_markdown(&notebook)` with no safety options.
 
 
 ### Phase 6 
@@ -106,7 +150,9 @@ The library should remain independent of filesystem indexing details:
 markdown_to_notebook(source, options) -> nbformat::v4::Notebook
 notebook_to_markdown(notebook) -> String
 notebook_to_json(notebook) -> String
+export_notebook_with_options(notebook, format, export_options) -> ExportResult
 transform_file(source, output_base, formats, options) -> outputs
+ParserSafetyOptions { file_insertion_enabled, raw_enabled, root_prefix, source_root, include_outside_srcroot_patterns }
 ```
 
 DocIndex owns file discovery and document creation. It passes in-memory source
@@ -124,6 +170,12 @@ aligned and makes tests independent of an installed Python environment.
 6. Corpus smoke tests over `src/sustainablefactory/data` with bounded output.
 7. Differential tests against Python Jupytext for supported fixtures before
    expanding the supported format matrix.
+8. Parser safety tests covering `--no-raw` / `--raw-enabled`,
+   `--no-file-insertion` / `--file-insertion-enabled`, `--root-prefix`,
+   `--source-root`, and `--include-outside-srcroot-patterns` (including `..`
+   traversal rejection, symlink canonicalization checks, comma-delimited and
+   repeatable CLI flags, and `sphinxdocrs` `.ipynb` -> `myst-md-rs` /
+   `docutilsrs` option forwarding).
 
 ## Non-goals
 

@@ -74,6 +74,8 @@ Add parsers and writers for Jupytext's light and percent formats:
 - Add support to `docutilsrs` and `sphinxdocrs` for `.ipynb` and all of the formats supported by `nbconvertrs`:
   - Add `conf.py` params and CLI params as necessary to indicate whether to read the Markdown in notebooks as MyST Markdown or plain text (`txt`), finding and reusing the `nbconvertrs` config and CLI params where applicable.
   - Keep `src/nbconvertrs` and `src/sustainablefactory/src/transform_md` aligned (or consolidate the workspace path dependency used by `sphinxdocrs` and `docindexrs`).
+- Create `src/docutilsrs/src/notebook_writer.rs`
+- Create `src/docutilsrs/src/notebook_parser.rs` from e.g. `parser.rs` and `runtimed` (in path `src/runtimed/`)
 
 #### Safe parser safety options in `nbconvertrs`
 

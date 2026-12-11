@@ -54,8 +54,9 @@ checks pass; the full Sphinx suite was not run. Nightly
 `cargo llvm-cov --branch -p nbconvertrs --all-targets` reports 53.36% total
 branch coverage (87.09% for `nbconvertrs/src/lib.rs`); the compatibility
 binary's duplicate source is not exercised. The original 100% full-crate
-branch-coverage requirement remains unmet; the root integration commit is
-pending and 100% must not be reported as achieved.
+branch-coverage requirement remains unmet; 100% must not be reported as
+achieved. Phase 6 is committed as `4b7f295` (canonical crate) and `4786389`
+(workspace integration).
 
 ## Jupytext compatibility phases
 

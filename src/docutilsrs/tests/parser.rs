@@ -1815,3 +1815,102 @@ fn anonymous_target_does_not_drop_trailing_siblings() {
         "sibling block after an anonymous target was dropped:\n{xml}"
     );
 }
+
+#[test]
+fn anonymous_target_joins_immediate_indented_uri_continuation() {
+    let src = "See `Guide`__.\n\n__ https://example.org/docs/\n   guide.html#section\n\n.. versionadded:: 1.0\n";
+    let html = html5(
+        &parse_rst(src),
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(
+        html.contains(r#"href="https://example.org/docs/guide.html#section""#),
+        "expected joined anonymous URI continuation in:\n{html}"
+    );
+}
+
+#[test]
+fn code_block_consumes_emphasize_lines_without_leaking_into_body() {
+    let src = ".. code-block:: python\n   :caption: conf.py\n   :emphasize-lines: 2\n   :lineno-start: 10\n\n   x = 1\n   y = 2\n";
+    let html = html5(
+        &parse_rst(src),
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(html.contains("conf.py"), "{html}");
+    assert!(!html.contains("emphasize-lines"), "{html}");
+    assert!(!html.contains("lineno-start"), "{html}");
+    assert!(html.contains(">x<") && html.contains(">1<"), "{html}");
+}
+
+#[test]
+fn describe_and_rst_no_index_suppress_ids_and_no_typesetting_emits_target_only() {
+    let src = "\
+.. describe:: PAPER
+
+   Paper size variable.
+
+.. rst:directive:: toctree
+   :no-index:
+
+   .. rst:directive:option:: caption: title
+      :no-index:
+
+.. py:decorator:: removename
+   :no-contents-entry:
+   :no-index-entry:
+   :no-typesetting:
+";
+    let html = html5(
+        &parse_rst_for_sphinx(src, "doc", TitlePromotion::Preserve, true),
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(
+        html.contains("<dl class=\"describe\"><dt>PAPER</dt>"),
+        "{html}"
+    );
+    assert!(!html.contains("id=\"paper\""), "{html}");
+    assert!(!html.contains("id=\"directive-toctree\""), "{html}");
+    assert!(
+        !html.contains("id=\"directive-option-toctree-caption\""),
+        "{html}"
+    );
+    assert!(html.contains(r#"<span id="removename"></span>"#), "{html}");
+    assert!(!html.contains(r#"<dt id="removename""#), "{html}");
+}
+
+#[test]
+fn comment_consumes_less_indented_continuation_lines_and_rst_option_merges_same_name_aliases() {
+    let src = "\
+.. NOTE: Multi-indent comment.
+         Second line.
+
+   * `CoffeeScript <https://example.org/coffee>`__
+
+.. rst:directive:: toctree
+
+   .. rst:directive:option:: numbered
+                              numbered: depth
+
+      Number sections.
+";
+    let html = html5(
+        &parse_rst_for_sphinx(src, "doc", TitlePromotion::Preserve, true),
+        &docutilsrs::cli::Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(!html.contains("CoffeeScript"), "{html}");
+    assert!(
+        !html.contains("https://example.org/coffee"),
+        "commented link leaked into HTML:\n{html}"
+    );
+    assert_eq!(
+        html.matches(r#"id="directive-option-toctree-numbered""#)
+            .count(),
+        1,
+        "expected a single numbered option id in:\n{html}"
+    );
+    assert!(html.contains(":numbered: depth"), "{html}");
+}

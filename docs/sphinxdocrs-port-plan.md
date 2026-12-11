@@ -163,27 +163,23 @@ a new coverage report yet.
 
 The separate `make otherdocs-sphinx-diff` semantic comparison covers the 131
 shared pages in `src/sphinx/doc` and retains strict 1.00 minimum overlap for
-visible text, link destinations, and heading/anchor IDs. The latest run reports
-131 shared pages, 99.86% visible-text overlap, 99.71% link overlap, and 99.60%
-heading/anchor overlap. The C and C++ domain pages each score 100.00% in all
-three categories; remaining whole-doc gaps are on other pages. Duplicate named
-external targets
-now consume generated IDs in source order, improving link overlap from 98.25%.
-Program-scoped `:option:` references now resolve aliases to their primary,
-case-preserving command-option anchors; `#cmdoption-sphinx-apidoc-F` is no
-longer a Python-only link destination.
-Nested `rst:directive:option` definitions and continuation aliases are now
-registered under their directive names; `:rst:dir:` references such as
-`doctest:no-trim-doctest-flags` resolve to the matching alias anchor.
-Explicit-title phrase references to named targets ending in `_` or `__` now
-resolve through local section anchors or external target URIs; both the
-`info-field-lists_` and `classarguments_` link gaps are closed.
-The generated-title alias on `usage/configuration.html` now matches: both
-Python and Rust emit `section#cpp-config` plus `span#id5`, and the mismatch no
-longer appears in the anchor-only report. Earlier verified builds advanced
-from 99.50% text, 95.73% links, and 93.26% anchors as case-preserving
-command-option IDs, cached intersphinx lookup, environment-variable IDs, C/C++
-domain resolution, and generated-anchor handling landed. The whole-document
+visible text, link destinations, and heading/anchor IDs. The latest isolated
+probe run reports 131 shared pages, **99.93% visible-text overlap**,
+**99.90% link overlap**, and **99.96% heading/anchor overlap** (up from 99.86%,
+99.71%, and 99.60%). Only two Rust-only anchors remain (`dt#sphinx.ext.apidoc`
+and `dt#sphinx.ext.autodoc`), with zero Python-only anchors. The C and C++
+domain pages each score 100.00% in all three categories; remaining whole-doc
+gaps are on other pages. The latest slice fixed anonymous target (`__ uri`)
+indented URI continuations, `.. describe::`/`.. object::` ID suppression,
+`:no-index:`/`no-typesetting` handling on `rst:directive`/`rst:role`/
+`rst:directive:option` and domain objects, same-name `rst:directive:option`
+alias merging (`:numbered:`/`numbered: depth`), `code-block` option parsing
+(`:emphasize-lines:`, `:lineno-start:`, etc.), multi-indent RST comments,
+idempotent `!`-disabled cross-references, `rst:directive:option` `:type:`
+signature rendering, `PyDomain` `:py:deco:` registration, and list/tuple/dict
+class-attribute values (`supported_image_types`) in `autodoc_runtime`. Earlier
+verified builds advanced from 99.50% text, 95.73% links, and 93.26% anchors.
+The whole-document
 gate remains active, not an accepted deviation; comparator thresholds and
 known-page exclusions must not be relaxed.
 
@@ -328,7 +324,7 @@ work.
 
 | workstream | current state | tests to port or extend | plan items |
 | --- | --- | --- | --- |
-| HTML semantic parity | Active: latest 131-page result is 99.86% visible text, 99.71% links, and 99.60% anchors. C and C++ pages now each score 100% in all three categories; remaining gaps are elsewhere | Comparator-driven regressions from `src/sphinx/doc` pages; C/C++ declarations from `test_domains/test_domain_cpp.py` and `test_domain_c.py`; retain `tests/otherdocs.rs` and the strict `tools/sphinx_html_diff.py` gate | H3f, H11.2 |
+| HTML semantic parity | Active: latest 131-page isolated probe is 99.93% visible text, 99.90% links, and 99.96% anchors (only `dt#sphinx.ext.apidoc` and `dt#sphinx.ext.autodoc` remain in anchors). C and C++ pages each score 100% in all three categories | Comparator-driven regressions from `src/sphinx/doc` pages; C/C++ declarations from `test_domains/test_domain_cpp.py` and `test_domain_c.py`; retain `tests/otherdocs.rs` and the strict `tools/sphinx_html_diff.py` gate | H3f, H11.2 |
 | Directive, role, and reference behavior | Partial: typed nodes, structural pending xrefs, in-place resolution, and cached inventory fallback exist; state-machine behavior, role families, and `missing-reference` event parity remain | `test_directive_code.py`, `test_directive_other.py`, `test_directive_productionlist.py`, `test_roles.py`, `test_domains/test_domain_{std,py,c,cpp}.py`, and `test_ext_intersphinx.py`; add native directive and event regressions | H5a-H5c |
 | Builders | Texinfo body/menu/xref parity is open; EPUB retains narrowly scoped packaging deviations; platform-help metadata writers are a new native candidate | `test_build_texinfo.py`, still-unsupported `test_build_epub.py` cases, `test_build_changes.py`, and new pinned differential/golden fixtures for QtHelp, Devhelp, HTMLHelp, and Apple Help | H7d, H7f, H11.2 |
 | Parallel read/write | Deferred; `-j` remains sequential and no deterministic parallel contract is implemented | `test_build_html.py::test_html_parallel`, `test_application.py::test_add_is_parallel_allowed`, read/write parallel-safety fixtures, plus native `-j 1` versus `-j N` output/warning-order tests | H8d |
@@ -3631,9 +3627,10 @@ must remain green throughout.
 - **H10:** native-first highlighting and lexer breadth are implemented.
   Sphinx lexer-error logging, relaxed retry, `raiseonerror`, and
   location-rich diagnostics remain.
-- **H11:** the latest strict documentation comparison remains below threshold
-  at 99.86% text, 99.71% links, and 99.60% anchors. C and C++ domain pages
-  individually meet all three thresholds; remaining gaps are on other pages.
+- **H11:** the latest strict documentation probe comparison remains below
+  threshold at 99.93% text, 99.90% links, and 99.96% anchors (only
+  `dt#sphinx.ext.apidoc` and `dt#sphinx.ext.autodoc` remain as Rust-only
+  anchors; C and C++ domain pages individually meet all three thresholds).
   The external-document matrix last passed 11 of 15 cases and still needs a
   fresh run. H11 is not complete.
 - **H13:** H13.1-H13.4 are implemented; H13.5 fixture and diagnostic parity

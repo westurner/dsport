@@ -47,6 +47,8 @@ pub const PLAIN_TYPES: &[&str] = &[
     "method",
     "classmethod",
     "staticmethod",
+    "decorator",
+    "decoratormethod",
     "attribute",
     "property",
     "data",
@@ -63,6 +65,8 @@ pub const ALL_TYPES: &[&str] = &[
     "method",
     "classmethod",
     "staticmethod",
+    "decorator",
+    "decoratormethod",
     "attribute",
     "property",
     "data",
@@ -77,6 +81,7 @@ fn reftype_objtypes(reftype: &str) -> &'static [&'static str] {
         "meth" => &["method", "classmethod", "staticmethod"],
         "classmethod" => &["classmethod"],
         "staticmethod" => &["staticmethod"],
+        "deco" => &["decorator", "decoratormethod", "function"],
         "attr" => &["attribute", "property"],
         "data" => &["data"],
         "exc" => &["exception"],
@@ -87,6 +92,8 @@ fn reftype_objtypes(reftype: &str) -> &'static [&'static str] {
             "method",
             "classmethod",
             "staticmethod",
+            "decorator",
+            "decoratormethod",
             "attribute",
             "property",
             "data",
@@ -103,9 +110,8 @@ fn reftype_objtypes(reftype: &str) -> &'static [&'static str] {
 pub fn py_signature_of(objtype: &str, args: &str) -> (String, String) {
     match objtype {
         "class" | "exception" => super::py_sig::parse_class_signature(args),
-        "function" | "method" | "classmethod" | "staticmethod" => {
-            super::py_sig::parse_function_signature(args)
-        }
+        "function" | "method" | "classmethod" | "staticmethod" | "decorator"
+        | "decoratormethod" => super::py_sig::parse_function_signature(args),
         "attribute" | "data" | "property" => (
             args.split_once('=')
                 .map(|(name, _)| name.trim())
@@ -407,6 +413,18 @@ mod tests {
             .unwrap();
         assert_eq!(target.docname, "api");
         assert_eq!(target.anchor, "py-function-greet");
+    }
+
+    #[test]
+    fn note_source_and_resolve_decorator_xref() {
+        let env = make_env();
+        let mut domain = PyDomain::new();
+        domain.note_source("python", ".. py:decorator:: removename\n");
+        let target = domain
+            .resolve_xref(&env, "python", "deco", "removename")
+            .unwrap();
+        assert_eq!(target.docname, "python");
+        assert_eq!(target.anchor, "removename");
     }
 
     #[test]

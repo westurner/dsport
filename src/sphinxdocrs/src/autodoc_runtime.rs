@@ -629,21 +629,65 @@ pub fn attribute_value(
                 Err(error) => return Err(error),
             };
 
-            if value.is_none() {
-                return Ok(Some("None".to_string()));
-            }
-            if let Ok(value) = value.extract::<bool>() {
-                return Ok(Some(if value { "True" } else { "False" }.to_string()));
-            }
-            if let Ok(value) = value.extract::<i64>() {
-                return Ok(Some(value.to_string()));
-            }
-            if value.is_instance_of::<pyo3::types::PyString>() {
-                return Ok(Some(value.repr()?.extract::<String>()?));
-            }
-            Ok(None)
+            Ok(format_simple_attribute_value(&value)?)
         })
     })
+}
+
+fn format_simple_attribute_value(value: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+    if value.is_none() {
+        return Ok(Some("None".to_string()));
+    }
+    if let Ok(boolean) = value.extract::<bool>() {
+        return Ok(Some(if boolean { "True" } else { "False" }.to_string()));
+    }
+    if let Ok(integer) = value.extract::<i64>() {
+        return Ok(Some(integer.to_string()));
+    }
+    if value.is_instance_of::<pyo3::types::PyFloat>() {
+        return Ok(Some(value.repr()?.extract::<String>()?));
+    }
+    if value.is_instance_of::<pyo3::types::PyString>() {
+        return Ok(Some(value.repr()?.extract::<String>()?));
+    }
+    if let Ok(list) = value.cast::<pyo3::types::PyList>() {
+        let mut items = Vec::with_capacity(list.len());
+        for item in list.iter() {
+            let Some(formatted) = format_simple_attribute_value(&item)? else {
+                return Ok(None);
+            };
+            items.push(formatted);
+        }
+        return Ok(Some(format!("[{}]", items.join(", "))));
+    }
+    if let Ok(tuple) = value.cast::<pyo3::types::PyTuple>() {
+        let mut items = Vec::with_capacity(tuple.len());
+        for item in tuple.iter() {
+            let Some(formatted) = format_simple_attribute_value(&item)? else {
+                return Ok(None);
+            };
+            items.push(formatted);
+        }
+        return Ok(Some(if items.len() == 1 {
+            format!("({},)", items[0])
+        } else {
+            format!("({})", items.join(", "))
+        }));
+    }
+    if let Ok(dict) = value.cast::<pyo3::types::PyDict>() {
+        let mut entries = Vec::with_capacity(dict.len());
+        for (key, val) in dict.iter() {
+            let (Some(k), Some(v)) = (
+                format_simple_attribute_value(&key)?,
+                format_simple_attribute_value(&val)?,
+            ) else {
+                return Ok(None);
+            };
+            entries.push(format!("{k}: {v}"));
+        }
+        return Ok(Some(format!("{{{}}}", entries.join(", "))));
+    }
+    Ok(None)
 }
 
 fn is_property(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<bool> {
@@ -779,6 +823,22 @@ mod tests {
         assert_eq!(required.as_deref(), Some("0"));
         assert_eq!(whitespace.as_deref(), Some("False"));
         assert_eq!(option_spec.as_deref(), Some("None"));
+    }
+
+    #[test]
+    fn extracts_list_of_strings_class_attribute_value() {
+        let supported = attribute_value(
+            "sphinx.builders.html",
+            "StandaloneHTMLBuilder",
+            "supported_image_types",
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(
+            supported.as_deref(),
+            Some("['image/svg+xml', 'image/png', 'image/gif', 'image/jpeg']")
+        );
     }
 
     #[test]

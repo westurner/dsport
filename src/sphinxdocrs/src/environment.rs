@@ -5066,6 +5066,12 @@ impl BuildEnvironment {
                         for child in old_children {
                             tree.detach(child);
                         }
+                        tree.set_kind(
+                            id,
+                            NodeKind::Inline {
+                                classes: format!("extlink-{name} docutils literal notranslate"),
+                            },
+                        );
                         tree.append(id, NodeKind::Text(rest.to_string()));
                         continue;
                     }
@@ -5217,13 +5223,28 @@ impl BuildEnvironment {
             let content = flatten_text(tree, id);
             // A leading `!` disables cross-reference resolution entirely
             // (mirrors `sphinx.roles.XRefRole.__call__`'s `disabled` flag):
-            // the role still renders, but as plain text with the bang
-            // stripped and no `pending_xref`/link ever created.
-            if let Some(rest) = content.strip_prefix('!') {
+            // the role still renders as plain text with the bang stripped and
+            // no `pending_xref`/link ever created. Updating `NodeKind` keeps
+            // subsequent `resolve_xref_nodes` passes idempotent.
+            if let Some(rest) = content
+                .strip_prefix('!')
+                .or_else(|| raw_target.strip_prefix('!'))
+            {
                 let old_children: Vec<NodeId> = tree.node(id).children.clone();
                 for child in old_children {
                     tree.detach(child);
                 }
+                let disabled_classes = if domain.is_empty() {
+                    format!("std std-{reftype} docutils literal notranslate")
+                } else {
+                    format!("{domain} {domain}-{reftype} docutils literal notranslate")
+                };
+                tree.set_kind(
+                    id,
+                    NodeKind::Inline {
+                        classes: disabled_classes,
+                    },
+                );
                 tree.append(id, NodeKind::Text(rest.to_string()));
                 continue;
             }
@@ -11817,16 +11838,21 @@ fn apply_rst_directive_option_type(tree: &mut Doctree) {
                 };
                 if !matches!(tree.node(name).kind, NodeKind::FieldName)
                     || text_content(tree, name).trim() != "type"
-                    || text_content(tree, body).trim() != "no value"
                 {
                     continue;
                 }
+                let type_text = text_content(tree, body);
+                let type_text = type_text.trim();
+                if type_text.is_empty() {
+                    continue;
+                }
 
+                let suffix = format!(" ({type_text})");
                 if let NodeKind::ObjectDescription { sig_text, .. } =
                     &mut tree.node_mut(option).kind
-                    && !sig_text.ends_with(" (no value)")
+                    && !sig_text.ends_with(&suffix)
                 {
-                    sig_text.push_str(" (no value)");
+                    sig_text.push_str(&suffix);
                 }
                 tree.detach(field);
             }
@@ -12754,6 +12780,28 @@ mod tests {
             html.contains(":single-line-parameter-list: (no value)"),
             "{html}"
         );
+        assert!(!html.contains("<dt>type</dt>"), "{html}");
+    }
+
+    #[test]
+    fn rst_directive_option_any_type_is_rendered_in_its_signature() {
+        let env = make_env();
+        let source = "\
+.. rst:directive:: confval
+
+   .. rst:directive:option:: type
+      :type: text
+
+      Describes the type.
+";
+        let tree = env.parse_source("options", source).unwrap();
+        let html = docutilsrs::html5_writer::html5(
+            &tree,
+            &docutilsrs::cli::Html5Options::default(),
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+
+        assert!(html.contains(":type: (text)"), "{html}");
         assert!(!html.contains("<dt>type</dt>"), "{html}");
     }
 
@@ -15301,6 +15349,54 @@ chapters:
             tree.node(unknown_rst).kind,
             NodeKind::Inline { .. }
         ));
+    }
+
+    #[test]
+    fn resolve_xref_nodes_keeps_bang_disabled_roles_disabled_across_repeated_passes() {
+        let mut env = make_env();
+        env.std_domain
+            .note_object("confval", "html_sidebars", "config", "confval-html_sidebars");
+        env.py_domain
+            .note_object("data", "root_doc", "templating", "root_doc", "");
+
+        let mut tree = Doctree::new_document("index");
+        let root = tree.root();
+        let confval = tree.append(
+            root,
+            NodeKind::Inline {
+                classes: "confval".into(),
+            },
+        );
+        tree.append(confval, NodeKind::Text("!html_sidebars".into()));
+        let py_data = tree.append(
+            root,
+            NodeKind::PendingXref {
+                reftype: "data".into(),
+                reftarget: "!root_doc".into(),
+                refdoc: "index".into(),
+                refdomain: "py".into(),
+                refprogram: None,
+                refexplicit: false,
+                warn_missing: true,
+            },
+        );
+        tree.append(py_data, NodeKind::Text("!root_doc".into()));
+
+        env.resolve_xref_nodes(&mut tree, "index");
+        env.resolve_xref_nodes(&mut tree, "index");
+
+        assert!(matches!(tree.node(confval).kind, NodeKind::Inline { .. }));
+        assert!(matches!(tree.node(py_data).kind, NodeKind::Inline { .. }));
+        let html = docutilsrs::html5_writer::html5(
+            &tree,
+            &docutilsrs::cli::Html5Options::default(),
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+        assert!(!html.contains("<a "), "{html}");
+        assert!(!html.contains("!html_sidebars"), "{html}");
+        assert!(!html.contains("!root_doc"), "{html}");
+        assert!(html.contains("html_sidebars"), "{html}");
+        assert!(html.contains("root_doc"), "{html}");
     }
 
     #[test]

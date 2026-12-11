@@ -1905,29 +1905,25 @@ fn parse_explicit(
     // Anonymous-target shorthand: a line beginning with `__ ` is treated as
     // `.. __ ...`.
     let rest = if let Some(r) = after.strip_prefix("__ ") {
-        // Re-add the leading `__` since parse_target_inline expects it.
-        // Use a leaked-ish approach: just build it here.
-        let owned = format!("__ {r}");
-        if let Some((name, refuri, anonymous)) = parse_target_inline(&owned) {
-            *i_ref = i + 1;
-            return Some(Block::Target {
-                name,
-                refuri,
-                anonymous,
-                explicit_id: None,
-            });
-        }
-        // If parse_target_inline failed, fall through to comment.
-        owned
+        format!("__ {r}")
     } else {
         after.strip_prefix(".. ").unwrap_or("").to_string()
     };
     let rest = rest.as_str();
 
-    // Hyperlink target: `.. _name: refuri` or a URI on indented lines.
+    // Hyperlink target: `.. _name: refuri`, `__ refuri`, or indented continuation lines.
     if let Some((name, mut refuri, anonymous)) = parse_target_inline(rest) {
         *i_ref = i + 1;
-        if !anonymous {
+        if anonymous {
+            while *i_ref < lines.len() {
+                let line = lines[*i_ref];
+                if line.trim().is_empty() || leading_spaces(line).unwrap_or(0) <= base_indent {
+                    break;
+                }
+                refuri.push_str(line.trim());
+                *i_ref += 1;
+            }
+        } else {
             let continuation = consume_indented_text(lines, i_ref, base_indent);
             refuri.push_str(
                 &continuation
@@ -2037,9 +2033,10 @@ fn parse_explicit(
         text_lines.push(rest.to_string());
     }
     *i_ref = i + 1;
-    let inner = consume_indented_text(lines, i_ref, base_indent);
+    let inner = consume_indented_lines(lines, i_ref, base_indent + 1);
     for ln in inner {
-        text_lines.push(ln);
+        let stripped = ln.get(base_indent + 1..).unwrap_or(ln.as_str());
+        text_lines.push(stripped.to_string());
     }
     Some(Block::Comment(text_lines.join("\n")))
 }
@@ -2146,18 +2143,31 @@ fn parse_domain_object_sig(sig: &str) -> (String, String) {
     (sig.to_string(), String::new())
 }
 
+struct ObjectBody {
+    children: Vec<Block>,
+    no_index: bool,
+    no_contents_entry: bool,
+    no_typesetting: bool,
+}
+
 fn parse_object_body(
     lines: &[&str],
     i_ref: &mut usize,
     base_indent: usize,
     opts: BlockParseOpts<'_>,
-) -> (Vec<Block>, bool, bool) {
+) -> ObjectBody {
     let Some(indent) = peek_inner_indent(lines, *i_ref, base_indent) else {
-        return (Vec::new(), false, false);
+        return ObjectBody {
+            children: Vec::new(),
+            no_index: false,
+            no_contents_entry: false,
+            no_typesetting: false,
+        };
     };
     let inner = consume_indented_lines(lines, i_ref, indent);
     let mut no_index = false;
     let mut no_contents_entry = false;
+    let mut no_typesetting = false;
     let mut in_options = true;
     let mut saw_option = false;
     let mut body = Vec::with_capacity(inner.len());
@@ -2172,11 +2182,16 @@ fn parse_object_body(
             if let Some((name, _)) = field_marker(trimmed) {
                 if matches!(
                     name.as_str(),
-                    "no-index" | "noindex" | "no-index-entry" | "no-contents-entry"
+                    "no-index"
+                        | "noindex"
+                        | "no-index-entry"
+                        | "no-contents-entry"
+                        | "no-typesetting"
                 ) {
                     saw_option = true;
                     no_index |= matches!(name.as_str(), "no-index" | "noindex");
                     no_contents_entry |= name == "no-contents-entry";
+                    no_typesetting |= name == "no-typesetting";
                 } else {
                     in_options = false;
                     body.push(line);
@@ -2190,11 +2205,12 @@ fn parse_object_body(
         }
     }
     let refs: Vec<&str> = body.iter().map(String::as_str).collect();
-    (
-        parse_blocks_with_opts(&refs, indent, 0, opts),
+    ObjectBody {
+        children: parse_blocks_with_opts(&refs, indent, 0, opts),
         no_index,
         no_contents_entry,
-    )
+        no_typesetting,
+    }
 }
 
 fn collect_signature_aliases(
@@ -2600,42 +2616,69 @@ fn parse_directive(
             } else {
                 Vec::new()
             };
-            let (children, no_index, no_contents_entry) =
-                parse_object_body(lines, i_ref, base_indent, opts);
-            Block::ObjectDescription {
-                classes,
-                ids: if no_index { String::new() } else { ids },
-                no_contents_entry,
-                sig_text,
-                aliases,
-                children,
+            let body = parse_object_body(lines, i_ref, base_indent, opts);
+            if body.no_typesetting {
+                if !body.no_index && !ids.is_empty() {
+                    Block::Target {
+                        name: String::new(),
+                        refuri: String::new(),
+                        anonymous: false,
+                        explicit_id: Some(ids),
+                    }
+                } else {
+                    Block::Comment(String::new())
+                }
+            } else {
+                Block::ObjectDescription {
+                    classes,
+                    ids: if body.no_index { String::new() } else { ids },
+                    no_contents_entry: body.no_contents_entry,
+                    sig_text,
+                    aliases,
+                    children: body.children,
+                }
             }
         }
         "attribute" | "autoattribute" | "autoclass" | "autodata" | "autoexception" 
         | "autofunction" | "automethod" | "autosummary" => {
             let title = args.trim().to_string();
             *i_ref += 1;
-            let (children, _, no_contents_entry) =
-                parse_object_body(lines, i_ref, base_indent, opts);
+            let body = parse_object_body(lines, i_ref, base_indent, opts);
             let qualified_attribute = name == "autoattribute" && title.contains('.');
             let qualified_autoclass = name == "autoclass" && title.contains('.');
-            Block::ObjectDescription {
-                classes: format!("autodoc {}", name),
-                ids: if qualified_attribute || qualified_autoclass {
-                    title.clone()
+            let ids = if body.no_index {
+                String::new()
+            } else if qualified_attribute || qualified_autoclass {
+                title.clone()
+            } else {
+                normalize_id(&title)
+            };
+            if body.no_typesetting {
+                if !ids.is_empty() {
+                    Block::Target {
+                        name: String::new(),
+                        refuri: String::new(),
+                        anonymous: false,
+                        explicit_id: Some(ids),
+                    }
                 } else {
-                    normalize_id(&title)
-                },
-                no_contents_entry,
-                sig_text: if qualified_attribute {
-                    title.rsplit('.').next().unwrap_or(&title).to_string()
-                } else if qualified_autoclass {
-                    format!("class {title}")
-                } else {
-                    format!("py:{name} {title}")
-                },
-                aliases: Vec::new(),
-                children,
+                    Block::Comment(String::new())
+                }
+            } else {
+                Block::ObjectDescription {
+                    classes: format!("autodoc {}", name),
+                    ids,
+                    no_contents_entry: body.no_contents_entry,
+                    sig_text: if qualified_attribute {
+                        title.rsplit('.').next().unwrap_or(&title).to_string()
+                    } else if qualified_autoclass {
+                        format!("class {title}")
+                    } else {
+                        format!("py:{name} {title}")
+                    },
+                    aliases: Vec::new(),
+                    children: body.children,
+                }
             }
         }
         "class" | "cssclass" | "rst-class" => {
@@ -2681,7 +2724,9 @@ fn parse_directive(
                     if let Some((key, value)) = field_marker(stripped) {
                         match key.as_str() {
                             "caption" => caption = Some(value.trim().to_string()),
-                            "linenos" => line_numbers = true,
+                            "linenos" | "number-lines" => line_numbers = true,
+                            "emphasize-lines" | "lineno-start" | "dedent" | "force"
+                            | "name" | "class" => {}
                             _ => break,
                         }
                         j += 1;
@@ -2873,19 +2918,18 @@ fn parse_directive(
         "describe" | "object" => {
             let title = args.trim().to_string();
             *i_ref += 1;
-            let mut children = Vec::new();
-            if let Some(ci) = peek_inner_indent(lines, *i_ref, base_indent) {
-                let inner = consume_indented_lines(lines, i_ref, ci);
-                let refs: Vec<&str> = inner.iter().map(|s| s.as_str()).collect();
-                children = parse_blocks_with_opts(&refs, ci, 0, opts);
-            }
-            Block::ObjectDescription {
-                classes: name.clone(),
-                ids: normalize_id(&title),
-                no_contents_entry: false,
-                sig_text: title,
-                aliases: Vec::new(),
-                children,
+            let body = parse_object_body(lines, i_ref, base_indent, opts);
+            if body.no_typesetting {
+                Block::Comment(String::new())
+            } else {
+                Block::ObjectDescription {
+                    classes: name.clone(),
+                    ids: String::new(),
+                    no_contents_entry: body.no_contents_entry,
+                    sig_text: title,
+                    aliases: Vec::new(),
+                    children: body.children,
+                }
             }
         }
         "epigraph" => {
@@ -3548,15 +3592,28 @@ fn parse_directive(
                 next += 1;
             }
             *i_ref = next;
-            let (children, _, no_contents_entry) =
-                parse_object_body(lines, i_ref, base_indent, opts);
-            Block::ObjectDescription {
-                classes,
-                ids,
-                no_contents_entry,
-                sig_text,
-                aliases,
-                children,
+            let body = parse_object_body(lines, i_ref, base_indent, opts);
+            let ids = if body.no_index { String::new() } else { ids };
+            if body.no_typesetting {
+                if !ids.is_empty() {
+                    Block::Target {
+                        name: String::new(),
+                        refuri: String::new(),
+                        anonymous: false,
+                        explicit_id: Some(ids),
+                    }
+                } else {
+                    Block::Comment(String::new())
+                }
+            } else {
+                Block::ObjectDescription {
+                    classes,
+                    ids,
+                    no_contents_entry: body.no_contents_entry,
+                    sig_text,
+                    aliases,
+                    children: body.children,
+                }
             }
         }
         "rst:directive:option" => {
@@ -3596,15 +3653,28 @@ fn parse_directive(
             };
             *i_ref += 1;
             let aliases = collect_signature_aliases(lines, i_ref, base_indent, &name);
-            let (children, _, no_contents_entry) =
-                parse_object_body(lines, i_ref, base_indent, opts);
-            Block::ObjectDescription {
-                classes: "rst directive:option".to_string(),
-                ids,
-                no_contents_entry,
-                sig_text,
-                aliases,
-                children,
+            let body = parse_object_body(lines, i_ref, base_indent, opts);
+            let ids = if body.no_index { String::new() } else { ids };
+            if body.no_typesetting {
+                if !ids.is_empty() {
+                    Block::Target {
+                        name: String::new(),
+                        refuri: String::new(),
+                        anonymous: false,
+                        explicit_id: Some(ids),
+                    }
+                } else {
+                    Block::Comment(String::new())
+                }
+            } else {
+                Block::ObjectDescription {
+                    classes: "rst directive:option".to_string(),
+                    ids,
+                    no_contents_entry: body.no_contents_entry,
+                    sig_text,
+                    aliases,
+                    children: body.children,
+                }
             }
         }
         "rubric" => {
@@ -4843,6 +4913,34 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                                 rendered_sig_text.push_str(&format!(".. {alias_name}::"));
                             } else {
                                 rendered_sig_text.push_str(&format!(".. {alias_name}:: {args}"));
+                            }
+                        } else {
+                            peer_aliases.push(alias);
+                        }
+                    }
+                } else if classes == "rst directive:option" {
+                    let primary_name = sig_text
+                        .strip_prefix(':')
+                        .and_then(|signature| signature.split(':').next())
+                        .unwrap_or(&sig_text)
+                        .trim();
+                    for alias in aliases {
+                        let (name, description) = alias.split_once(':').map_or(
+                            (alias.as_str(), ""),
+                            |(name, description)| {
+                                if description.chars().next().is_some_and(char::is_whitespace) {
+                                    (name.trim(), description.trim())
+                                } else {
+                                    (alias.as_str(), "")
+                                }
+                            },
+                        );
+                        if name == primary_name {
+                            rendered_sig_text.push('\n');
+                            if description.is_empty() {
+                                rendered_sig_text.push_str(&format!(":{name}:"));
+                            } else {
+                                rendered_sig_text.push_str(&format!(":{name}: {description}"));
                             }
                         } else {
                             peer_aliases.push(alias);

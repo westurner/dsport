@@ -448,9 +448,9 @@ impl PyBuilderFacade {
     fn target_uri(&self, docname: &str) -> String {
         match self.name.as_str() {
             "dirhtml" => format!("{}/", docname.trim_end_matches('/')),
-            "singlehtml" => format!("#document-{docname}"),
             "latex" => format!("{docname}.tex"),
             "man" => format!("{docname}.1"),
+            "singlehtml" => format!("#document-{docname}"),
             "text" => format!("{docname}.txt"),
             _ => format!("{docname}.html"),
         }

@@ -275,6 +275,25 @@ impl PyEnvironmentFacade {
             "srcdir" => path_to_py(py, &self.env.borrow().srcdir),
             "doctreedir" => path_to_py(py, &self.env.borrow().doctreedir),
             "config" => Ok(Py::new(py, PyConfigFacade::new(self.config.clone()))?.into_any()),
+            "domaindata" => {
+                if let Some(value) = self.attributes.borrow().get(name) {
+                    return Ok(value.clone_ref(py));
+                }
+                let initial_data = self.env.borrow().domaindata.clone();
+                let data = PyDict::new(py);
+                for (domain, entries) in initial_data {
+                    let domain_data = PyDict::new(py);
+                    for (key, value) in entries {
+                        domain_data.set_item(key, value)?;
+                    }
+                    data.set_item(domain, domain_data)?;
+                }
+                let data = data.into_any().unbind();
+                self.attributes
+                    .borrow_mut()
+                    .insert(name.to_owned(), data.clone_ref(py));
+                Ok(data)
+            }
             _ => self
                 .attributes
                 .borrow()
@@ -421,11 +440,66 @@ pub struct PyBuilderFacade {
     name: String,
 }
 
+impl PyBuilderFacade {
+    pub(crate) fn new(name: String) -> Self {
+        Self { name }
+    }
+
+    fn target_uri(&self, docname: &str) -> String {
+        match self.name.as_str() {
+            "dirhtml" => format!("{}/", docname.trim_end_matches('/')),
+            "singlehtml" => format!("#document-{docname}"),
+            "latex" => format!("{docname}.tex"),
+            "man" => format!("{docname}.1"),
+            "text" => format!("{docname}.txt"),
+            _ => format!("{docname}.html"),
+        }
+    }
+}
+
 #[pymethods]
 impl PyBuilderFacade {
     #[getter]
     fn name(&self) -> String {
         self.name.clone()
+    }
+
+    #[getter]
+    fn format(&self) -> String {
+        if matches!(self.name.as_str(), "html" | "dirhtml" | "singlehtml") {
+            "html".into()
+        } else {
+            self.name.clone()
+        }
+    }
+
+    fn get_target_uri(&self, docname: &str) -> String {
+        self.target_uri(docname)
+    }
+
+    #[pyo3(signature = (fromdocname, todocname, _typ=None))]
+    fn get_relative_uri(
+        &self,
+        py: Python<'_>,
+        fromdocname: &str,
+        todocname: &str,
+        _typ: Option<&str>,
+    ) -> PyResult<String> {
+        let target = self.target_uri(todocname);
+        if self.name == "singlehtml" {
+            return Ok(target);
+        }
+        let source = self.target_uri(fromdocname);
+        let posixpath = py.import("posixpath")?;
+        let source_dir = posixpath.call_method1("dirname", (source,))?;
+        let relative = posixpath
+            .call_method1("relpath", (target, source_dir))?
+            .extract::<String>()?;
+        if self.name == "dirhtml" && self.target_uri(todocname).ends_with('/') {
+            Ok(format!("{}/", relative.trim_end_matches('/')))
+        } else {
+            Ok(relative)
+        }
     }
 }
 
@@ -465,39 +539,50 @@ impl PyAppFacade {
             let python_listeners_for_call = python_listeners_for_call.clone();
             let assets_for_call = assets_for_call.clone();
             let registry_for_call = registry_for_call.clone();
-            Python::attach(|py| -> PyResult<()> {
-                let facade = Py::new(
-                    py,
-                    PyAppFacade::new(
-                        events_for_call,
-                        config_for_call,
-                        builder_name_for_call,
-                        outdir_for_call,
-                        env_for_call,
-                        env_attributes_for_call,
-                        python_listeners_for_call,
-                        assets_for_call,
-                        registry_for_call,
-                    ),
-                )?;
-                let mut call_args: Vec<Py<PyAny>> = Vec::with_capacity(args.len() + 1);
-                let mut page_contexts = Vec::new();
-                call_args.push(facade.into_any());
-                for a in args {
-                    let converted = event_arg_to_py(py, a)?;
-                    if let EventArg::HtmlPageContext { context, .. } = a {
-                        page_contexts.push((context.clone(), converted[2].clone_ref(py)));
+            Python::attach(|py| -> Result<(), EventError> {
+                let result = (|| -> PyResult<()> {
+                    let facade = Py::new(
+                        py,
+                        PyAppFacade::new(
+                            events_for_call,
+                            config_for_call,
+                            builder_name_for_call,
+                            outdir_for_call,
+                            env_for_call,
+                            env_attributes_for_call,
+                            python_listeners_for_call,
+                            assets_for_call,
+                            registry_for_call,
+                        ),
+                    )?;
+                    let mut call_args: Vec<Py<PyAny>> = Vec::with_capacity(args.len() + 1);
+                    let mut page_contexts = Vec::new();
+                    call_args.push(facade.into_any());
+                    for a in args {
+                        let converted = event_arg_to_py(py, a)?;
+                        if let EventArg::HtmlPageContext { context, .. } = a {
+                            page_contexts.push((context.clone(), converted[2].clone_ref(py)));
+                        }
+                        call_args.extend(converted);
                     }
-                    call_args.extend(converted);
-                }
-                let tuple = PyTuple::new(py, &call_args)?;
-                callback_for_event.bind(py).call1(tuple)?;
-                for (native_context, python_context) in page_contexts {
-                    sync_html_context_from_py(py, &native_context, python_context.bind(py))?;
-                }
-                Ok(())
+                    let tuple = PyTuple::new(py, &call_args)?;
+                    callback_for_event.bind(py).call1(tuple)?;
+                    for (native_context, python_context) in page_contexts {
+                        sync_html_context_from_py(py, &native_context, python_context.bind(py))?;
+                    }
+                    Ok(())
+                })();
+                result.map_err(|error| {
+                    let message = error.to_string();
+                    let clear_traceback = error.value(py).setattr("__traceback__", py.None());
+                    match clear_traceback {
+                        Ok(()) => EventError(message),
+                        Err(clear_error) => EventError(format!(
+                            "{message}; failed to clear Python traceback: {clear_error}"
+                        )),
+                    }
+                })
             })
-            .map_err(|error| EventError(error.to_string()))
         });
         self.python_listeners
             .borrow_mut()
@@ -826,6 +911,7 @@ impl PyAppFacade {
                 instance,
                 self.config.clone(),
                 self.env_attributes.clone(),
+                self.builder_name.clone(),
                 directive_names,
                 role_names,
             ),
@@ -1119,6 +1205,47 @@ mod tests {
         Rc::new(RefCell::new(crate::environment::BuildEnvironment::new(
             config, project, srcdir, doctreedir,
         )))
+    }
+
+    #[test]
+    fn builder_facade_maps_targets_and_relative_uris() {
+        let cases = [
+            ("html", "guide/page.html", "html"),
+            ("dirhtml", "guide/page/", "html"),
+            ("singlehtml", "#document-guide/page", "html"),
+            ("latex", "guide/page.tex", "latex"),
+            ("man", "guide/page.1", "man"),
+            ("text", "guide/page.txt", "text"),
+            ("custom", "guide/page.html", "custom"),
+        ];
+        for (name, target, format) in cases {
+            let builder = PyBuilderFacade::new(name.into());
+            assert_eq!(builder.target_uri("guide/page"), target);
+            Python::attach(|py| {
+                let builder = Py::new(py, builder.clone()).unwrap();
+                assert_eq!(
+                    builder
+                        .bind(py)
+                        .getattr("format")
+                        .unwrap()
+                        .extract::<String>()
+                        .unwrap(),
+                    format
+                );
+                let relative = builder
+                    .bind(py)
+                    .call_method1("get_relative_uri", ("guide/start", "guide/page"))
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap();
+                let expected_relative = match name {
+                    "singlehtml" => target,
+                    "dirhtml" => "../page/",
+                    _ => target.strip_prefix("guide/").unwrap(),
+                };
+                assert_eq!(relative, expected_relative);
+            });
+        }
     }
 
     #[test]

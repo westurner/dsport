@@ -19,9 +19,10 @@
 //! it must import theme packages and parse `theme.conf` / `theme.toml`; the
 //! actual file copying and template rendering happen in Rust.
 //!
-//! All PyO3 work is best-effort: if Sphinx/theme packages are unavailable the
-//! functions return `Ok(())` without copying, so a pure-Rust build still
-//! succeeds (only the theme assets are absent).
+//! Theme asset copying is best-effort: if Sphinx/theme packages are
+//! unavailable, a pure-Rust build still succeeds with only theme assets absent.
+//! Explicit theme discovery reports metadata errors instead of returning an
+//! empty-looking result.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -51,7 +52,7 @@ pub fn list_available_themes(
     config: Option<&SphinxConfig>,
     registered: &[(String, PathBuf)],
     confdir: Option<&Path>,
-) -> Vec<ThemeInfo> {
+) -> Result<Vec<ThemeInfo>, String> {
     let mut themes = BTreeMap::new();
     themes.insert(
         "sphinxdocrs_basic".to_owned(),
@@ -108,13 +109,13 @@ pub fn list_available_themes(
         }
     }
 
-    for theme in python_available_themes() {
+    for theme in python_available_themes()? {
         themes.entry(theme.name.clone()).or_insert(theme);
     }
-    themes.into_values().collect()
+    Ok(themes.into_values().collect())
 }
 
-fn python_available_themes() -> Vec<ThemeInfo> {
+fn python_available_themes() -> Result<Vec<ThemeInfo>, String> {
     Python::attach(|py| -> PyResult<Vec<ThemeInfo>> {
         let globals = PyDict::new(py);
         py.run(
@@ -160,7 +161,7 @@ for entry in entries:
             })
             .collect())
     })
-    .unwrap_or_default()
+    .map_err(|error| error.to_string())
 }
 
 /// One theme in the resolved inheritance chain.
@@ -918,6 +919,7 @@ mod tests {
 
     #[test]
     fn theme_listing_includes_native_registered_and_confined_local_themes() {
+        let _entry_points = crate::plugin_discovery::entry_points_test_guard();
         let confdir = tempfile::tempdir().unwrap();
         let local = confdir.path().join("themes/local");
         std::fs::create_dir_all(&local).unwrap();
@@ -936,7 +938,8 @@ mod tests {
             Some(&config),
             &[("registered-theme".into(), registered_path.clone())],
             Some(confdir.path()),
-        );
+        )
+        .unwrap();
         let source = themes
             .iter()
             .map(|theme| (theme.name.as_str(), theme.source.as_str()))
@@ -952,6 +955,7 @@ mod tests {
     fn theme_listing_rejects_symlink_escapes_from_project_theme_roots() {
         use std::os::unix::fs::symlink;
 
+        let _entry_points = crate::plugin_discovery::entry_points_test_guard();
         let confdir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         let themes = confdir.path().join("themes");
@@ -966,7 +970,7 @@ mod tests {
             HashMap::new(),
         );
 
-        let listed = list_available_themes(Some(&config), &[], Some(confdir.path()));
+        let listed = list_available_themes(Some(&config), &[], Some(confdir.path())).unwrap();
         assert!(!listed.iter().any(|theme| theme.name == "escape"));
     }
 
@@ -974,6 +978,7 @@ mod tests {
     fn theme_entry_point_listing_uses_distribution_metadata_without_loading() {
         let package = tempfile::tempdir().unwrap();
         std::fs::write(package.path().join("theme.conf"), "[theme]\n").unwrap();
+        let _entry_points = crate::plugin_discovery::entry_points_test_guard();
         Python::attach(|py| {
             let globals = PyDict::new(py);
             globals
@@ -982,7 +987,6 @@ mod tests {
             py.run(
                 c"import importlib.metadata
 from pathlib import Path
-original_entry_points = importlib.metadata.entry_points
 
 class Distribution:
     files = [Path('theme.conf')]
@@ -1005,22 +1009,28 @@ importlib.metadata.entry_points = lambda *, group: [entry] if group == 'sphinx.h
             )
             .unwrap();
 
-            let themes = list_available_themes(None, &[], None);
+            let themes = list_available_themes(None, &[], None).unwrap();
             let entry = globals.get_item("entry").unwrap().unwrap();
             assert_eq!(entry.getattr("loads").unwrap().extract::<usize>().unwrap(), 0);
-            py.import("importlib.metadata")
-                .unwrap()
-                .setattr(
-                    "entry_points",
-                    globals
-                        .get_item("original_entry_points")
-                        .unwrap()
-                        .unwrap(),
-                )
-                .unwrap();
             assert!(themes.iter().any(|theme| {
                 theme.name == "metadata-only-theme" && theme.source == "entry-point"
             }));
+        });
+    }
+
+    #[test]
+    fn theme_listing_surfaces_entry_point_metadata_errors() {
+        let _entry_points = crate::plugin_discovery::entry_points_test_guard();
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(
+                c"import importlib.metadata\n\ndef fail_entry_points(**kwargs):\n    raise RuntimeError('theme metadata unavailable')\nimportlib.metadata.entry_points = fail_entry_points\n",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+            let result = python_available_themes();
+            assert!(result.unwrap_err().contains("theme metadata unavailable"));
         });
     }
 

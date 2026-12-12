@@ -38,6 +38,15 @@ fn main() {
 
     // Global fallback.
     if py_fallback_requested(&argv) {
+        if argv
+            .iter()
+            .any(|arg| arg == "--plugin" || arg.starts_with("--plugin="))
+        {
+            eprintln!(
+                "sphinx-build-rs: --plugin requires a native builder; add the extension to conf.py before using the Python fallback"
+            );
+            std::process::exit(2);
+        }
         if argv.iter().any(|arg| {
             arg == "--stat"
                 || arg == "--diff"
@@ -72,8 +81,8 @@ fn main() {
         }
     };
 
-    if parsed.list_themes {
-        std::process::exit(list_themes(&parsed));
+    if parsed.list_themes || parsed.list_entry_points {
+        std::process::exit(list_discovery(&parsed));
     }
 
     // --scan-requirements: inspect conf.py and exit before doing any build.
@@ -117,7 +126,14 @@ fn main() {
             &parsed.color,
         );
 
-        match SphinxApp::new(&srcdir, &outdir, &doctreedir, &parsed.builder, overrides) {
+        match SphinxApp::new_with_plugins(
+            &srcdir,
+            &outdir,
+            &doctreedir,
+            &parsed.builder,
+            overrides,
+            &parsed.plugins,
+        ) {
             Err(e) => {
                 record_error_log(
                     &parsed,
@@ -132,12 +148,6 @@ fn main() {
                 std::process::exit(1);
             }
             Ok(mut app) => {
-                for plugin in &parsed.plugins {
-                    if let Err(error) = app.load_extension(plugin) {
-                        eprintln!("sphinx-build-rs: failed to load plugin {plugin:?}: {error}");
-                        std::process::exit(1);
-                    }
-                }
                 if sphinxdocrs::source_docs::config::sandboxing_requested(&app.config) {
                     eprintln!(
                         "{}",
@@ -220,6 +230,9 @@ fn main() {
         eprintln!("sphinxdocrs: --stat/--diff require a native builder");
         std::process::exit(2);
     }
+    if reject_plugins_with_python_fallback(&parsed) {
+        std::process::exit(2);
+    }
     eprintln!("sphinxdocrs: no rust builder found. running python: sphinx.cmd.build");
     run_python_impl("sphinx.cmd.build", &argv);
 }
@@ -239,70 +252,108 @@ fn confoverrides(parsed: &BuildArgs) -> HashMap<String, String> {
     overrides
 }
 
+fn list_discovery(parsed: &sphinxdocrs::build::BuildArgs) -> i32 {
+    if parsed.list_entry_points {
+        match sphinxdocrs::plugin_discovery::list_discovered_entry_points() {
+            Ok(entries) => {
+                println!("GROUP\tNAME\tVALUE\tDISTRIBUTION");
+                for entry in entries {
+                    println!(
+                        "{}\t{}\t{}\t{}",
+                        entry.group,
+                        entry.name,
+                        entry.value,
+                        entry.distribution.as_deref().unwrap_or("")
+                    );
+                }
+            }
+            Err(error) => {
+                eprintln!("sphinx-build-rs: cannot discover plugin entry points: {error}");
+                return 1;
+            }
+        }
+    }
+    if parsed.list_themes {
+        list_themes(parsed)
+    } else {
+        0
+    }
+}
+
+fn reject_plugins_with_python_fallback(parsed: &BuildArgs) -> bool {
+    if parsed.plugins.is_empty() {
+        return false;
+    }
+    eprintln!(
+        "sphinx-build-rs: --plugin requires a native builder; add the extension to conf.py before using the Python fallback"
+    );
+    true
+}
+
 fn list_themes(parsed: &sphinxdocrs::build::BuildArgs) -> i32 {
     let confdir = parsed.confdir.as_deref();
     if confdir.is_none() && parsed.plugins.is_empty() {
-        let config = SphinxConfig::new_defaults();
-        for theme in sphinxdocrs::theme_static::list_available_themes(Some(&config), &[], None) {
-            println!("{}\t{}", theme.name, theme.source);
-        }
-        return 0;
+        let config = SphinxConfig::new(HashMap::new(), confoverrides(parsed));
+        return print_themes(sphinxdocrs::theme_static::list_available_themes(
+            Some(&config),
+            &[],
+            None,
+        ));
     }
 
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or_default();
-    let temp_root = std::env::temp_dir().join(format!(
-        "sphinxdocrs-list-themes-{}-{nonce}",
-        std::process::id()
-    ));
-    if let Err(error) = std::fs::create_dir(&temp_root) {
-        eprintln!(
-            "sphinx-build-rs: cannot create temporary theme-listing directory {}: {error}",
-            temp_root.display()
-        );
-        return 1;
-    }
-    let sourcedir = confdir.unwrap_or(&temp_root);
-    let outputdir = temp_root.join("out");
-    let doctreedir = temp_root.join("doctrees");
-    let overrides = parsed
-        .confoverrides
-        .iter()
-        .map(|(key, value)| (key.clone(), value.to_string()))
-        .collect();
-    let mut app = match SphinxApp::new(sourcedir, &outputdir, &doctreedir, "html", overrides) {
-        Ok(app) => app,
+    let temp_root = match tempfile::Builder::new()
+        .prefix("sphinxdocrs-list-themes-")
+        .tempdir()
+    {
+        Ok(directory) => directory,
         Err(error) => {
-            eprintln!("sphinx-build-rs: cannot load theme-listing configuration: {error}");
-            let _ = std::fs::remove_dir_all(&temp_root);
+            eprintln!("sphinx-build-rs: cannot create theme-listing directory: {error}");
             return 1;
         }
     };
-    for plugin in &parsed.plugins {
-        if let Err(error) = app.load_extension(plugin) {
-            eprintln!("sphinx-build-rs: failed to load plugin {plugin:?}: {error}");
-            drop(app);
-            let _ = std::fs::remove_dir_all(&temp_root);
+    let sourcedir = confdir.unwrap_or(temp_root.path());
+    let outputdir = temp_root.path().join("out");
+    let doctreedir = temp_root.path().join("doctrees");
+    let overrides = confoverrides(parsed);
+    let app = match SphinxApp::new_with_plugins(
+        sourcedir,
+        &outputdir,
+        &doctreedir,
+        "html",
+        overrides,
+        &parsed.plugins,
+    ) {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("sphinx-build-rs: cannot load theme-listing configuration: {error}");
             return 1;
         }
-    }
+    };
     let registered = app.registry.borrow().get_html_themes();
-    for theme in sphinxdocrs::theme_static::list_available_themes(
+    let themes = sphinxdocrs::theme_static::list_available_themes(
         Some(&app.config),
         &registered,
         Some(sourcedir),
-    ) {
-        println!("{}\t{}", theme.name, theme.source);
-    }
+    );
     drop(app);
-    if let Err(error) = std::fs::remove_dir_all(&temp_root) {
-        eprintln!(
-            "sphinx-build-rs: cannot remove temporary theme-listing directory {}: {error}",
-            temp_root.display()
-        );
+    let status = print_themes(themes);
+    if let Err(error) = temp_root.close() {
+        eprintln!("sphinx-build-rs: cannot remove temporary theme-listing directory: {error}");
         return 1;
+    }
+    status
+}
+
+fn print_themes(themes: Result<Vec<sphinxdocrs::theme_static::ThemeInfo>, String>) -> i32 {
+    let themes = match themes {
+        Ok(themes) => themes,
+        Err(error) => {
+            eprintln!("sphinx-build-rs: cannot discover themes: {error}");
+            return 1;
+        }
+    };
+    for theme in themes {
+        println!("{}\t{}", theme.name, theme.source);
     }
     0
 }

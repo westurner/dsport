@@ -6,37 +6,43 @@ This plan covers hand-written Rust production code in `src/sphinxdocrs`, with
 upstream behavior traced from `src/sphinx/tests/` and native behavior verified
 by `src/sphinxdocrs/tests/`.
 
-### Current all-target measurement (2026-10-25)
+### Current all-target measurement (2026-12-11)
 
 The authoritative current gate is:
 
 ```sh
-PYTHONPATH="$PWD/src/sphinx:$PWD/src/docutils" cargo +nightly llvm-cov -p sphinxdocrs --lib --bins --tests --branch --summary-only -- --quiet
+PYTHONPATH="$PWD/src/sphinx:$PWD/src/docutils" cargo +nightly llvm-cov -p sphinxdocrs --lib --bins --tests --branch --summary-only -- --quiet --test-threads=4
 ```
 
-All library tests and all binary/integration test targets pass. The all-target
-report is **78.60% branch coverage** (887/4,145 branches missed), 94.09% line
-coverage, and 92.01% function coverage. The 100% branch target is
-still open; no exclusions or parity thresholds were relaxed.
+All library tests and all binary/integration test targets pass with bounded
+parallelism. The all-target report is **75.65% branch coverage** (2,508/10,298
+branches missed), 91.84% line coverage, and 89.59% function coverage. The 100%
+branch target is still open; no exclusions or parity thresholds were relaxed.
+The branch denominator is toolchain- and invocation-specific; compare future
+measurements using the exact command above.
 
-Current highest-miss modules, in execution priority order:
+Current highest-miss modules by absolute missed-branch count:
 
 | Module | Missed/total | Branch coverage |
 | --- | ---: | ---: |
-| `environment.rs` | 113/812 | 86.08% |
-| `source_docs.rs` | 72/208 | 65.38% |
-| `autodoc.rs` | 66/252 | 73.81% |
-| `apidoc/generate.rs` | 60/136 | 55.88% |
-| `theme_render.rs` | 54/246 | 78.05% |
-| `builders/html.rs` | 52/176 | 70.45% |
-| `domains/scan.rs` | 32/182 | 82.42% |
-| `config.rs` | 30/210 | 85.71% |
-| `bin/sphinx_source_port.rs` | 31/36 | 13.89% |
-| `builders/latex.rs` | 24/46 | 47.83% |
+| `environment.rs` | 709/2,990 | 76.29% |
+| `builders/html.rs` | 151/386 | 60.88% |
+| `source_docs/embedded_lsp.rs` | 148/280 | 47.14% |
+| `source_docs/lsp_backend.rs` | 128/375 | 65.87% |
+| `apidoc/generate.rs` | 84/246 | 65.85% |
+| `theme_render.rs` | 76/370 | 79.46% |
+| `autodoc.rs` | 74/280 | 73.57% |
+| `domains/signature.rs` | 65/360 | 81.94% |
+| `source_docs.rs` | 61/213 | 71.36% |
+| `search.rs` | 57/172 | 66.86% |
+| `domains/scan.rs` | 49/342 | 85.67% |
+| `bin/sphinx_source_port.rs` | 47/52 | 9.62% |
 
-The latest additions also bring `apidoc/templates.rs` (2/2), `genindex.rs`
-(2/2), and `quickstart/templates.rs` (2/2) to 100% branch coverage. Re-run
-the exact gate above before using these values as a new baseline.
+The latest additions also bring `apidoc/templates.rs`, `genindex.rs`,
+`quickstart/templates.rs`, `builders/texinfo.rs`, and
+`plugin_discovery.rs` to 100% branch coverage. Tests that replace the
+process-global Python `importlib.metadata.entry_points` function share a test
+lock and restore the original function on scope exit.
 
 Inline tests in source modules are included in LLVM's instrumented source, so
 adding tests can change the aggregate branch denominator. Judge a test tranche
@@ -215,8 +221,8 @@ module documentation or a nearby comment when the mapping is non-obvious.
 ### C0: Measurement and inventory
 
 - Keep two repeatable commands:
-  - fast loop: `cargo +nightly llvm-cov -p sphinxdocrs --lib --branch`
-  - gate loop: `cargo +nightly llvm-cov -p sphinxdocrs --all-targets --branch`
+  - fast loop: `cargo +nightly llvm-cov -p sphinxdocrs --lib --branch -- --test-threads=4`
+  - gate loop: `PYTHONPATH="$PWD/src/sphinx:$PWD/src/docutils" cargo +nightly llvm-cov -p sphinxdocrs --lib --bins --tests --branch --summary-only -- --quiet --test-threads=4`
 - Export JSON summaries and retain per-file branch counts in
   `reports/<timestamp>/`.
 - Add a small script or documented `jq` command that ranks files by missed

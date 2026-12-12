@@ -11,13 +11,13 @@ pub fn build_parser() -> Command {
         .arg(
             Arg::new("sourcedir")
                 .value_name("SOURCE_DIR")
-                .required_unless_present("list_themes")
+                .required_unless_present_any(["list_themes", "list_entry_points"])
                 .help("path to documentation source files"),
         )
         .arg(
             Arg::new("outputdir")
                 .value_name("OUTPUT_DIR")
-                .required_unless_present("list_themes")
+                .required_unless_present_any(["list_themes", "list_entry_points"])
                 .help("path to output directory"),
         )
         .arg(
@@ -255,10 +255,16 @@ pub fn build_parser() -> Command {
                 .help("list available HTML themes and exit"),
         )
         .arg(
+            Arg::new("list_entry_points")
+                .long("list-entry-points")
+                .action(ArgAction::SetTrue)
+                .help("list metadata for discovered plugin entry points and exit"),
+        )
+        .arg(
             Arg::new("plugins")
                 .long("plugin")
                 .value_name("NAME")
                 .action(ArgAction::Append)
-                .help("explicitly load a named Python/Rust extension"),
+                .help("explicitly load a Python/Rust extension with a native builder"),
         )
 }

@@ -50,6 +50,7 @@ pub mod intl;
 pub mod locale;
 pub mod outline;
 pub mod project;
+pub mod plugin_discovery;
 pub mod quickstart;
 pub mod registry;
 pub mod roles;

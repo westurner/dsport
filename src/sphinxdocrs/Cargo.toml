@@ -115,6 +115,7 @@ docutilsrs = { path = "../docutilsrs" }
 leanblueprintrs = { path = "../leanblueprintrs" }
 docindexrs-native = { path = "../docindexrs-native" }
 diffstat = { path = "../diffstat" }
+tempfile = "3"
 nbconvertrs = { path = "../nbconvertrs", optional = true }
 nbformat = { workspace = true, optional = true }
 myst-md-rs = { path = "../myst-md-rs" }
@@ -182,7 +183,6 @@ snapbox = { workspace = true }
 mockall = { workspace = true }
 wiremock = { workspace = true }
 rvcr = { workspace = true }
-tempfile = "3"
 rdfhdt = { path = "../rdfhdt" }
 myst-md-rs = { path = "../myst-md-rs" }
 criterion = { version = "0.8", features = ["html_reports"] }

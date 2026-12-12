@@ -1069,11 +1069,11 @@ impl BuildEnvironment {
         if let Some(rel) = self.project.docname_to_path.get(docname) {
             return self.srcdir.join(rel);
         }
-        let first_suffix = self
-            .config
-            .source_suffix()
-            .into_keys()
-            .next()
+        let suffixes = self.config.source_suffix();
+        let first_suffix = suffixes
+            .contains_key(".rst")
+            .then(|| ".rst".to_owned())
+            .or_else(|| suffixes.keys().min().cloned())
             .unwrap_or_else(|| ".rst".to_string());
         self.srcdir.join(format!("{docname}{first_suffix}"))
     }
@@ -14549,21 +14549,8 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         let doctreedir = tmp.path().join("doctrees");
         std::fs::create_dir_all(&srcdir).unwrap();
         std::fs::create_dir_all(&doctreedir).unwrap();
-        #[allow(unused_mut)]
-        let mut config = SphinxConfig::new_defaults();
-        #[cfg(feature = "notebooks")]
-        config.set(
-            "source_suffix",
-            ConfigVal::Map(vec![
-                (".rst".into(), ConfigVal::Str("restructuredtext".into())),
-                (".ipynb".into(), ConfigVal::Str("notebook".into())),
-            ]),
-        );
-        #[cfg(feature = "notebooks")]
-        let source_suffix = &[(".rst", "restructuredtext"), (".ipynb", "notebook")];
-        #[cfg(not(feature = "notebooks"))]
-        let source_suffix = &[(".rst", "restructuredtext")];
-        let project = EnvProject::new(&srcdir, source_suffix);
+        let config = SphinxConfig::new_defaults();
+        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
         let env = BuildEnvironment::new(config, project, &srcdir, &doctreedir);
         (tmp, env)
     }
@@ -14575,6 +14562,17 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
     #[cfg(feature = "notebooks")]
     fn write_toc(env: &BuildEnvironment, contents: &str) {
         write_src_file(env, "_toc.yml", contents);
+    }
+
+    #[cfg(feature = "notebooks")]
+    fn enable_notebook_suffix(env: &mut BuildEnvironment) {
+        env.config.set(
+            "source_suffix",
+            ConfigVal::Map(vec![
+                (".rst".into(), ConfigVal::Str("restructuredtext".into())),
+                (".ipynb".into(), ConfigVal::Str("notebook".into())),
+            ]),
+        );
     }
 
     fn write_stored_doctree(env: &BuildEnvironment, docname: &str) {
@@ -14613,6 +14611,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
     #[test]
     fn register_yaml_notebooks_adds_targets_titles_and_root_toctree() {
         let (_tmp, mut env) = make_env_with_tempdir();
+        enable_notebook_suffix(&mut env);
         write_toc(
             &env,
             r#"root: index
@@ -14664,6 +14663,7 @@ chapters:
         use std::os::unix::fs::symlink;
 
         let (tmp, mut env) = make_env_with_tempdir();
+        enable_notebook_suffix(&mut env);
         let outside = tmp.path().join("outside.ipynb");
         std::fs::write(&outside, "outside").unwrap();
         write_src_file(&env, "target.txt", "not a notebook");
@@ -14702,6 +14702,7 @@ chapters:
     #[test]
     fn register_yaml_notebooks_keeps_chapters_with_external_root() {
         let (_tmp, mut env) = make_env_with_tempdir();
+        enable_notebook_suffix(&mut env);
         write_toc(
             &env,
             r#"root: https://example.invalid/root
@@ -14721,6 +14722,7 @@ chapters:
     #[test]
     fn register_yaml_notebooks_reads_source_directives_and_reports_read_errors() {
         let (_tmp, mut env) = make_env_with_tempdir();
+        enable_notebook_suffix(&mut env);
         std::fs::write(
             env.srcdir.join("custom.yml"),
             "root: index\nchapters:\n  - file: inline.ipynb\n",

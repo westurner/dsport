@@ -4,7 +4,7 @@
 //! Mirrors the resolvable subset of
 //! `sphinx/tests/test_environment/test_environment_toctree.py`.
 
-use sphinxdocrs::config::SphinxConfig;
+use sphinxdocrs::config::{ConfigVal, SphinxConfig};
 use sphinxdocrs::environment::{BuildEnvironment, EnvProject};
 use sphinxdocrs::toctree;
 use tempfile::TempDir;
@@ -23,6 +23,21 @@ fn make_disk_env(files: &[(&str, &str)]) -> (TempDir, TempDir, BuildEnvironment)
     let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
     let env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
     (src, doctrees, env)
+}
+
+fn notebook_config() -> SphinxConfig {
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "source_suffix",
+        ConfigVal::Map(vec![
+            (
+                ".rst".into(),
+                ConfigVal::Str("restructuredtext".into()),
+            ),
+            (".ipynb".into(), ConfigVal::Str("notebook".into())),
+        ]),
+    );
+    config
 }
 
 #[test]
@@ -135,8 +150,11 @@ fn project_yaml_toc_discovers_and_resolves_notebooks() {
     )
     .unwrap();
 
-    let config = SphinxConfig::new_defaults();
-    let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+    let config = notebook_config();
+    let project = EnvProject::new(
+        src.path(),
+        &[(".rst", "restructuredtext"), (".ipynb", "notebook")],
+    );
     let mut env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
     env.find_files().unwrap();
     env.read_all().unwrap();
@@ -162,12 +180,16 @@ fn inline_toctreeyml_expands_notebook_entry() {
     )
     .unwrap();
 
-    let config = SphinxConfig::new_defaults();
-    let project = EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+    let config = notebook_config();
+    let project = EnvProject::new(
+        src.path(),
+        &[(".rst", "restructuredtext"), (".ipynb", "notebook")],
+    );
     let mut env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
     env.find_files().unwrap();
     env.read_all().unwrap();
 
+    assert!(env.found_docs().contains("notebook"));
     assert_eq!(
         env.toctree_includes.get("index"),
         Some(&vec!["notebook".to_string()])

@@ -183,24 +183,73 @@ def setup(app):
 }
 
 #[test]
+fn explicitly_requested_plugin_registers_startup_listeners_before_events() {
+    let pydir = TempDir::new().unwrap();
+    std::fs::write(
+        pydir.path().join("explicit_startup_ext.py"),
+        r#"
+called = []
+def setup(app):
+    app.connect("config-inited", lambda app, config: called.append("config-inited"))
+    app.connect("builder-inited", lambda app: called.append("builder-inited"))
+    return {"version": "0.1"}
+"#,
+    )
+    .unwrap();
+    pyo3::Python::attach(|py| {
+        py.import("sys")
+            .unwrap()
+            .getattr("path")
+            .unwrap()
+            .call_method1("insert", (0, pydir.path().to_str().unwrap()))
+            .unwrap();
+    });
+
+    let src = make_src();
+    let out = TempDir::new().unwrap();
+    let dt = TempDir::new().unwrap();
+    let app = SphinxApp::new_with_plugins(
+        src.path(),
+        out.path(),
+        dt.path(),
+        "html",
+        HashMap::new(),
+        &["explicit_startup_ext".into()],
+    )
+    .unwrap();
+    assert!(app.extensions.contains_key("explicit_startup_ext"));
+    pyo3::Python::attach(|py| {
+        let module = py.import("explicit_startup_ext").unwrap();
+        let called: Vec<String> = module.getattr("called").unwrap().extract().unwrap();
+        assert_eq!(called, ["config-inited", "builder-inited"]);
+    });
+}
+
+#[test]
 fn python_domain_extension_registers_resolves_and_persists_passive_state() {
     let pydir = TempDir::new().unwrap();
     std::fs::write(
         pydir.path().join("h5_dynamic_domain_ext.py"),
-        r#"
-class FixtureDomain:
+        r##"
+from docutils import nodes
+from sphinx.domains import Domain
+from sphinx.util.nodes import make_refnode
+
+class FixtureDomain(Domain):
     name = "fixture"
+    label = "Fixture"
+    initial_data = {"generation": 1}
     directives = {}
     roles = {}
-    def __init__(self, env):
-        self.data = {"generation": 1}
-    def resolve_xref(self, env, fromdocname, reftype, target):
+    object_types = {}
+    def resolve_xref(self, env, fromdocname, builder, typ, target, node, contnode):
         assert env is not None
         assert env.srcdir is not None
+        assert env.domaindata["fixture"]["version"] == self.data["version"]
         if target == "known":
-            return ("index", "fixture-known", "Known fixture object")
+            return make_refnode(builder, fromdocname, "index", "fixture-known", contnode, "Known fixture object")
         if target == "dict":
-            return {"docname": "index", "anchor": "fixture-dict", "title": "Dict fixture object"}
+            return nodes.reference("", "", contnode, refuri=builder.get_relative_uri(fromdocname, "index") + "#fixture-dict", internal=True, title="Dict fixture object")
         return None
     def get_objects(self):
         return [
@@ -210,10 +259,26 @@ class FixtureDomain:
     def clear_doc(self, docname):
         self.data["cleared"] = docname
 
+class LegacyFixtureDomain:
+    name = "legacyfixture"
+    directives = {}
+    roles = {}
+    def __init__(self, env):
+        self.data = {}
+    def resolve_xref(self, env, fromdocname, reftype, target):
+        if target == "known":
+            return ("index", "legacy-known", "Legacy fixture object")
+        return None
+    def get_objects(self):
+        return []
+    def clear_doc(self, docname):
+        pass
+
 def setup(app):
     app.add_domain(FixtureDomain)
+    app.add_domain(LegacyFixtureDomain)
     return {"version": "0.1"}
-"#,
+"##,
     )
     .unwrap();
     pyo3::Python::attach(|py| {
@@ -236,6 +301,24 @@ def setup(app):
     let app = SphinxApp::new(src.path(), out.path(), doctrees.path(), "html", HashMap::new())
         .unwrap();
 
+    {
+        let env = app.env.borrow();
+        let target = env.custom_domains["fixture"]
+            .resolve_xref(&env, "index", "ref", "known")
+            .expect("standard Sphinx resolve_xref should produce an internal target");
+        assert_eq!(target.docname, "index");
+        assert_eq!(target.anchor, "fixture-known");
+        let cross_document = env.custom_domains["fixture"]
+            .resolve_xref(&env, "guide/start", "ref", "dict")
+            .expect("cross-document Python domain reference should resolve");
+        assert_eq!(cross_document.docname, "index");
+        assert_eq!(cross_document.anchor, "fixture-dict");
+        let legacy = env.custom_domains["legacyfixture"]
+            .resolve_xref(&env, "index", "ref", "known")
+            .expect("legacy compact domain resolvers remain supported");
+        assert_eq!(legacy.anchor, "legacy-known");
+    }
+
     let mut tree = docutilsrs::Doctree::new_document("index");
     let document = tree.root();
     let xref = tree.append(
@@ -256,7 +339,11 @@ def setup(app):
         (0..tree.nodes_len()).any(|id| matches!(
             &tree.node(id).kind,
             docutilsrs::NodeKind::Reference { refuri, .. } if refuri == "#fixture-known"
-        ))
+        )),
+        "resolved tree nodes: {:?}",
+        (0..tree.nodes_len())
+            .map(|id| &tree.node(id).kind)
+            .collect::<Vec<_>>()
     );
 
     {

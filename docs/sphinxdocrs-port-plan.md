@@ -5,28 +5,23 @@ This document merges the former `docs/sphinx-port-inventory.md`
 (*sphinx port inventory, Phase 4*) and `docs/sphinxdocrs-cli-port-plan.md`
 (*sphinxdocrs CLI port & test plan*); both are superseded by this file.
 
-## Last all-target verification (2026-11-14)
+## Last all-target verification (2026-12-11)
 
 The all-target branch-coverage gate used for this snapshot is
-`PYTHONPATH="$PWD/src/sphinx:$PWD/src/docutils" cargo +nightly llvm-cov -p sphinxdocrs --lib --bins --tests --branch --summary-only -- --quiet`.
-All library tests and every binary/integration test target pass. The measured
-result is 78.21% branch coverage (965/4,429 branches missed), 94.10% line
-coverage, and 92.05% function coverage. The repository's 100% branch
-target remains open; neither coverage exclusions nor semantic parity
-thresholds were relaxed.
+`PYTHONPATH="$PWD/src/sphinx:$PWD/src/docutils" cargo +nightly llvm-cov -p sphinxdocrs --lib --bins --tests --branch --summary-only -- --quiet --test-threads=4`.
+All 1,348 library tests and every binary/integration test target pass with
+bounded parallelism. The measured result is 75.65% branch coverage
+(2,508/10,298 branches missed), 91.84% line coverage, and 89.59% function
+coverage. The repository's 100% branch target remains open; neither coverage
+exclusions nor semantic parity thresholds were relaxed.
 
-These figures are the last recorded all-target measurement, not a fresh
-2026-12-08 run. The latest reviewed commit, `3c21a9c`, adds Python-domain
-autosummary entry resolution in `environment.rs` and a focused regression in
-`tests/domains_py.rs`; its recorded focused test is
-`cargo test -p sphinxdocrs --test domains_py autosummary_entries_link_registered_python_objects`.
-Refresh this section's test and coverage results after the next all-target run.
-
-The highest branch gaps in this 2026-11-14 report are
-`environment.rs` (114/820 missed), `source_docs.rs` (72/208), `autodoc.rs` (66/252),
-`apidoc/generate.rs` (60/136), `theme_render.rs` (57/282), and
-`builders/html.rs` (53/178). `apidoc/templates.rs`, `genindex.rs`, and
-`quickstart/templates.rs` now each have 100% branch coverage.
+The highest branch gaps in this 2026-12-11 report are
+`environment.rs` (709/2,990 missed), `builders/html.rs` (151/386),
+`source_docs/embedded_lsp.rs` (148/280), `source_docs/lsp_backend.rs` (128/375),
+`apidoc/generate.rs` (84/246), and `theme_render.rs` (76/370).
+`apidoc/templates.rs`, `genindex.rs`, `quickstart/templates.rs`,
+`builders/texinfo.rs`, and `plugin_discovery.rs` each have 100% branch
+coverage.
 
 The environment now emits Sphinx-compatible verbose diagnostics for
 incremental additions and reread decisions, including missing doctrees and
@@ -45,7 +40,7 @@ viewport cases; three HTML-content differences and native-only `_modules`
 pages remain. These results have not been rerun after the Dec 8 autosummary
 change.
 
-### Historical LSP API & test function comparison (2026-10-24)
+### LSP API & test function comparison (2026-12-11)
 
 Running `cargo run -p sphinxdocrs --features rust-source-analysis,lean-source-analysis,lsp-source-analysis --bin sphinx-source-status -- --compare-tests --report-out docs/SPHINX_LSP_API_TEST_COMPARISON.md`
 queries both Python (`src/sphinx`) and Rust (`src/sphinxdocrs`) source and test
@@ -54,28 +49,28 @@ stdio server (`sphinx-source-status --lsp-stdio python|rust`, see
 [SPHINX_LSP_API_TEST_COMPARISON.md](SPHINX_LSP_API_TEST_COMPARISON.md) for the
 full report):
 
-The counts below are a 2026-10-24 snapshot, not a current completion metric.
-Regenerate the comparison before using counts to reprioritize work; in
-particular, the Dec 8 autosummary regression is newer than this report.
+The inventory below was regenerated on 2026-12-11 after the native plugin and
+notebook integration updates. Regenerate the comparison before using counts to
+reprioritize future work.
 
 | tree | files | total symbols | API callables (`fn`/`def`) | API types (`class`/`struct`/`enum`/`trait`) | test functions |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `sphinx` API (`src/sphinx/sphinx`) | 245 | 6,893 | 4,890 | 768 | 3 |
 | `sphinx` tests (`src/sphinx/tests`) | 143 | 2,138 | 0 | 0 | 1,562 |
-| `sphinxdocrs` crate (`src/sphinxdocrs/src`, incl. inline `#[cfg(test)]`) | 104 | 3,680 | 1,554 | 526 | 1,196 |
-| `sphinxdocrs` Rust integration tests (`src/sphinxdocrs/tests`) | 48 | 923 | 0 | 0 | 744 |
-| `sphinxdocrs` Python bridge tests (`src/tests/test_sphinx*`) | 9 | 91 | 0 | 0 | 83 |
-| **`sphinxdocrs` combined** | **161** | **4,694** | **1,554** | **526** | **2,023** |
+| `sphinxdocrs` crate (`src/sphinxdocrs/src`, incl. inline `#[cfg(test)]`) | 122 | 4,718 | 2,202 | 666 | 1,392 |
+| `sphinxdocrs` Rust integration tests (`src/sphinxdocrs/tests`) | 54 | 1,178 | 0 | 0 | 955 |
+| `sphinxdocrs` Python bridge tests (`src/tests/test_sphinx*`) | 10 | 94 | 0 | 0 | 86 |
+| **`sphinxdocrs` combined** | **186** | **5,990** | **2,202** | **666** | **2,433** |
 
-Across all 23 tracked subsystems, `sphinxdocrs` defines **2,023 test functions**
-(1,196 inline `#[cfg(test)]` tests + 744 Rust integration tests + 83 Python
+Across all 23 tracked subsystems, `sphinxdocrs` defines **2,433 test functions**
+(1,392 inline `#[cfg(test)]` tests + 955 Rust integration tests + 86 Python
 bridge tests) compared to upstream `sphinx`'s **1,562 test functions**, and
-exposes **1,554 API callables / 526 API types** vs. upstream's **4,890 callables
+exposes **2,202 API callables / 666 API types** vs. upstream's **4,890 callables
 / 768 types** (where the largest intentionally unported Python surfaces are
 `c`/`cpp` domains, `pycode`, docutils writer internals handled in `docutilsrs`,
-and `keep-python` third-party/optional extensions). This is an Oct 24 snapshot:
-C/C++ are now an active native port under H3f, and `pycode` is superseded by
-the native autodoc/static-analysis path.
+and `keep-python` third-party/optional extensions). This is a source inventory,
+not a completion score: C/C++ are now an active native port under H3f, and
+`pycode` is superseded by the native autodoc/static-analysis path.
 
 The LSP report is an inventory, not a parity score: symbol kinds and test
 function counts do not establish equivalent behavior, and subsystem totals can

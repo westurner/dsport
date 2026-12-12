@@ -8,6 +8,10 @@
 
 **sphinx-build-rs** `diff` [*sourcedir*] [*options*]
 
+**sphinx-build-rs** `--list-themes` [*options*]
+
+**sphinx-build-rs** `--list-entry-points`
+
 ## Description
 
 {program}`sphinx-build-rs` generates documentation from source files in
@@ -154,6 +158,25 @@ Inspect {file}`conf.py` for extension/package requirements and exit.
 
 ```{versionadded} 0.1.0
 ```
+````
+
+````{option} --list-themes
+List available HTML themes and exit. An explicit {option}`-c` configuration
+directory or {option}`--plugin` can register additional themes; without one,
+the current directory's {file}`conf.py` is not executed. Configuration
+overrides such as `-D html_theme_path=themes` are honored.
+````
+
+````{option} --list-entry-points
+List installed entry-point metadata recognized by DocutilsRS and SphinxDocRS:
+group, name, target value, and distribution. This inspects metadata only and
+does not import or execute the listed entry points.
+````
+
+````{option} --plugin <name>
+Explicitly load a Python or Rust extension before startup events when using a
+native builder. With the Python builder fallback, declare extensions in
+{file}`conf.py` instead.
 ````
 
 ````{option} --error-db <sqlite_file>

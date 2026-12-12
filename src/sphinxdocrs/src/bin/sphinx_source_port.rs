@@ -527,7 +527,7 @@ mod tests {
         assert!(report_text.contains("| `sphinx` API (`src/sphinx/sphinx`) | 245 |"));
         assert!(report_text.contains("| `sphinx` tests (`src/sphinx/tests`) | 143 |"));
         assert!(report_text.contains(
-            "| **`sphinxdocrs` combined** | **161** | **4672** | **1554** | **526** | **2001** |"
+            "| **`sphinxdocrs` combined** | **186** | **5990** | **2202** | **666** | **2433** |"
         ));
 
         let plan_path =
@@ -535,7 +535,7 @@ mod tests {
         let plan_text = std::fs::read_to_string(plan_path).unwrap();
         assert!(plan_text.contains("### LSP API & test function comparison"));
         assert!(plan_text.contains(
-            "| **`sphinxdocrs` combined** | **161** | **4,672** | **1,554** | **526** | **2,001** |"
+            "| **`sphinxdocrs` combined** | **186** | **5,990** | **2,202** | **666** | **2,433** |"
         ));
     }
 

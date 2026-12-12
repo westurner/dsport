@@ -263,6 +263,22 @@ impl SphinxApp {
         buildername: impl Into<String>,
         overrides: HashMap<String, String>,
     ) -> Result<Self, AppError> {
+        Self::new_with_plugins(srcdir, outdir, doctreedir, buildername, overrides, &[])
+    }
+
+    /// Construct a `SphinxApp` and load explicit plugins before startup events.
+    ///
+    /// Explicit plugins are initialized after configured extensions and before
+    /// `config-inited` / `builder-inited`, so their event listeners observe the
+    /// same lifecycle events as extensions listed in `conf.py`.
+    pub fn new_with_plugins(
+        srcdir: impl AsRef<Path>,
+        outdir: impl AsRef<Path>,
+        doctreedir: impl AsRef<Path>,
+        buildername: impl Into<String>,
+        overrides: HashMap<String, String>,
+        plugins: &[String],
+    ) -> Result<Self, AppError> {
         let srcdir = srcdir.as_ref().canonicalize().map_err(|_| {
             AppError::InvalidPath(format!(
                 "Cannot find source directory ({})",
@@ -386,6 +402,11 @@ impl SphinxApp {
         // already been emitted by then.)
         for ext_name in app.config.extensions() {
             app.load_extension(&ext_name)?;
+        }
+        for plugin in plugins {
+            if !app.extensions.contains_key(plugin) {
+                app.load_extension(plugin)?;
+            }
         }
         #[cfg(feature = "notebooks")]
         if crate::extensions::nbconvertrs_enabled() {
@@ -1281,11 +1302,11 @@ mod tests {
 
     #[test]
     fn explicitly_requested_extension_entry_points_register_only_the_selected_plugin() {
+        let _entry_points = crate::plugin_discovery::entry_points_test_guard();
         Python::attach(|py| {
             let globals = PyDict::new(py);
             py.run(
                 c"import importlib.metadata
-original_entry_points = importlib.metadata.entry_points
 
 class FixtureParser:
     supported = ('entry-point-parser',)
@@ -1373,23 +1394,16 @@ class FakeApp:
                     assert_eq!(loads, usize::from(name == requested), "{group}: {name}");
                 }
             }
-            py.import("importlib.metadata")
-                .unwrap()
-                .setattr(
-                    "entry_points",
-                    globals.get_item("original_entry_points").unwrap().unwrap(),
-                )
-                .unwrap();
         });
     }
 
     #[test]
     fn explicit_extension_entry_point_supports_legacy_metadata_api() {
+        let _entry_points = crate::plugin_discovery::entry_points_test_guard();
         Python::attach(|py| {
             let globals = PyDict::new(py);
             py.run(
                 c"import importlib.metadata
-original_entry_points = importlib.metadata.entry_points
 class FixtureDomain:
     name = 'legacy-domain'
     directives = {}
@@ -1427,13 +1441,6 @@ importlib.metadata.entry_points = legacy_entry_points
                     .unwrap(),
                 1
             );
-            py.import("importlib.metadata")
-                .unwrap()
-                .setattr(
-                    "entry_points",
-                    globals.get_item("original_entry_points").unwrap().unwrap(),
-                )
-                .unwrap();
         });
     }
 
@@ -1527,6 +1534,12 @@ importlib.metadata.entry_points = legacy_entry_points
         assert_eq!(
             app.config.source_suffix().get(".ipynb").map(String::as_str),
             Some("notebook")
+        );
+        assert!(
+            app.env
+                .borrow()
+                .doc2path("untracked")
+                .ends_with("untracked.rst")
         );
     }
 

@@ -27,17 +27,22 @@ Phase 5 implementation checkpoint (commit `89cce20`): native and Python parser
 registries and dispatch; fail-closed, request-scoped Python entry-point loading; Python facade
 registration for directives, roles, domains, source suffixes, source parsers,
 and standard object types; dynamic-domain xref/search dispatch and passive
-JSON persistence; metadata-only theme discovery and `--list-themes`; MyST
-fallback to registered plugins; and plugin parser-safety forwarding/filtering
-are implemented. Focused tests pass, including Python extension integration,
-dynamic domains, MyST, themes, and parser safety.
+JSON persistence; metadata-only theme discovery and `--list-themes`;
+metadata-only `--list-entry-points`; MyST fallback to registered plugins; and
+plugin parser-safety forwarding/filtering are implemented. Review follow-ups
+ensure native parser raw nodes obey `raw_enabled`, Python Sphinx `Domain`
+subclasses receive `env.domaindata`, domain xrefs use the Sphinx resolver
+signature, explicit CLI plugins load before startup events, and `--plugin` is
+rejected clearly when using Python fallback. Focused tests cover these paths.
 
 The 100% full-crate branch-coverage requirement remains unmet: the measured
-`docutilsrs` branch coverage was 27.62%, and the full `sphinxdocrs` coverage
-run was stopped at the user's urgency request. `cargo fmt --all -- --check`
-also reports pre-existing formatting differences outside this change; the
-new Rust files pass targeted rustfmt checks. Treat Phase 5 as still in
-progress until the coverage requirement is addressed.
+`docutilsrs` branch coverage was 27.62%; the latest Sphinx all-target run
+passed with bounded parallelism at 75.65% branch coverage (2,508/10,298
+branches missed). The Sphinx 100% target and full-crate requirement remain
+open. `cargo fmt --all -- --check` also reports pre-existing formatting
+differences outside this change; the new discovery module passes a targeted
+rustfmt check. Treat Phase 5 as still in progress until the coverage
+requirement is addressed.
 
 Phase 6 implementation checkpoint: `src/nbconvertrs` is the canonical package
 path and the older `src/sustainablefactory/src/transform_md` copy is untouched.

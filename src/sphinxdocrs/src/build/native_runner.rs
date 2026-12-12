@@ -60,6 +60,15 @@ impl Runner for NativeMakeRunner {
     /// Python.
     fn run(&self, _program: &str, args: &[String], _cwd: &Path) -> io::Result<i32> {
         if self.py_fallback {
+            if args
+                .iter()
+                .any(|arg| arg == "--plugin" || arg.starts_with("--plugin="))
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--plugin requires a native builder; add the extension to conf.py before using the Python fallback",
+                ));
+            }
             if args.iter().any(|arg| {
                 arg == "--stat"
                     || arg == "--diff"
@@ -86,6 +95,12 @@ impl Runner for NativeMakeRunner {
         };
 
         if !is_native_builder(&parsed.builder) {
+            if !parsed.plugins.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--plugin requires a native builder; add the extension to conf.py before using the Python fallback",
+                ));
+            }
             if capture_requested(&parsed) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -120,12 +135,13 @@ impl Runner for NativeMakeRunner {
             .join(" ");
         let diff_before = snapshot_before_build(&parsed, &parsed.outputdir)?;
 
-        match SphinxApp::new(
+        match SphinxApp::new_with_plugins(
             &parsed.sourcedir,
             &parsed.outputdir,
             &parsed.doctreedir,
             &parsed.builder,
             overrides,
+            &parsed.plugins,
         ) {
             Err(e) => {
                 record_error_log(
@@ -354,6 +370,22 @@ mod tests {
             .run("sphinx-build", &args, &src)
             .unwrap_err();
         assert_eq!(forced_python.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn plugin_flag_is_rejected_before_python_fallback() {
+        let tmp = TempDir::new().unwrap();
+        let src = setup_src(&tmp);
+        let out = tmp.path().join("_build/output");
+        let doctrees = tmp.path().join("_build/.doctrees");
+        let mut args = build_args("unknown", &src, &out, &doctrees);
+        args.extend(["--plugin".into(), "example.extension".into()]);
+
+        for runner in [NativeMakeRunner::new(false), NativeMakeRunner::new(true)] {
+            let error = runner.run("sphinx-build", &args, &src).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert!(error.to_string().contains("--plugin requires a native builder"));
+        }
     }
 
     // ── native builder (latex) → SphinxApp ───────────────────────────────────

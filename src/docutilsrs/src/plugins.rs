@@ -141,9 +141,52 @@ pub fn invoke_native_parser(
         .filetypes
         .get(filetype)
         .cloned();
-    parser
-        .map(|parser| parser.parse(source, source_path, options))
-        .transpose()
+    let Some(parser) = parser else {
+        return Ok(None);
+    };
+    let mut parsed = parser.parse(source, source_path, options)?;
+    if !options.raw_enabled {
+        remove_raw_nodes(&mut parsed.tree);
+    }
+    Ok(Some(parsed))
+}
+
+fn remove_raw_nodes(tree: &mut Doctree) {
+    let mut pending = vec![tree.root()];
+    let mut raw_nodes = Vec::new();
+    while let Some(id) = pending.pop() {
+        let node = tree.node(id);
+        if matches!(node.kind, NodeKind::Raw { .. }) {
+            raw_nodes.push(id);
+        } else {
+            pending.extend(node.children.iter().copied());
+        }
+    }
+    for id in raw_nodes {
+        let children = tree.node(id).children.clone();
+        let mut descendants = children;
+        while let Some(descendant) = descendants.pop() {
+            descendants.extend(tree.node(descendant).children.iter().copied());
+            let node = tree.node_mut(descendant);
+            node.kind = NodeKind::Comment;
+            node.parent = None;
+            node.children.clear();
+        }
+        let line = tree.node(id).line;
+        tree.node_mut(id).children.clear();
+        tree.set_kind(
+            id,
+            NodeKind::SystemMessage {
+                level: 2,
+                line,
+                ty: "WARNING",
+                ids: String::new(),
+                backrefs: String::new(),
+            },
+        );
+        let paragraph = tree.append(id, NodeKind::Paragraph);
+        tree.append(paragraph, NodeKind::Text("raw content is disabled".into()));
+    }
 }
 
 /// Find the registered file type for a source suffix such as `.ipynb`.
@@ -1442,6 +1485,45 @@ mod native_source_parser_tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
+    struct RawFixtureParser;
+
+    impl NativeSourceParser for RawFixtureParser {
+        fn name(&self) -> &str {
+            "fixture-raw-filter"
+        }
+
+        fn supported_filetypes(&self) -> &[&str] {
+            &["fixture-raw-filter"]
+        }
+
+        fn suffixes(&self) -> &[&str] {
+            &[".fixture-raw-filter"]
+        }
+
+        fn parse(
+            &self,
+            _source: &str,
+            source_path: &str,
+            _options: &ParserOptions,
+        ) -> Result<ParsedSource, String> {
+            let mut tree = Doctree::new_document(source_path);
+            let raw = tree.append(
+                tree.root(),
+                crate::doctree::NodeKind::Raw {
+                    format: "html".into(),
+                },
+            );
+            tree.append(
+                raw,
+                crate::doctree::NodeKind::Text("<script>unsafe</script>".into()),
+            );
+            Ok(ParsedSource {
+                tree,
+                included_files: Vec::new(),
+            })
+        }
+    }
+
     struct FixtureParser {
         name: &'static str,
         filetypes: &'static [&'static str],
@@ -1612,6 +1694,36 @@ mod native_source_parser_tests {
                 "custom parser errors must be represented in the returned tree"
             );
         }
+    }
+
+    #[test]
+    fn native_parser_raw_nodes_are_filtered_when_raw_is_disabled() {
+        super::register_native_parser(Box::new(RawFixtureParser)).unwrap();
+        let parsed = invoke_native_parser(
+            "fixture-raw-filter",
+            "source",
+            "example.fixture-raw-filter",
+            &ParserOptions {
+                raw_enabled: false,
+                ..ParserOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(parsed.tree.node(parsed.tree.root()).children.len(), 1);
+        assert!((0..parsed.tree.nodes_len()).any(|id| matches!(
+            parsed.tree.node(id).kind,
+            crate::doctree::NodeKind::SystemMessage { level: 2, .. }
+        )));
+        assert!(
+            !(0..parsed.tree.nodes_len())
+                .any(|id| matches!(parsed.tree.node(id).kind, crate::doctree::NodeKind::Raw { .. }))
+        );
+        assert!(
+            !String::from_utf8(parsed.tree.to_bytes())
+                .unwrap()
+                .contains("<script>unsafe</script>")
+        );
     }
 
     #[test]

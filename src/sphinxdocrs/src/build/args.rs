@@ -40,6 +40,8 @@ pub struct BuildArgs {
     pub scan_requirements: bool,
     /// When `true`, list available themes without starting a build.
     pub list_themes: bool,
+    /// When `true`, list discovered Python plugin entry points without loading them.
+    pub list_entry_points: bool,
     /// Explicitly opted-in extension names from `--plugin`.
     pub plugins: Vec<String>,
     /// Print Git-style diffstat for generated output changes.
@@ -105,12 +107,17 @@ pub fn parse_args(argv: &[String]) -> Result<BuildArgs, ParseError> {
     );
     let confdir_raw = m.get_one::<String>("confdir").map(|s| s.as_str());
     let list_themes = m.get_flag("list_themes");
-    let confdir =
-        if list_themes && sourcedir.as_os_str().is_empty() && confdir_raw.is_none() && !noconfig {
-            None
-        } else {
-            parse_confdir(noconfig, confdir_raw, &sourcedir)
-        };
+    let list_entry_points = m.get_flag("list_entry_points");
+    let metadata_listing = list_themes || list_entry_points;
+    let confdir = if metadata_listing
+        && sourcedir.as_os_str().is_empty()
+        && confdir_raw.is_none()
+        && !noconfig
+    {
+        None
+    } else {
+        parse_confdir(noconfig, confdir_raw, &sourcedir)
+    };
 
     validate_filenames(force_all, &filenames)?;
 
@@ -173,6 +180,7 @@ pub fn parse_args(argv: &[String]) -> Result<BuildArgs, ParseError> {
         exception_on_warning: m.get_flag("exception_on_warning"),
         scan_requirements: m.get_flag("scan_requirements"),
         list_themes,
+        list_entry_points,
         plugins,
         stat: m.get_flag("stat"),
         diff: m.get_flag("diff"),
@@ -474,12 +482,27 @@ mod tests {
     fn list_themes_does_not_require_build_paths_or_implicitly_select_cwd_config() {
         let parsed = parse_args(&["--list-themes".into()]).unwrap();
         assert!(parsed.list_themes);
+        assert!(!parsed.list_entry_points);
         assert!(parsed.sourcedir.as_os_str().is_empty());
         assert!(parsed.outputdir.as_os_str().is_empty());
         assert_eq!(parsed.confdir, None);
 
         let explicit = parse_args(&["--list-themes".into(), "-c".into(), "docs".into()]).unwrap();
         assert_eq!(explicit.confdir, Some(PathBuf::from("docs")));
+    }
+
+    #[test]
+    fn list_entry_points_does_not_require_build_paths_or_load_cwd_config() {
+        let parsed = parse_args(&["--list-entry-points".into()]).unwrap();
+        assert!(!parsed.list_themes);
+        assert!(parsed.list_entry_points);
+        assert!(parsed.sourcedir.as_os_str().is_empty());
+        assert!(parsed.outputdir.as_os_str().is_empty());
+        assert_eq!(parsed.confdir, None);
+
+        let both = parse_args(&["--list-themes".into(), "--list-entry-points".into()]).unwrap();
+        assert!(both.list_themes && both.list_entry_points);
+        assert_eq!(both.confdir, None);
     }
 
     #[test]

@@ -414,6 +414,22 @@ fn build_list_themes_avoids_cwd_conf_and_includes_explicitly_registered_themes()
         String::from_utf8_lossy(&no_config.stdout).contains("sphinxdocrs_basic\tnative")
     );
 
+    let local_theme = tmp.path().join("themes/cli-theme");
+    std::fs::create_dir_all(&local_theme).unwrap();
+    std::fs::write(local_theme.join("theme.toml"), "[theme]\n").unwrap();
+    let overridden = run(
+        BUILD_RS,
+        &["--list-themes", "-D", "html_theme_path=themes"],
+        tmp.path(),
+    );
+    assert_exit(&overridden, 0);
+    assert!(
+        String::from_utf8_lossy(&overridden.stdout).contains("cli-theme\thtml_theme_path"),
+        "expected the -D theme path, stdout={} stderr={}",
+        String::from_utf8_lossy(&overridden.stdout),
+        String::from_utf8_lossy(&overridden.stderr)
+    );
+
     let confdir = tmp.path().join("configured");
     std::fs::create_dir(&confdir).unwrap();
     std::fs::write(
@@ -438,6 +454,62 @@ fn build_list_themes_avoids_cwd_conf_and_includes_explicitly_registered_themes()
         "expected the explicitly registered theme, stdout={} stderr={}",
         String::from_utf8_lossy(&configured.stdout),
         String::from_utf8_lossy(&configured.stderr)
+    );
+}
+
+#[test]
+fn build_list_entry_points_is_metadata_only_and_avoids_cwd_configuration() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(
+        tmp.path().join("conf.py"),
+        "raise AssertionError('CWD configuration must not run')\n",
+    )
+    .unwrap();
+    let listed = run(BUILD_RS, &["--list-entry-points"], tmp.path());
+    assert_exit(&listed, 0);
+    let stdout = String::from_utf8_lossy(&listed.stdout);
+    assert!(stdout.starts_with("GROUP\tNAME\tVALUE\tDISTRIBUTION"));
+    assert!(!stdout.contains("CWD configuration must not run"));
+}
+
+#[test]
+fn build_plugin_flag_fails_clearly_for_python_builder_fallback() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("docs");
+    std::fs::create_dir(&source).unwrap();
+    let output = tmp.path().join("out");
+    let result = run(
+        BUILD_RS,
+        &[
+            "-b",
+            "unsupported-builder",
+            "--plugin",
+            "example.extension",
+            source.to_str().unwrap(),
+            output.to_str().unwrap(),
+        ],
+        tmp.path(),
+    );
+    assert_exit(&result, 2);
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("--plugin requires a native builder")
+    );
+
+    let forced_python = run(
+        BUILD_RS,
+        &[
+            "--use-python-impl",
+            "--plugin",
+            "example.extension",
+            source.to_str().unwrap(),
+            output.to_str().unwrap(),
+        ],
+        tmp.path(),
+    );
+    assert_exit(&forced_python, 2);
+    assert!(
+        String::from_utf8_lossy(&forced_python.stderr)
+            .contains("--plugin requires a native builder")
     );
 }
 

@@ -941,4 +941,20 @@ msgstr "Hallo"
         let v = language_variants("fr");
         assert_eq!(v, vec!["fr"]);
     }
+
+    #[test]
+    fn po_catalog_handles_header_merge_multiline_msgstr_unquoted_and_lookup() {
+        let po1 = "msgid \"\"\nmsgstr \"Content-Type: text/plain\\n\"\n\nmsgid \"Hello\"\nmsgstr \"Sal\"\n\"ut\"\n\nmsgid \"Blank\"\nmsgstr \"\"\n";
+        let po2 = "msgid \"\"\nmsgstr \"OtherHeader\\n\"\n\nmsgid \"World\"\nmsgstr \"Monde\"\n";
+        let mut cat1 = PoCatalog::parse(po1);
+        let cat2 = PoCatalog::parse(po2);
+        assert_eq!(cat1.header(), "Content-Type: text/plain\n");
+        assert_eq!(cat1.lookup("Hello"), Some("Salut"));
+        assert_eq!(cat1.lookup("Blank"), None);
+        cat1.merge(cat2);
+        // Existing non-empty header is preserved on merge.
+        assert_eq!(cat1.header(), "Content-Type: text/plain\n");
+        assert_eq!(cat1.lookup("World"), Some("Monde"));
+        assert_eq!(strip_po_quotes("unquoted"), "unquoted");
+    }
 }

@@ -689,4 +689,45 @@ mod tests {
         let tex2 = docutilsrs::latex(&tree2, &LatexOptions::default(), &CommonOptions::default());
         assert!(tex2.contains(r"\begin{sphinxthebibliography}{1}"));
     }
+
+    #[test]
+    fn configured_documents_and_build_all_cover_errors_discovery_and_elements() {
+        use crate::config::ConfigVal;
+
+        let src = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        std::fs::write(src.path().join("index.rst"), "Main\n====\n\nBody.\n").unwrap();
+        let project =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+
+        // Non-list entry in latex_documents returns an error.
+        let mut bad_cfg = crate::config::SphinxConfig::new_defaults();
+        bad_cfg.set(
+            "latex_documents",
+            ConfigVal::List(vec![ConfigVal::Str("bad".into())]),
+        );
+        let bad_env = crate::environment::BuildEnvironment::new(
+            bad_cfg,
+            project.clone(),
+            src.path(),
+            out.path(),
+        );
+        assert!(LatexBuilder::configured_documents(&bad_env).unwrap().is_empty());
+
+        // Custom latex_elements key + empty env.all_docs (discovers from srcdir).
+        let mut cfg = crate::config::SphinxConfig::new_defaults();
+        cfg.set(
+            "latex_elements",
+            ConfigVal::Map(vec![(
+                "preamble".into(),
+                ConfigVal::Str("\\usepackage{custom}".into()),
+            )]),
+        );
+        let env =
+            crate::environment::BuildEnvironment::new(cfg, project, src.path(), out.path());
+        let result = LatexBuilder::new()
+            .build_all(src.path(), out.path(), &env)
+            .unwrap();
+        assert_eq!(result.written, 1);
+    }
 }

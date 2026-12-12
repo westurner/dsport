@@ -156,3 +156,20 @@ impl ApidocOptions {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ApidocOptions;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn effective_automodule_options_prefers_explicit_options() {
+        let mut settings = ApidocOptions::new("pkg".into(), "out".into());
+        settings.automodule_options =
+            BTreeSet::from(["members".to_string(), "undoc-members".to_string()]);
+        assert_eq!(
+            settings.effective_automodule_options(),
+            BTreeSet::from(["members".to_string(), "undoc-members".to_string()])
+        );
+    }
+}

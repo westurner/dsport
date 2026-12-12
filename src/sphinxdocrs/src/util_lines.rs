@@ -214,4 +214,12 @@ mod tests {
         let err = parse_line_num_spec("3-1", 10).unwrap_err();
         assert!(err.contains("invalid line number spec"), "got: {err}");
     }
+
+    #[test]
+    fn error_zero_empty_and_double_dash_prefix() {
+        assert!(parse_line_num_spec("0", 10).is_err());
+        assert!(parse_line_num_spec("", 10).is_err());
+        assert!(parse_line_num_spec("1,,2", 10).is_err());
+        assert!(parse_line_num_spec("-2-3", 10).is_err());
+    }
 }

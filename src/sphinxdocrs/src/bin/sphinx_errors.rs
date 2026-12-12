@@ -153,6 +153,13 @@ mod tests {
     }
 
     #[test]
+    fn run_rejects_missing_source_and_db_arguments() {
+        assert!(run(Args::parse_from(["sphinx-errors-rs"])).is_err());
+        assert!(run(Args::parse_from(["sphinx-errors-rs", "--format", "sqlite"])).is_err());
+        assert!(run(Args::parse_from(["sphinx-errors-rs", "build.log"])).is_err());
+    }
+
+    #[test]
     fn print_error_formats_all_location_shapes() {
         for (path, line, char_number) in [
             ("index.rst", Some(4), Some(2)),

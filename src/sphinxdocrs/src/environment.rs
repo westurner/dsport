@@ -17158,6 +17158,303 @@ options:
             smartquote_text("\"Open\" and it's \"closed\"... -- yes"),
             "“Open” and it’s “closed”… — yes"
         );
+        assert_eq!(smartquote_text("'Single' and ' "), "‘Single’ and ’ ");
         assert_eq!(smartquote_text("\""), "”");
+    }
+
+    #[test]
+    fn smartquotes_and_preprocessors_cover_domain_skips_includes_literalincludes_and_toctrees() {
+        // apply_smartquotes skips c:, cpp:, js:, py:, rst: inline/object classes.
+        let mut sq_tree = Doctree::new_document("sq");
+        for cls in ["c:func", "cpp:func", "js:func", "py:func", "rst:dir"] {
+            let id = sq_tree.append(
+                sq_tree.root(),
+                NodeKind::Inline {
+                    classes: cls.into(),
+                },
+            );
+            sq_tree.append(id, NodeKind::Text("\"quoted\"--kept".into()));
+        }
+        let plain = sq_tree.append(sq_tree.root(), NodeKind::Paragraph);
+        sq_tree.append(plain, NodeKind::Text("\"quoted\"--changed".into()));
+        apply_smartquotes(&mut sq_tree);
+        let texts: Vec<String> = (0..sq_tree.nodes_len())
+            .filter_map(|id| match &sq_tree.node(id).kind {
+                NodeKind::Text(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts[..5].iter().all(|t| t == "\"quoted\"--kept"));
+        assert_eq!(texts[5], "“quoted”—changed");
+
+        // Standard include `<...>` is preserved; normal include works.
+        let tmp = tempfile::TempDir::new().unwrap();
+        assert_eq!(
+            expand_rst_includes(".. include:: <isonum.txt>\n", tmp.path(), "utf-8"),
+            ".. include:: <isonum.txt>"
+        );
+
+        // LaTeX toctree with hidden=true, comment, empty line, and single-line end.
+        let latex_src = "\\begin{toctree}[hidden=true]\n% comment\n\n  hidden_doc\n\\end{toctree}\n\\begin{toctree}[]\\end{toctree}\n";
+        assert!(scan_toctree_entries_with_titles(latex_src).is_empty());
+        assert_eq!(
+            scan_hidden_toctree_entries_with_titles_mode(latex_src, true),
+            vec![("hidden_doc".into(), None)]
+        );
+
+        // qualify_primary_domain_data_directives
+        assert!(qualify_primary_domain_data_directives(".. data:: X\n", "cpp").is_none());
+        let qualified = qualify_primary_domain_data_directives(".. data:: X\n", "py").unwrap();
+        assert!(qualified.contains(".. py:data:: X"));
+
+        // literalinclude with :caption:, absolute path, and missing colon option.
+        let abs_sample = tmp.path().join("sample.py");
+        std::fs::write(&abs_sample, "x = 1\n").unwrap();
+        let lit = expand_rst_literalincludes(
+            &format!(
+                ".. literalinclude:: {}\n   :caption: Sample Code\n   ignored\n",
+                abs_sample.display()
+            ),
+            tmp.path(),
+            "utf-8",
+        );
+        assert!(lit.contains("Sample Code"));
+        assert!(lit.contains("x = 1"));
+    }
+
+    #[test]
+    fn signature_warnings_wrapping_and_cpp_mangling_cover_expression_and_type_variants() {
+        // Fallback warning with unterminated literal & escaped quote.
+        let mut tree = Doctree::new_document("sig");
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "c var".into(),
+                ids: "x".into(),
+                no_contents_entry: false,
+                sig_text: r#"c:var int x = "unterminated\""#.into(),
+                signature_references: vec![],
+                source_link: None,
+            },
+        );
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "py function".into(),
+                ids: "y".into(),
+                no_contents_entry: false,
+                sig_text: "py:function f()".into(),
+                signature_references: vec![],
+                source_link: None,
+            },
+        );
+        let warns = signature_expression_fallback_warnings("sig", &tree);
+        assert_eq!(warns.len(), 1);
+        assert!(warns[0].contains("Parsing of expression failed"));
+
+        // Wrapping skips empty params, short signatures, and :single-line-parameter-list:.
+        assert!(wrap_domain_function_signature("py:function f(int a)", 5).is_none());
+        assert!(wrap_domain_function_signature("c:function f(int a)", 100).is_none());
+        assert!(wrap_domain_function_signature("c:function f()", 5).is_none());
+        assert!(has_single_line_parameter_option(
+            ".. c:function:: void f(int a)\n   :single-line-parameter-list:\n",
+            Some(1),
+            "c:function void f(int a)"
+        ));
+
+        // C++ expression and type encodings.
+        for expr in [
+            "123",
+            "this",
+            "(int)x",
+            "sizeof(x)",
+            "sizeof x",
+            "sizeof...(Args)",
+            "alignof(int)",
+            "noexcept(f())",
+            "typeid(int)",
+            "static_cast<int>(x)",
+            "a += 1",
+            "a ? b : c",
+            "a, b",
+            "f(1)",
+            "arr[0]",
+            "new int[3]{1}",
+            "delete[] p",
+            "1.5f",
+            "'a'",
+            r#""hi\x41\101""#,
+        ] {
+            let _ = cpp_encode_expression_v2(expr);
+        }
+        assert!(cpp_encode_type("int&&").is_some());
+        assert!(cpp_encode_type("int*").is_some());
+        assert!(cpp_encode_type("int (*fp)(int, char)").is_some());
+        assert!(cpp_encode_type("int (int)").is_some());
+        assert!(cpp_encode_type("int (Cls::*mp)(double) const volatile").is_some());
+        assert!(cpp_reference_candidates("ns::Cls::fn()").contains(&"ns::Cls::fn".to_string()));
+    }
+
+    #[test]
+    fn c_family_docfields_and_rust_snapshot_extraction_cover_all_groups_and_visibilities() {
+        let rst = "\
+.. cpp:function:: template<typename T> void f(T x)
+
+   :param T x: input
+   :tparam T: type param
+   :template parameter U: extra template
+   :throws Error: failure
+   :retval 0: success
+   :returns: status
+
+.. c:function:: int g(int a)
+
+   :rtype: int
+";
+        let mut tree = docutilsrs::parse_rst_for_sphinx(
+            rst,
+            "api",
+            docutilsrs::TitlePromotion::Preserve,
+            true,
+        );
+        apply_c_family_docfield_transform(&mut tree);
+        let html = docutilsrs::html5(
+            &tree,
+            &docutilsrs::cli::Html5Options::default(),
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+        assert!(html.contains("Parameters"));
+        assert!(html.contains("Throws"));
+        assert!(html.contains("Return values"));
+        assert!(html.contains("Template Parameters"));
+        assert!(html.contains("Return type"));
+
+        // Rust source snapshot extraction: pub, pub(crate), private, static, macro_rules!, impl, test.
+        let tmp = tempfile::TempDir::new().unwrap();
+        let rust_code = r#"
+/// Public macro doc
+#[allow(unused)]
+macro_rules! my_mac { () => {}; }
+
+pub static MY_STAT: i32 = 1;
+
+pub(crate) struct Boxed {
+    pub field: i32,
+}
+
+impl Boxed {
+    pub fn method(&self) {}
+    fn priv_method(&self) {}
+}
+
+#[test]
+fn unit_case() {}
+"#;
+        let snap_no_tests = extract_rust_source_snapshot(
+            tmp.path(),
+            "src/lib.rs",
+            "demo",
+            rust_code,
+            false,
+            false,
+        );
+        assert!(snap_no_tests.declarations.iter().any(|d| d.short_name == "MY_STAT"));
+        assert!(!snap_no_tests.declarations.iter().any(|d| d.short_name == "unit_case"));
+
+        let snap_with_tests = extract_rust_source_snapshot(
+            tmp.path(),
+            "src/lib.rs",
+            "demo",
+            rust_code,
+            true,
+            true,
+        );
+        assert!(snap_with_tests.declarations.iter().any(|d| d.short_name == "my_mac"));
+        assert!(snap_with_tests.declarations.iter().any(|d| d.short_name == "unit_case"));
+        assert!(snap_with_tests.declarations.iter().any(|d| d.short_name == "priv_method"));
+    }
+
+    #[test]
+    fn environment_parse_and_resolve_cover_highlight_disabled_xrefs_and_sphinxgrep_errors() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let src = tmp.path().join("src");
+        let dt = tmp.path().join("dt");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dt).unwrap();
+        let config = SphinxConfig::new_defaults();
+        let project = EnvProject::new(&src, &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(config, project, &src, &dt);
+        let rst = "\
+Title
+=====
+
+   .. highlight:: ignored_indented
+
+.. highlight:: none
+
+.. code-block::
+
+   plain
+
+See :!ref:`disabled`, :!py:func:`disabled_py`, :!rst:dir:`disabled_rst`, and `dl <https://example.test/f.zip>`_.
+";
+        let mut tree = env.parse_source("index", rst).unwrap();
+        let builder = crate::builders::html::HtmlBuilder::new();
+        env.resolve_xref_nodes_with_builder(&mut tree, "index", &builder);
+        assert!(env.apply_highlight_language(rst).is_some());
+
+        // sphinxgrep :docindex: without docindex-search feature returns BuildError.
+        #[cfg(not(feature = "docindex-search"))]
+        {
+            let sg_rst = ".. sphinxgrep:: query\n   :doctrees: dt\n   :docindex:\n   :docindex-path: idx.json\n   :docindex-type: rst\n";
+            std::fs::write(src.join("sg.rst"), sg_rst).unwrap();
+            assert!(env.read_one_with_source("sg", sg_rst).is_err());
+        }
+    }
+
+    #[test]
+    fn environment_covers_sphinxgrep_c_alias_and_cpp_constraint_expressions() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let src = tmp.path().join("src");
+        let dt = tmp.path().join("dt");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dt).unwrap();
+        std::fs::write(src.join("conf.py"), "").unwrap();
+        std::fs::write(src.join("demo.rst"), "Demo\n====\n\nfind_this_token\n").unwrap();
+
+        let mut env = BuildEnvironment::new(
+            SphinxConfig::new_defaults(),
+            EnvProject::new(&src, &[(".rst", "restructuredtext")]),
+            &src,
+            &dt,
+        );
+        let sg_doc = ".. sphinxgrep:: find_this_token\n   :tool: grep\n   :format: table\n   :no-sandbox:\n   :exclude-build:\n   :include-downloads:\n   :exclude-drafts:\n   :include-static:\n   :args: -n\n   :limit: 5\n";
+        env.read_one_with_source("sg", sg_doc).unwrap();
+
+        // c:alias empty and missing targets, plus python docfields (:canonical:, :type:).
+        let alias_doc = "\
+.. c:alias::
+
+.. c:alias:: missing_c_sym
+
+.. py:class:: Widget
+   :canonical: pkg.Widget
+
+   :param int x: value
+   :type x: int
+   :rtype: bool
+";
+        let mut tree = env.parse_source("alias", alias_doc).unwrap();
+        let builder = crate::builders::html::HtmlBuilder::new();
+        env.resolve_xref_nodes_with_builder(&mut tree, "alias", &builder);
+
+        // cpp constraint expressions (&&, ||, casts, new/delete, requires).
+        assert!(cpp_encode_constraint_expression("A && B || C").is_some());
+        assert!(cpp_encode_expression_v2("dynamic_cast<int*>(p)").is_some());
+        assert!(cpp_encode_expression_v2("const_cast<int*>(p)").is_some());
+        assert!(cpp_encode_expression_v2("reinterpret_cast<char*>(p)").is_some());
+        assert!(cpp_encode_expression_v2("new int").is_some());
+        assert!(cpp_encode_expression_v2("delete p").is_some());
+        assert!(cpp_encode_member_function_pointer_type("bad").is_none());
     }
 }

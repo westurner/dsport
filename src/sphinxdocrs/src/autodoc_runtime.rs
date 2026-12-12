@@ -865,6 +865,82 @@ mod tests {
             assert!(py.import("fake_pkg_xyz").is_ok());
             assert!(py.import("fake_pkg_xyz.sub").is_ok());
             assert!(py.import("fake_pkg_xyz.sub.leaf").is_ok());
+
+            // Installing mock for an already-importable module (`json`) is a no-op.
+            install_mock_imports(py, &["json".to_string()]).unwrap();
+            // Installing a second submodule under an existing mocked parent reuses parent.
+            install_mock_imports(py, &["fake_pkg_xyz.other".to_string()]).unwrap();
+            assert!(py.import("fake_pkg_xyz.other").is_ok());
+        });
+    }
+
+    #[test]
+    fn format_simple_attribute_value_covers_bool_float_tuple_dict_and_unformattable() {
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(
+                c"
+class CustomObj:
+    pass
+values = {
+    't': True,
+    'f': 3.5,
+    't1': (1,),
+    't2': (1, 'a'),
+    't_bad': (CustomObj(),),
+    'l_bad': [CustomObj()],
+    'd_ok': {'k': 2},
+    'd_bad': {'k': CustomObj()},
+}
+",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+            let values = globals.get_item("values").unwrap().unwrap();
+            let dict = values.cast::<PyDict>().unwrap();
+            assert_eq!(
+                format_simple_attribute_value(&dict.get_item("t").unwrap().unwrap())
+                    .unwrap()
+                    .as_deref(),
+                Some("True")
+            );
+            assert_eq!(
+                format_simple_attribute_value(&dict.get_item("f").unwrap().unwrap())
+                    .unwrap()
+                    .as_deref(),
+                Some("3.5")
+            );
+            assert_eq!(
+                format_simple_attribute_value(&dict.get_item("t1").unwrap().unwrap())
+                    .unwrap()
+                    .as_deref(),
+                Some("(1,)")
+            );
+            assert_eq!(
+                format_simple_attribute_value(&dict.get_item("t2").unwrap().unwrap())
+                    .unwrap()
+                    .as_deref(),
+                Some("(1, 'a')")
+            );
+            assert_eq!(
+                format_simple_attribute_value(&dict.get_item("t_bad").unwrap().unwrap()).unwrap(),
+                None
+            );
+            assert_eq!(
+                format_simple_attribute_value(&dict.get_item("l_bad").unwrap().unwrap()).unwrap(),
+                None
+            );
+            assert_eq!(
+                format_simple_attribute_value(&dict.get_item("d_ok").unwrap().unwrap())
+                    .unwrap()
+                    .as_deref(),
+                Some("{'k': 2}")
+            );
+            assert_eq!(
+                format_simple_attribute_value(&dict.get_item("d_bad").unwrap().unwrap()).unwrap(),
+                None
+            );
         });
     }
 }

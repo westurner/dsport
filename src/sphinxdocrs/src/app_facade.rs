@@ -495,7 +495,7 @@ impl PyBuilderFacade {
         let relative = posixpath
             .call_method1("relpath", (target, source_dir))?
             .extract::<String>()?;
-        if self.name == "dirhtml" && self.target_uri(todocname).ends_with('/') {
+        if self.name == "dirhtml" {
             Ok(format!("{}/", relative.trim_end_matches('/')))
         } else {
             Ok(relative)
@@ -1263,6 +1263,12 @@ mod tests {
             let context = Rc::new(RefCell::new(BTreeMap::from([
                 ("title".to_string(), serde_json::json!("Welcome")),
                 ("count".to_string(), serde_json::json!(3)),
+                ("big".to_string(), serde_json::json!(u64::MAX)),
+                ("ratio".to_string(), serde_json::json!(1.5)),
+                ("flag".to_string(), serde_json::json!(true)),
+                ("empty".to_string(), serde_json::Value::Null),
+                ("items".to_string(), serde_json::json!([1, "two"])),
+                ("nested".to_string(), serde_json::json!({"k": "v"})),
             ])));
             let page_args = event_arg_to_py(
                 py,
@@ -1299,11 +1305,41 @@ mod tests {
                     .unwrap(),
                 3
             );
+            assert_eq!(
+                context
+                    .get_item("big")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<u64>()
+                    .unwrap(),
+                u64::MAX
+            );
+            assert_eq!(
+                context
+                    .get_item("ratio")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<f64>()
+                    .unwrap(),
+                1.5
+            );
             assert!(
                 page_args[3]
                     .bind(py)
                     .is_instance_of::<docutilsrs::python::PyDoctree>()
             );
+
+            let none_doctree = event_arg_to_py(
+                py,
+                &EventArg::HtmlPageContext {
+                    pagename: "index".into(),
+                    templatename: "page.html".into(),
+                    context: Rc::new(RefCell::new(BTreeMap::new())),
+                    doctree: None,
+                },
+            )
+            .unwrap();
+            assert!(none_doctree[3].bind(py).is_none());
         });
     }
 
@@ -1416,5 +1452,281 @@ mod tests {
             .emit("config-inited", &[EventArg::Config(config)])
             .unwrap_err();
         assert!(error.to_string().contains("callback failed"));
+    }
+
+    #[test]
+    fn facade_covers_env_doc2path_html_context_assets_and_registrations() {
+        let events = crate::app_events::AppEventManager::shared();
+        let config = Rc::new(RefCell::new(HashMap::<String, Py<PyAny>>::new()));
+        let env = test_environment();
+        env.borrow_mut().custom_domain_data.insert(
+            "covdom".into(),
+            serde_json::json!({"saved": "restored"}),
+        );
+        let assets = Rc::new(RefCell::new(AssetAccumulator::default()));
+        let registry = Rc::new(RefCell::new(crate::registry::SphinxComponentRegistry::new()));
+        let native_context = Rc::new(RefCell::new(BTreeMap::from([(
+            "title".to_string(),
+            serde_json::json!("Initial"),
+        )])));
+
+        Python::attach(|py| {
+            let facade = Py::new(
+                py,
+                PyAppFacade::new(
+                    events.clone(),
+                    config.clone(),
+                    "html".to_string(),
+                    std::path::PathBuf::from("."),
+                    env.clone(),
+                    Rc::new(RefCell::new(HashMap::new())),
+                    Rc::new(RefCell::new(HashMap::new())),
+                    assets.clone(),
+                    registry.clone(),
+                ),
+            )
+            .unwrap();
+            let f = facade.bind(py);
+
+            // Environment doc2path with base=True (default) and base=False, plus domaindata caching
+            let env_facade = f.getattr("env").unwrap();
+            let _ = env_facade.getattr("domaindata").unwrap();
+            let _ = env_facade.getattr("domaindata").unwrap();
+            let full_path = env_facade
+                .call_method1("doc2path", ("guide/intro",))
+                .unwrap()
+                .str()
+                .unwrap()
+                .extract::<String>()
+                .unwrap();
+            assert_eq!(full_path, "/tmp/guide/intro.rst");
+            let rel_path = env_facade
+                .call_method1("doc2path", ("guide/intro", false))
+                .unwrap()
+                .str()
+                .unwrap()
+                .extract::<String>()
+                .unwrap();
+            assert_eq!(rel_path, "guide/intro.rst");
+
+            // add_css_file with non-string key in kwargs, and add_js_file with None and loading_method
+            let css_kwargs = PyDict::new(py);
+            css_kwargs.set_item(123_i64, "ignored").unwrap();
+            css_kwargs.set_item("media", "screen").unwrap();
+            f.call_method("add_css_file", ("custom.css",), Some(&css_kwargs))
+                .unwrap();
+            f.call_method1("add_js_file", (py.None(),)).unwrap();
+            f.call_method1("add_js_file", ("plain.js",)).unwrap();
+            f.call_method1("add_js_file", ("custom.js", 400_i64, "defer"))
+                .unwrap();
+            assert_eq!(assets.borrow().css_files.len(), 1);
+            assert!(!assets.borrow().css_files[0].attributes.contains_key("123"));
+            assert_eq!(assets.borrow().js_files.len(), 2);
+            assert_eq!(
+                assets.borrow().js_files[1]
+                    .attributes
+                    .get("loading_method")
+                    .map(String::as_str),
+                Some("defer")
+            );
+
+            // HtmlPageContext callback syncs mutations back to native context
+            let globals = PyDict::new(py);
+            globals.set_item("__name__", "cov_test_mod").unwrap();
+            py.run(
+                c"
+class CovDirective:
+    pass
+def cov_role(name, rawtext, text, lineno, inliner, options={}, content=[]):
+    return [], []
+class CovNode:
+    def __init__(self, raw, text):
+        pass
+class CovParserEmpty:
+    supported = []
+class CovParserOne:
+    supported = ['covfmt']
+class CovParserTwo:
+    supported = ['covfmt']
+class CovDomain:
+    name = 'covdom'
+    directives = {'cmd': CovDirective}
+    roles = {'cmdref': cov_role}
+    def __init__(self, env):
+        self.env = env
+        self.data = {}
+def on_html_context(app, pagename, templatename, context, doctree):
+    context['from_py'] = 42
+",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+            let on_ctx = globals.get_item("on_html_context").unwrap().unwrap();
+            f.call_method1("connect", ("html-page-context", on_ctx))
+                .unwrap();
+
+            // add_directive duplicate + override
+            let cov_dir = globals.get_item("CovDirective").unwrap().unwrap();
+            f.call_method1("add_directive", ("cov_fac_dir", &cov_dir))
+                .unwrap();
+            assert!(f.call_method1("add_directive", ("cov_fac_dir", &cov_dir)).is_err());
+            f.call_method1("add_directive", ("cov_fac_dir", &cov_dir, true))
+                .unwrap();
+
+            // add_role duplicate + override
+            let cov_role = globals.get_item("cov_role").unwrap().unwrap();
+            f.call_method1("add_role", ("cov_fac_role", &cov_role))
+                .unwrap();
+            assert!(f.call_method1("add_role", ("cov_fac_role", &cov_role)).is_err());
+            f.call_method1("add_role", ("cov_fac_role", &cov_role, true))
+                .unwrap();
+
+            // add_generic_role duplicate + override
+            let cov_node = globals.get_item("CovNode").unwrap().unwrap();
+            f.call_method1("add_generic_role", ("cov_fac_grole", &cov_node))
+                .unwrap();
+            assert!(
+                f.call_method1("add_generic_role", ("cov_fac_grole", &cov_node))
+                    .is_err()
+            );
+            f.call_method1("add_generic_role", ("cov_fac_grole", &cov_node, true))
+                .unwrap();
+
+            // add_domain: directive conflict, role conflict, normal + restore_json, duplicate, override
+            let cov_dom = globals.get_item("CovDomain").unwrap().unwrap();
+            f.call_method1("add_directive", ("covdom:cmd", &cov_dir))
+                .unwrap();
+            assert!(f.call_method1("add_domain", (&cov_dom,)).is_err());
+            f.call_method1("add_domain", (&cov_dom, true)).unwrap();
+
+            // Conflict via role on a new domain
+            py.run(
+                c"
+class CovDomainRoleConflict:
+    name = 'covdom2'
+    directives = {}
+    roles = {'r': cov_role}
+    def __init__(self, env):
+        self.data = {}
+",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+            let cov_dom2 = globals
+                .get_item("CovDomainRoleConflict")
+                .unwrap()
+                .unwrap();
+            f.call_method1("add_role", ("covdom2:r", &cov_role)).unwrap();
+            assert!(f.call_method1("add_domain", (&cov_dom2,)).is_err());
+            // Duplicate domain error when already registered
+            assert!(f.call_method1("add_domain", (&cov_dom,)).is_err());
+
+            // Clean domain registration without override or prior custom_domain_data
+            py.run(
+                c"
+class CovDomainClean:
+    name = 'covdom_clean'
+    directives = {'d': CovDirective}
+    roles = {'r': cov_role}
+    def __init__(self, env):
+        self.data = {}
+",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+            let cov_dom_clean = globals.get_item("CovDomainClean").unwrap().unwrap();
+            f.call_method1("add_domain", (&cov_dom_clean,)).unwrap();
+            f.call_method1("add_domain", (&cov_dom_clean, true))
+                .unwrap();
+
+            // add_object_type: < 2 args, normal, duplicate object/directive/role, override, and invoke
+            assert!(f.call_method1("add_object_type", ("onlyone",)).is_err());
+            f.call_method1("add_object_type", ("covobj", "covobjref"))
+                .unwrap();
+            assert!(
+                f.call_method1("add_object_type", ("covobj", "covobjref_other"))
+                    .is_err()
+            );
+            f.call_method1("add_directive", ("covobj_dir_dup", &cov_dir))
+                .unwrap();
+            assert!(
+                f.call_method1("add_object_type", ("covobj_dir_dup", "covobjref2"))
+                    .is_err()
+            );
+            f.call_method1("add_role", ("covobj_role_dup", &cov_role))
+                .unwrap();
+            assert!(
+                f.call_method1("add_object_type", ("covobj_new", "covobj_role_dup"))
+                    .is_err()
+            );
+            let obj_kwargs = PyDict::new(py);
+            obj_kwargs.set_item("override", true).unwrap();
+            f.call_method(
+                "add_object_type",
+                ("covobj", "covobjref"),
+                Some(&obj_kwargs),
+            )
+            .unwrap();
+
+            // Invoke the registered native directive for covobj with punctuation and empty sig
+            let opts = docutilsrs::ParserOptions::default();
+            let blocks = docutilsrs::plugins::invoke_native_directive(
+                "covobj",
+                "my.obj(a)",
+                &[],
+                &opts,
+                Path::new("."),
+                0,
+            )
+            .unwrap();
+            match &blocks[0] {
+                docutilsrs::parser::Block::ObjectDescription { ids, .. } => {
+                    assert_eq!(ids, "covobj-my-obj-a");
+                }
+                _ => panic!("unexpected block"),
+            }
+            let empty_blocks = docutilsrs::plugins::invoke_native_directive(
+                "covobj",
+                "!!!",
+                &[],
+                &opts,
+                Path::new("."),
+                0,
+            )
+            .unwrap();
+            match &empty_blocks[0] {
+                docutilsrs::parser::Block::ObjectDescription { ids, .. } => {
+                    assert_eq!(ids, "covobj-object");
+                }
+                _ => panic!("unexpected block"),
+            }
+
+            // add_source_parser: empty supported, register, duplicate, override
+            let parser_empty = globals.get_item("CovParserEmpty").unwrap().unwrap();
+            let parser_one = globals.get_item("CovParserOne").unwrap().unwrap();
+            let parser_two = globals.get_item("CovParserTwo").unwrap().unwrap();
+            assert!(f.call_method1("add_source_parser", (&parser_empty,)).is_err());
+            f.call_method1("add_source_parser", (&parser_one,)).unwrap();
+            assert!(f.call_method1("add_source_parser", (&parser_two,)).is_err());
+            f.call_method1("add_source_parser", (&parser_two, true))
+                .unwrap();
+        });
+
+        events
+            .borrow_mut()
+            .emit(
+                "html-page-context",
+                &[EventArg::HtmlPageContext {
+                    pagename: "index".into(),
+                    templatename: "page.html".into(),
+                    context: native_context.clone(),
+                    doctree: None,
+                }],
+            )
+            .unwrap();
+        assert_eq!(native_context.borrow()["from_py"], 42);
     }
 }

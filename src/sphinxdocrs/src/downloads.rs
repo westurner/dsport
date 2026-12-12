@@ -121,5 +121,10 @@ mod tests {
             DownloadTarget::resolve(srcdir.path(), "guide/page", "../assets/file.txt").is_some()
         );
         assert!(DownloadTarget::resolve(srcdir.path(), "guide/page", "missing.txt").is_none());
+        assert!(
+            DownloadTarget::resolve(srcdir.path(), "guide/page", "https://example.com/a.zip")
+                .is_none()
+        );
+        assert!(DownloadTarget::resolve(srcdir.path(), "guide/page", "").is_none());
     }
 }

@@ -333,4 +333,30 @@ mod tests {
         let s = parse_args(&argv(&["-p", "P"])).unwrap();
         assert!(!is_fully_specified(&s));
     }
+
+    #[test]
+    fn language_extensions_and_missing_project_flags() {
+        let s = parse_args(&argv(&[
+            "-q",
+            "-p",
+            "P",
+            "-a",
+            "A",
+            "-l",
+            "de",
+            "--extensions",
+            "ext1",
+            "--extensions",
+            "ext2",
+        ]))
+        .unwrap();
+        assert_eq!(s.language.as_deref(), Some("de"));
+        assert_eq!(s.extensions, vec!["ext1", "ext2"]);
+
+        let en = parse_args(&argv(&["-q", "-p", "P", "-a", "A", "-l", "en"])).unwrap();
+        assert_eq!(en.language, None);
+
+        let no_proj = parse_args(&argv(&["-a", "A"])).unwrap();
+        assert!(!is_fully_specified(&no_proj));
+    }
 }

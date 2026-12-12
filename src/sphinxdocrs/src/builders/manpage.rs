@@ -482,4 +482,49 @@ mod tests {
         assert!(rendered.contains(".TS\nbox;\n"));
         assert!(rendered.contains(".TE\n"));
     }
+
+    #[test]
+    fn default_man_pages_and_render_document_handle_empty_metadata_and_direct_args() {
+        let mut cfg = crate::config::SphinxConfig::new_defaults();
+        cfg.set("project", ConfigVal::Str(String::new()));
+        cfg.set("release", ConfigVal::Str("2.0".into()));
+        cfg.set("author", ConfigVal::Str(String::new()));
+        let pages = default_man_pages(&cfg);
+        assert_eq!(pages[0].2, "2.0");
+        assert!(pages[0].3.is_empty());
+
+        let src = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        std::fs::write(src.path().join("index.rst"), "Tool\n====\n\nBody.\n").unwrap();
+        let project =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(cfg, project, src.path(), out.path());
+
+        let builder = ManpageBuilder::new();
+        // Empty title skips .SH NAME insertion, None title/section uses defaults.
+        let no_title = builder
+            .render_document(src.path(), &env, "index", None, None, None)
+            .unwrap();
+        assert!(!no_title.contains(".SH NAME"));
+        let empty_title = builder
+            .render_document(src.path(), &env, "index", Some(""), None, Some("3"))
+            .unwrap();
+        assert!(!empty_title.contains(".SH NAME"));
+
+        // Configured man_pages entry with empty description omits ` \- desc` in .SH NAME.
+        let mut cfg2 = man_pages_config(vec![ConfigVal::List(vec![
+            ConfigVal::Str("index".into()),
+            ConfigVal::Str("mycmd".into()),
+            ConfigVal::Str(String::new()),
+            ConfigVal::List(vec![]),
+            ConfigVal::Str("3".into()),
+        ])]);
+        cfg2.set("project", ConfigVal::Str("MyCmd".into()));
+        let project2 =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let env2 = BuildEnvironment::new(cfg2, project2, src.path(), out.path());
+        builder.build_all(src.path(), out.path(), &env2).unwrap();
+        let man3 = std::fs::read_to_string(out.path().join("mycmd.3")).unwrap();
+        assert!(man3.contains(".SH NAME\nmycmd\n"));
+    }
 }

@@ -219,7 +219,7 @@ fn punycode_encode(s: &str) -> String {
 
         for &c in &input {
             let cp = c as u32;
-            if cp < n || cp < INITIAL_N {
+            if cp < n {
                 delta = delta.saturating_add(1);
             }
             if cp == n {

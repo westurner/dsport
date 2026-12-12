@@ -194,3 +194,35 @@ pub fn build_finished(app: &SphinxApp) -> Result<(), AppError> {
     fs::write(static_dir.join("webmcp.js"), WEBMCP_JS)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::build_finished;
+    use crate::application::SphinxApp;
+    use std::collections::HashMap;
+    use tempfile::TempDir;
+
+    #[test]
+    fn build_finished_skips_non_html_and_enables_docindex_mode_when_artifact_exists() {
+        let src = TempDir::new().unwrap();
+        std::fs::write(src.path().join("index.rst"), "Hi\n==\n").unwrap();
+        let out = TempDir::new().unwrap();
+        let dt = TempDir::new().unwrap();
+
+        let latex_app =
+            SphinxApp::new(src.path(), out.path(), dt.path(), "latex", HashMap::new()).unwrap();
+        build_finished(&latex_app).unwrap();
+        assert!(!out.path().join("webmcp.json").exists());
+
+        let mut html_app =
+            SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+        html_app.load_extension("sphinxdocrs::extensions::docindex").unwrap();
+        std::fs::create_dir_all(out.path().join("_static")).unwrap();
+        std::fs::write(out.path().join("_static/docindex.json"), "{}").unwrap();
+        build_finished(&html_app).unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(out.path().join("webmcp.json")).unwrap()).unwrap();
+        assert_eq!(manifest["search"]["mode"], "docindex+native");
+        assert_eq!(manifest["search"]["docindex"]["enabled"], true);
+    }
+}

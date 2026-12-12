@@ -486,6 +486,43 @@ mod tests {
             mapping.identifier_iri("custom", "x").as_deref(),
             Some("https://example.test/x")
         );
+        assert_eq!(
+            mapping.identifier_iri("orcid", "0000-1").as_deref(),
+            Some("https://example.test/ids/0000-1")
+        );
+    }
+
+    #[test]
+    fn enrich_bibliography_skips_none_backend_and_merge_fills_missing_source_iri() {
+        use crate::config::{ConfigVal, SphinxConfig};
+        use std::path::Path;
+
+        let mut bib = Bibliography::parse("@misc{item, title={T}}").unwrap();
+        let mut cfg = SphinxConfig::new_defaults();
+        super::enrich_bibliography(&mut bib, &cfg, Path::new(".")).unwrap();
+        cfg.set("bibtex_linked_data_backend", ConfigVal::Str("none".into()));
+        super::enrich_bibliography(&mut bib, &cfg, Path::new(".")).unwrap();
+
+        let mut reference = bib.records()[0].clone();
+        assert!(reference.source_iri.is_none());
+        let enrichment = super::LinkedDataRecord {
+            identifier: "urn:item".into(),
+            source_iri: "https://example.test/item".into(),
+            fields: BTreeMap::from([
+                ("title".into(), "Overwrite attempt".into()),
+                ("abstract".into(), "   ".into()),
+                ("note".into(), "Added note".into()),
+            ]),
+            field_provenance: BTreeMap::new(),
+        };
+        merge_missing_fields(&mut reference, enrichment);
+        assert_eq!(
+            reference.source_iri.as_deref(),
+            Some("https://example.test/item")
+        );
+        assert_eq!(reference.fields["title"], "T");
+        assert!(!reference.fields.contains_key("abstract"));
+        assert_eq!(reference.fields["note"], "Added note");
     }
 
     #[cfg(all(feature = "linked-data-oxigraph", feature = "linked-data-oxirs"))]

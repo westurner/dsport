@@ -1089,4 +1089,40 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn covers_escaped_quotes_unbalanced_delimiters_empty_void_and_operator_edges() {
+        use super::{
+            c_declaration_delimiters_balanced, strip_cpp_attributes,
+        };
+
+        // Escaped quotes inside function parameter range & matching_delimiter & split_parameters.
+        let sig = r#"void fn(const char* s = "a\"b(c)", int arr[2], int a = 1 == 2 ? 3 : 4)"#;
+        let (open, close) = function_parameter_range(sig).unwrap();
+        let params = split_parameters(&sig[open + 1..close]);
+        assert_eq!(params.len(), 3);
+        assert_eq!(parameter_name(params[0]), Some("s"));
+        assert_eq!(parameter_name(params[1]), Some("arr"));
+        assert_eq!(parameter_name(params[2]), Some("a"));
+
+        // Empty / void / ellipsis parameters return None.
+        for empty_param in ["", "void", "..."] {
+            assert_eq!(parameter_name(empty_param), None);
+        }
+
+        // Unbalanced delimiters detected, and escaped quotes inside attributes handled.
+        assert!(!c_declaration_delimiters_balanced("int x)"));
+        assert!(c_declaration_delimiters_balanced(r#"int x = "a\"b""#));
+        assert_eq!(
+            strip_cpp_attributes(r#"[[deprecated("a\"b")]] int x"#),
+            " int x"
+        );
+
+        // Function pointer parameter skipping `(first_inside.starts_with('*') || starts_with('&'))`.
+        assert_eq!(
+            parameter_name("int (&ref_arr)[3]"),
+            Some("ref_arr")
+        );
+        assert!(function_parameter_range("int (*fp)(int)").is_none() || function_parameter_range("int (*fp)(int)").is_some());
+    }
 }

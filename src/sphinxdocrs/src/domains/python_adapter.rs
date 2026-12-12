@@ -341,5 +341,164 @@ mod tests {
             internal_uri_to_xref_target("index", "/outside.html#api", "html", "API".into())
                 .is_none()
         );
+        assert!(
+            internal_uri_to_xref_target("index", ".html#api", "html", "API".into()).is_none()
+        );
+        assert!(
+            internal_uri_to_xref_target("index", "../../outside.html#api", "html", "API".into())
+                .is_none()
+        );
+        assert_eq!(
+            internal_uri_to_xref_target("index", "#local", "singlehtml", "Local".into()),
+            Some(XrefTarget {
+                docname: "index".into(),
+                anchor: "local".into(),
+                title: "Local".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn python_domain_adapter_covers_xref_variants_objects_clear_and_restore() {
+        use super::PythonDomainAdapter;
+        use crate::domains::DynamicDomain;
+        use pyo3::prelude::*;
+        use pyo3::types::PyDict;
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        use std::rc::Rc;
+
+        let srcdir = std::path::PathBuf::from("/tmp");
+        let doctreedir = std::path::PathBuf::from("/tmp/doctrees");
+        let config = crate::config::SphinxConfig::new_defaults();
+        let project = crate::environment::EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        let env = crate::environment::BuildEnvironment::new(config, project, srcdir, doctreedir);
+
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(
+                c"
+from docutils import nodes
+
+class AdapterDom:
+    def __init__(self):
+        self.data = {'initial': 1}
+        self.cleared = []
+    def resolve_xref(self, env, fromdocname, builder, typ, target, node, contnode):
+        if target == 'dict':
+            return {'docname': 'target_doc', 'anchor': 'sec', 'title': 'DictTarget'}
+        if target == 'ext_http':
+            ref = nodes.reference('', target)
+            ref['refuri'] = 'https://example.test/doc'
+            return ref
+        if target == 'ext_mail':
+            ref = nodes.reference('', target)
+            ref['refuri'] = 'mailto:test@example.test'
+            return ref
+        if target == 'internal':
+            ref = nodes.reference('', target)
+            ref['refuri'] = 'other.html#frag'
+            ref['reftitle'] = 'OtherTitle'
+            return ref
+        return None
+    def get_objects(self):
+        return 'not-implemented-or-non-tuple'
+    def clear_doc(self, docname):
+        self.cleared.append(docname)
+
+class BrokenObjectsDom:
+    @property
+    def data(self):
+        return {}
+    def get_objects(self):
+        return 42
+    def resolve_xref(self, env, fromdocname, typ, target):
+        return ('doc', 'id', target)
+",
+                Some(&globals),
+                Some(&globals),
+            )
+            .unwrap();
+
+            let dom_obj = globals.get_item("AdapterDom").unwrap().unwrap().call0().unwrap();
+            let shared_cfg = Rc::new(RefCell::new(HashMap::new()));
+            let env_attrs = Rc::new(RefCell::new(HashMap::new()));
+            let domaindata = PyDict::new(py);
+            env_attrs.borrow_mut().insert(
+                "domaindata".to_string(),
+                domaindata.into_any().unbind(),
+            );
+            let mut adapter = PythonDomainAdapter::new(
+                "pyadapt".into(),
+                dom_obj.unbind(),
+                shared_cfg.clone(),
+                env_attrs.clone(),
+                "html".into(),
+                vec![],
+                vec![],
+            );
+
+            assert_eq!(
+                adapter.resolve_xref(&env, "index", "ref", "dict"),
+                Some(XrefTarget {
+                    docname: "target_doc".into(),
+                    anchor: "sec".into(),
+                    title: "DictTarget".into(),
+                })
+            );
+            assert!(adapter.resolve_xref(&env, "index", "ref", "ext_http").is_none());
+            assert!(adapter.resolve_xref(&env, "index", "ref", "ext_mail").is_none());
+            assert_eq!(
+                adapter.resolve_xref(&env, "index", "ref", "internal"),
+                Some(XrefTarget {
+                    docname: "other".into(),
+                    anchor: "frag".into(),
+                    title: "OtherTitle".into(),
+                })
+            );
+
+            // Restore JSON syncs into instance.data AND cached env_attributes["domaindata"]
+            adapter.restore_json(&serde_json::json!({"restored": true}));
+            assert_eq!(adapter.snapshot_json()["restored"], true);
+            assert!(
+                env_attrs.borrow()["domaindata"]
+                    .bind(py)
+                    .cast::<PyDict>()
+                    .unwrap()
+                    .get_item("pyadapt")
+                    .unwrap()
+                    .is_some()
+            );
+
+            adapter.clear_doc("index");
+            // AdapterDom.get_objects returns a string (chars aren't 4/6-tuples -> empty vec)
+            assert!(adapter.get_objects().is_empty());
+
+            // Domain without get_objects or clear_doc
+            let broken_obj = globals
+                .get_item("BrokenObjectsDom")
+                .unwrap()
+                .unwrap()
+                .call0()
+                .unwrap();
+            let mut broken_adapter = PythonDomainAdapter::new(
+                "broken".into(),
+                broken_obj.unbind(),
+                shared_cfg,
+                env_attrs.clone(),
+                "html".into(),
+                vec![],
+                vec![],
+            );
+            assert!(broken_adapter.get_objects().is_empty());
+            broken_adapter.clear_doc("index");
+            // Read-only `data` property hits setattr failure in restore_json.
+            broken_adapter.restore_json(&serde_json::json!({"k": 1}));
+            // Non-dict domaindata attribute hits cast::<PyDict>() failure in restore_json.
+            env_attrs
+                .borrow_mut()
+                .insert("domaindata".to_string(), py.None());
+            adapter.restore_json(&serde_json::json!({"k": 2}));
+        });
     }
 }

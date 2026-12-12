@@ -613,4 +613,189 @@ mod tests {
         let gaps = source_mapping_gaps();
         assert!(gaps.is_empty(), "unexpected source mapping gaps: {gaps:?}");
     }
+
+    #[test]
+    fn run_covers_manifest_audit_and_error_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = dir.path().join("manifest.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::json!({
+                "schema_version": 1,
+                "entries": [
+                    {
+                        "upstream": "u1",
+                        "owner": "o1",
+                        "backend": "rust",
+                        "parity_fixture": "f1",
+                        "status": "implemented",
+                        "accepted_deviation": null,
+                        "feature": "default",
+                        "lsp_method": "textDocument/hover",
+                        "required_capability": "hoverProvider",
+                        "fallback": "static",
+                        "provenance": "lsp",
+                        "live_test": "live"
+                    },
+                    {
+                        "upstream": "u2",
+                        "owner": "o2",
+                        "backend": "lean",
+                        "parity_fixture": "f2",
+                        "status": "accepted-deviation",
+                        "accepted_deviation": "dev",
+                        "feature": "default",
+                        "lsp_method": null,
+                        "required_capability": null,
+                        "fallback": "static",
+                        "provenance": "static",
+                        "live_test": "none"
+                    },
+                    {
+                        "upstream": "u3",
+                        "owner": "o3",
+                        "backend": "b",
+                        "parity_fixture": "f3",
+                        "status": "not-implemented",
+                        "accepted_deviation": null,
+                        "feature": "f",
+                        "lsp_method": null,
+                        "required_capability": null,
+                        "fallback": "none",
+                        "provenance": "none",
+                        "live_test": "none"
+                    },
+                    {
+                        "upstream": "u4",
+                        "owner": "o4",
+                        "backend": "b",
+                        "parity_fixture": "f4",
+                        "status": "backend-unavailable",
+                        "accepted_deviation": null,
+                        "feature": "f",
+                        "lsp_method": null,
+                        "required_capability": null,
+                        "fallback": "none",
+                        "provenance": "none",
+                        "live_test": "none"
+                    },
+                    {
+                        "upstream": "u5",
+                        "owner": "o5",
+                        "backend": "b",
+                        "parity_fixture": "f5",
+                        "status": "test-skipped",
+                        "accepted_deviation": null,
+                        "feature": "f",
+                        "lsp_method": null,
+                        "required_capability": null,
+                        "fallback": "none",
+                        "provenance": "none",
+                        "live_test": "none"
+                    },
+                    {
+                        "upstream": "u6",
+                        "owner": "o6",
+                        "backend": "b",
+                        "parity_fixture": "f6",
+                        "status": "custom-unknown",
+                        "accepted_deviation": null,
+                        "feature": "f",
+                        "lsp_method": null,
+                        "required_capability": null,
+                        "fallback": "none",
+                        "provenance": "none",
+                        "live_test": "none"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let args = Args::parse_from([
+            "sphinx-source-status",
+            "--manifest",
+            manifest_path.to_str().unwrap(),
+            "--audit-mappings",
+        ]);
+        // Unknown status in manifest returns ExitCode::FAILURE.
+        assert_eq!(run(args).unwrap(), ExitCode::FAILURE);
+
+        // Unsupported manifest schema version returns Err.
+        let bad_manifest = dir.path().join("bad_manifest.json");
+        std::fs::write(&bad_manifest, r#"{"schema_version": 2, "entries": []}"#).unwrap();
+        let bad_args = Args::parse_from([
+            "sphinx-source-status",
+            "--manifest",
+            bad_manifest.to_str().unwrap(),
+        ]);
+        assert!(run(bad_args).is_err());
+
+        // Unsupported --lsp-stdio language returns Err.
+        let stdio_err = Args::parse_from(["sphinx-source-status", "--lsp-stdio", "cobol"]);
+        assert!(run(stdio_err).is_err());
+
+        // Valid schema_version=1 manifest with --live --live-fake succeeds.
+        std::fs::write(&manifest_path, r#"{"schema_version": 1, "entries": []}"#).unwrap();
+        let fake_args = Args::parse_from([
+            "sphinx-source-status",
+            "--manifest",
+            manifest_path.to_str().unwrap(),
+            "--live",
+            "--live-fake",
+        ]);
+        assert_eq!(run(fake_args).unwrap(), ExitCode::SUCCESS);
+
+        // Python kind_applies_to_language is false, and mapping_gaps_for catches missing renderer/domain.
+        assert!(!kind_applies_to_language(
+            SourceLanguage::Python,
+            &DeclarationKind::Function
+        ));
+        struct EmptyRenderer;
+        impl SourceAutodocRenderer for EmptyRenderer {
+            fn language(&self) -> SourceLanguage {
+                SourceLanguage::Rust
+            }
+            fn directive_for(&self, _kind: &DeclarationKind) -> Option<&'static str> {
+                None
+            }
+            fn signature_for(
+                &self,
+                _decl: &sphinxdocrs::source_docs::SourceDeclaration,
+            ) -> Option<String> {
+                None
+            }
+        }
+        assert!(!mapping_gaps_for(SourceLanguage::Rust, &EmptyRenderer).is_empty());
+
+        #[cfg(feature = "lsp-source-analysis")]
+        {
+            let missing_trusted = Args {
+                manifest: manifest_path.clone(),
+                run_contract_tests: false,
+                run_parity: false,
+                audit_mappings: false,
+                live: true,
+                live_language: Some("rust".into()),
+                live_server: Some("fake".into()),
+                live_args: vec![],
+                source: Some(dir.path().to_path_buf()),
+                trusted_local: false,
+                live_fake: false,
+                lsp_stdio: None,
+                compare_tests: false,
+                report_out: None,
+                json_out: None,
+            };
+            assert!(run_live_check(&missing_trusted).is_err());
+
+            let bad_lang = Args {
+                trusted_local: true,
+                live_language: Some("cobol".into()),
+                ..missing_trusted
+            };
+            assert!(run_live_check(&bad_lang).is_err());
+        }
+    }
 }

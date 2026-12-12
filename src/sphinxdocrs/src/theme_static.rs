@@ -1115,4 +1115,32 @@ importlib.metadata.entry_points = lambda *, group: [entry] if group == 'sphinx.h
             serde_json::Value::String(String::new())
         );
     }
+
+    #[test]
+    fn discover_and_copy_cover_missing_dirs_invalid_themes_and_pygments_css() {
+        use tempfile::TempDir;
+        let dir = TempDir::new().unwrap();
+        let bad_theme_dir = dir.path().join("bad_theme");
+        let good_theme_dir = dir.path().join("good_theme");
+        std::fs::create_dir_all(&bad_theme_dir).unwrap();
+        std::fs::create_dir_all(good_theme_dir.join("static")).unwrap();
+        std::fs::write(good_theme_dir.join("theme.conf"), "[theme]\ninherit = none\npygments_style = friendly\n").unwrap();
+        std::fs::write(good_theme_dir.join("static/site.css"), "body{}\n").unwrap();
+
+        let missing = dir.path().join("missing_theme_root");
+        let mut cfg = SphinxConfig::new_defaults();
+        cfg.set("html_theme", crate::config::ConfigVal::Str("good_theme".into()));
+        cfg.set(
+            "html_theme_path",
+            crate::config::ConfigVal::List(vec![
+                crate::config::ConfigVal::Str(missing.to_string_lossy().into_owned()),
+                crate::config::ConfigVal::Str(dir.path().to_string_lossy().into_owned()),
+            ]),
+        );
+        let themes = list_available_themes(Some(&cfg), &[], Some(dir.path())).unwrap();
+        assert!(themes.iter().any(|t| t.name == "good_theme"));
+        let out = dir.path().join("out");
+        copy_theme_static_files(&cfg, &out, dir.path()).unwrap();
+        assert!(out.join("_static/site.css").is_file());
+    }
 }

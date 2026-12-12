@@ -146,4 +146,13 @@ mod tests {
         assert_eq!(name, "greet");
         assert_eq!(sig, "name[, loud]");
     }
+
+    #[test]
+    fn handles_empty_and_malformed_class_and_fallback_signatures() {
+        assert_eq!(parse_function_signature("   "), (String::new(), String::new()));
+        assert_eq!(parse_class_signature("   "), (String::new(), String::new()));
+        assert_eq!(parse_class_signature("BadClass([x])"), ("BadClass".into(), "[x]".into()));
+        assert_eq!(fallback_paren_split("bare"), ("bare".into(), String::new()));
+        assert_eq!(fallback_paren_split("unclosed(a, b"), ("unclosed".into(), "a, b".into()));
+    }
 }

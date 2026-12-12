@@ -729,4 +729,56 @@ mod tests {
         assert!(!stale.exists(), "stale file should have been removed");
         assert!(tmpdir.path().join("pkg.mod.rst").exists());
     }
+
+    #[test]
+    fn generate_stub_runtime_filters_private_methods_and_remove_old_ignores_other_exts() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let templates = AutogenTemplates::vendored();
+        let py_dir = tmpdir.path().join("pymod");
+        std::fs::create_dir_all(&py_dir).unwrap();
+        std::fs::write(
+            py_dir.join("cov_autogen_mod.py"),
+            "class Widget:\n    def public_m(self):\n        pass\n    def _private_m(self):\n        pass\n",
+        )
+        .unwrap();
+        pyo3::Python::attach(|py| {
+            use pyo3::types::PyAnyMethods;
+            let sys = py.import("sys").unwrap();
+            sys.getattr("path")
+                .unwrap()
+                .call_method1("insert", (0, py_dir.to_str().unwrap()))
+                .unwrap();
+        });
+
+        let entry = AutosummaryEntry {
+            name: "cov_autogen_mod.Widget".to_string(),
+            toctree: None,
+            template: String::new(),
+            recursive: false,
+        };
+        let path = generate_stub_runtime(&entry, tmpdir.path(), ".rst", true, &templates, &[])
+            .unwrap()
+            .unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("public_m"));
+        assert!(!content.contains("_private_m"));
+
+        // Re-running with overwrite=false after modifying stub skips it (Ok(None)).
+        std::fs::write(&path, "modified\n").unwrap();
+        std::fs::write(tmpdir.path().join("keep.txt"), "keep").unwrap();
+        let kept = generate_stubs(&[entry.clone()], tmpdir.path(), "rst", false, true, &templates);
+        assert!(kept.is_empty());
+        assert!(tmpdir.path().join("keep.txt").exists());
+
+        // Non-existent output_dir with remove_old=true and invalid template hits read_dir/err arms.
+        let bad_entry = AutosummaryEntry {
+            name: "pkg.Bad".to_string(),
+            toctree: None,
+            template: "does_not_exist.rst".to_string(),
+            recursive: false,
+        };
+        let missing_dir = tmpdir.path().join("missing_out");
+        let empty = generate_stubs(&[bad_entry], &missing_dir, "rst", true, true, &templates);
+        assert!(empty.is_empty());
+    }
 }

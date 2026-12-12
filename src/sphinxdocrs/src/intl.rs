@@ -1310,4 +1310,25 @@ mod tests {
         assert_eq!(date_names_for("ja-JP").months_wide[1], "2月");
         assert_eq!(date_names_for("pt_BR").months_wide[1], "February");
     }
+
+    #[test]
+    fn format_date_and_cldr_cover_local_time_pm_midnight_quotes_and_offsets() {
+        let midnight = Utc.with_ymd_and_hms(2024, 3, 4, 0, 5, 6).unwrap();
+        let afternoon = Utc.with_ymd_and_hms(2024, 3, 4, 15, 5, 6).unwrap();
+        assert_eq!(
+            format_date("%Y-%m-%d", Some(midnight), "en", true).len(),
+            10
+        );
+        assert_eq!(
+            babel_format_date(&midnight, "'at' yy-MM-dd h a z", "en", Formatter::DateTime),
+            "at 24-03-04 12 AM UTC"
+        );
+        assert_eq!(
+            babel_format_date(&afternoon, "h a", "en", Formatter::Time),
+            "3 PM"
+        );
+        let plus_two = chrono::FixedOffset::east_opt(7200).unwrap();
+        let offset_dt = plus_two.with_ymd_and_hms(2024, 3, 4, 12, 0, 0).unwrap();
+        assert_eq!(timezone_name(&offset_dt), "UTC+02:00");
+    }
 }

@@ -266,4 +266,22 @@ Some text.
         assert_eq!(entries[0].name, "Foo");
         assert_eq!(entries[1].name, "Bar");
     }
+
+    #[test]
+    fn skips_other_options_preserves_qualified_module_and_stays_in_blank_indented_block() {
+        let rst = "
+.. currentmodule:: pkg
+
+.. autosummary::
+   :nosignatures:
+
+   pkg.already_qualified
+   relative_fn
+   - not_an_item
+";
+        let entries = find_autosummary_in_lines(&lines(rst), None, None);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "pkg.already_qualified");
+        assert_eq!(entries[1].name, "pkg.relative_fn");
+    }
 }

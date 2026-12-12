@@ -218,7 +218,11 @@ impl Runner for ProcessRunner {
 /// Check if the `SPHINXDOCRS_PY_FALLBACK` env var is set (or `--use-python-impl`
 /// was passed), meaning we should shell out to the upstream Python command.
 pub fn py_fallback_requested(args: &[String]) -> bool {
-    if std::env::var("SPHINXDOCRS_PY_FALLBACK").is_ok() {
+    py_fallback_requested_with_env(args, std::env::var_os("SPHINXDOCRS_PY_FALLBACK").is_some())
+}
+
+fn py_fallback_requested_with_env(args: &[String], env_set: bool) -> bool {
+    if env_set {
         return true;
     }
     args.iter().any(|a| a == "--use-python-impl")
@@ -236,7 +240,11 @@ pub(crate) fn python_main_import_code(mod_path: &str) -> String {
 }
 
 pub(crate) fn python_executable() -> PathBuf {
-    let venv_python = Path::new(env!("CARGO_MANIFEST_DIR"))
+    python_executable_for_manifest(Path::new(env!("CARGO_MANIFEST_DIR")))
+}
+
+fn python_executable_for_manifest(manifest_dir: &Path) -> PathBuf {
+    let venv_python = manifest_dir
         .parent()
         .expect("sphinxdocrs should be inside src")
         .join(".venv")
@@ -390,9 +398,26 @@ mod tests {
 
     #[test]
     fn py_fallback_env() {
-        // Can't safely set env vars in unit tests — just test the args path.
+        assert!(py_fallback_requested_with_env(&[], true));
         assert!(py_fallback_requested(&["--use-python-impl".to_string()]));
         assert!(!py_fallback_requested(&["-q".to_string()]));
+    }
+
+    #[test]
+    fn real_fs_read_dir_names_and_python_executable_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = RealFs;
+        assert!(fs.read_dir_names(&dir.path().join("missing")).unwrap().is_empty());
+        fs.write(&dir.path().join("a.txt"), b"ok").unwrap();
+        assert_eq!(fs.read_dir_names(dir.path()).unwrap(), vec!["a.txt"]);
+
+        let manifest = dir.path().join("pkg");
+        std::fs::create_dir_all(&manifest).unwrap();
+        let fallback = python_executable_for_manifest(&manifest);
+        assert_eq!(
+            fallback,
+            PathBuf::from(if cfg!(windows) { "python" } else { "python3" })
+        );
     }
 
     #[test]

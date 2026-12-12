@@ -257,9 +257,11 @@ mod tests {
         std::fs::create_dir_all(temp.path().join("guide")).unwrap();
         std::fs::write(temp.path().join("index.rst"), "").unwrap();
         std::fs::write(temp.path().join("guide/intro.rst"), "").unwrap();
+        std::fs::write(temp.path().join("guide/intro.md"), "").unwrap();
+        std::fs::write(temp.path().join("README.txt"), "").unwrap();
 
         Python::attach(|py| -> PyResult<()> {
-            let suffixes = PyList::new(py, [".rst"])?;
+            let suffixes = PyList::new(py, [".rst", ".md"])?;
             let project = Project::new(
                 temp.path()
                     .to_string_lossy()
@@ -271,6 +273,18 @@ mod tests {
             let docs = project.discover(py, Some(vec!["guide/**".into()]), None)?;
             assert!(docs.contains("index")?);
             assert!(!docs.contains("guide/intro")?);
+            assert!(!docs.contains("README")?);
+
+            // Re-discover without exclude so guide/intro.rst and guide/intro.md collide on docname.
+            let all_docs = project.discover(py, None, None)?;
+            assert!(all_docs.contains("guide/intro")?);
+
+            // Absolute path outside srcdir fails strip_prefix and falls back cleanly.
+            let outside = PathBuf::from("/outside/other.rst");
+            assert_eq!(
+                project.path2doc(outside.into_pyobject(py)?.unbind(), py)?,
+                Some("/outside/other".into())
+            );
             Ok(())
         })
         .unwrap();

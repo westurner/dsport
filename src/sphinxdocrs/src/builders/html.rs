@@ -3407,4 +3407,378 @@ mod tests {
         let err = src_path_for_docname_with_suffixes(tmp.path(), "index", &config).unwrap_err();
         assert!(matches!(err, BuildError::Other(_)));
     }
+
+    #[test]
+    fn opensearch_images_substitutions_and_graphviz_error_paths_cover_html_helpers() {
+        use crate::config::{ConfigVal, SphinxConfig};
+        use docutilsrs::doctree::{NodeAttributeValue, NodeKind};
+
+        // write_opensearch_file with external URL and data: URI favicons.
+        let dir = TempDir::new().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(out.join("_static")).unwrap();
+        for fav in ["https://example.test/fav.ico", "data:image/png;base64,AA=="] {
+            let mut cfg = SphinxConfig::new_defaults();
+            cfg.set("html_use_opensearch", ConfigVal::Str("https://docs.test/".into()));
+            cfg.set("html_favicon", ConfigVal::Str(fav.into()));
+            write_opensearch_file(&cfg, &out).unwrap();
+            let xml = std::fs::read_to_string(out.join("_static/opensearch.xml")).unwrap();
+            assert!(xml.contains(fav));
+        }
+
+        // copy_download_assets ignores non-internal reference nodes.
+        let mut dl_tree = Doctree::new_document("dl");
+        dl_tree.append(
+            dl_tree.root(),
+            NodeKind::Reference {
+                name: "x.zip".into(),
+                refuri: "x.zip".into(),
+                classes: "download external".into(),
+                anonymous: false,
+            },
+        );
+        copy_download_assets(&dl_tree, dir.path(), &out).unwrap();
+
+        // expand_substitution_references expands definitions and breaks cycles.
+        let mut sub_tree = Doctree::new_document("sub");
+        let def = sub_tree.append(
+            sub_tree.root(),
+            NodeKind::SubstitutionDefinition {
+                names: "A".into(),
+            },
+        );
+        sub_tree.append(
+            def,
+            NodeKind::SubstitutionReference {
+                refname: "A".into(),
+            },
+        );
+        sub_tree.append(
+            sub_tree.root(),
+            NodeKind::SubstitutionReference {
+                refname: "A".into(),
+            },
+        );
+        expand_substitution_references(&mut sub_tree);
+
+        // copy_image_assets skips #, ://, data:, and _images/ URIs.
+        let mut img_tree = Doctree::new_document("img");
+        for uri in ["#frag", "https://ex/a.png", "data:image/png;base64,AA", "_images/a.png"] {
+            img_tree.append(
+                img_tree.root(),
+                NodeKind::Image {
+                    uri: uri.into(),
+                    alt: None,
+                    classes: String::new(),
+                    width: None,
+                    height: None,
+                },
+            );
+        }
+        copy_image_assets(&mut img_tree, dir.path(), &out, "index", "_images").unwrap();
+
+        // render_graphviz_nodes rejects empty code and unsupported formats.
+        let mut gv_cfg = SphinxConfig::new_defaults();
+        gv_cfg.set(
+            "extensions",
+            ConfigVal::List(vec![ConfigVal::Str("sphinx.ext.graphviz".into())]),
+        );
+        let mut empty_gv = Doctree::new_document("gv");
+        empty_gv.append(
+            empty_gv.root(),
+            NodeKind::Extension {
+                class_name: "sphinxdocrs.graphviz".into(),
+                attrs: Default::default(),
+            },
+        );
+        assert!(
+            render_graphviz_nodes(
+                &mut empty_gv,
+                dir.path(),
+                &dir.path().join("gv.rst"),
+                &out,
+                "gv",
+                "_images",
+                &gv_cfg,
+            )
+            .is_err()
+        );
+
+        let mut bad_fmt_gv = Doctree::new_document("gv2");
+        let gv_id = bad_fmt_gv.append(
+            bad_fmt_gv.root(),
+            NodeKind::Extension {
+                class_name: "sphinxdocrs.graphviz".into(),
+                attrs: std::collections::BTreeMap::from([(
+                    "layout".into(),
+                    NodeAttributeValue::String("neato".into()),
+                )]),
+            },
+        );
+        bad_fmt_gv.append(gv_id, NodeKind::Text("digraph { a -> b }".into()));
+        gv_cfg.set("graphviz_output_format", ConfigVal::Str("pdf".into()));
+        assert!(
+            render_graphviz_nodes(
+                &mut bad_fmt_gv,
+                dir.path(),
+                &dir.path().join("gv2.rst"),
+                &out,
+                "gv2",
+                "_images",
+                &gv_cfg,
+            )
+            .is_err()
+        );
+
+        // render_inheritance_nodes skips empty classes cleanly.
+        let mut inh_cfg = SphinxConfig::new_defaults();
+        inh_cfg.set(
+            "extensions",
+            ConfigVal::List(vec![ConfigVal::Str("sphinx.ext.inheritance_diagram".into())]),
+        );
+        let mut empty_inh = Doctree::new_document("inh");
+        empty_inh.append(
+            empty_inh.root(),
+            NodeKind::Extension {
+                class_name: "sphinxdocrs.inheritance-diagram".into(),
+                attrs: Default::default(),
+            },
+        );
+        let env = crate::environment::BuildEnvironment::new(
+            inh_cfg.clone(),
+            crate::environment::EnvProject::new(dir.path(), &[(".rst", "restructuredtext")]),
+            dir.path(),
+            &out,
+        );
+        render_inheritance_nodes(
+            &mut empty_inh,
+            dir.path(),
+            &dir.path().join("inh.rst"),
+            &out,
+            "inh",
+            "_images",
+            &inh_cfg,
+            &env,
+            &builder(),
+        )
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn graphviz_inheritance_viewcode_and_document_title_cover_html_render_paths() {
+        use crate::config::{ConfigVal, SphinxConfig};
+        use docutilsrs::doctree::{NodeAttributeValue, NodeKind};
+        use std::os::unix::fs::PermissionsExt;
+
+        // document_title: Document with empty title + section with non-Title child before empty/valid Title.
+        let mut doc_tree = Doctree::new_document("untitled");
+        let sec = doc_tree.append(
+            doc_tree.root(),
+            NodeKind::Section {
+                classes: String::new(),
+                ids: "sec".into(),
+                names: String::new(),
+            },
+        );
+        doc_tree.append(sec, NodeKind::Paragraph);
+        doc_tree.append(sec, NodeKind::Title); // empty title skipped
+        let valid_t = doc_tree.append(sec, NodeKind::Title);
+        doc_tree.append(valid_t, NodeKind::Text("Resolved Heading".into()));
+        assert_eq!(
+            HtmlBuilder::document_title(&doc_tree).as_deref(),
+            Some("Resolved Heading")
+        );
+
+        // Fake `dot` executable writing both PNG+map and SVG outputs without touching PATH.
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("src");
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let fake_dot = dir.path().join("fake_dot.sh");
+        std::fs::write(
+            &fake_dot,
+            "#!/bin/sh\ncat >/dev/null\nfmt=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -Tsvg) fmt=svg; shift ;;\n    -Tpng) fmt=png; shift ;;\n    -Tcmapx) fmt=cmapx; shift ;;\n    -o)\n      out=\"$2\"\n      mkdir -p \"$(dirname \"$out\")\"\n      if [ \"$fmt\" = \"svg\" ]; then\n        printf '<svg/>' > \"$out\"\n      elif [ \"$fmt\" = \"cmapx\" ]; then\n        printf '<map id=\"%%3\" name=\"m\">\\n<area shape=\"rect\" coords=\"0,0,1,1\" href=\"a.html\"/>\\n</map>\\n' > \"$out\"\n      else\n        printf 'PNG' > \"$out\"\n      fi\n      shift 2 ;;\n    *) shift ;;\n  esac\ndone\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_dot, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let gv_file = src.join("sub.dot");
+        std::fs::write(&gv_file, "digraph { x -> y }\n").unwrap();
+        let mut gv_cfg = SphinxConfig::new_defaults();
+        gv_cfg.set(
+            "extensions",
+            ConfigVal::List(vec![ConfigVal::Str("sphinx.ext.graphviz".into())]),
+        );
+        gv_cfg.set(
+            "graphviz_dot",
+            ConfigVal::Str(fake_dot.to_string_lossy().into_owned()),
+        );
+        gv_cfg.set(
+            "graphviz_dot_args",
+            ConfigVal::List(vec![ConfigVal::Str("-Gdpi=72".into())]),
+        );
+
+        // PNG + align + caption + filename.
+        let mut gv_tree = Doctree::new_document("gv");
+        gv_tree.append(
+            gv_tree.root(),
+            NodeKind::Extension {
+                class_name: "sphinxdocrs.graphviz".into(),
+                attrs: std::collections::BTreeMap::from([
+                    ("filename".into(), NodeAttributeValue::String("/sub.dot".into())),
+                    ("align".into(), NodeAttributeValue::String("center".into())),
+                    ("caption".into(), NodeAttributeValue::String("Cap".into())),
+                    (
+                        "classes".into(),
+                        NodeAttributeValue::List(vec![NodeAttributeValue::String("extra".into())]),
+                    ),
+                ]),
+            },
+        );
+        render_graphviz_nodes(
+            &mut gv_tree,
+            &src,
+            &src.join("gv.rst"),
+            &out,
+            "gv",
+            "_images",
+            &gv_cfg,
+        )
+        .unwrap();
+        let gv_html = docutilsrs::html5(
+            &gv_tree,
+            &docutilsrs::cli::Html5Options::default(),
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+        assert!(gv_html.contains("align-center"));
+        assert!(gv_html.contains("Cap"));
+
+        // SVG output format.
+        gv_cfg.set("graphviz_output_format", ConfigVal::Str("svg".into()));
+        let mut gv_svg = Doctree::new_document("gv_svg");
+        let n = gv_svg.append(
+            gv_svg.root(),
+            NodeKind::Extension {
+                class_name: "sphinxdocrs.graphviz".into(),
+                attrs: Default::default(),
+            },
+        );
+        gv_svg.append(n, NodeKind::Text("digraph { a -> b }".into()));
+        render_graphviz_nodes(
+            &mut gv_svg,
+            &src,
+            &src.join("gv_svg.rst"),
+            &out,
+            "gv_svg",
+            "_images",
+            &gv_cfg,
+        )
+        .unwrap();
+
+        // Failing dot command returns BuildError.
+        let fail_dot = dir.path().join("fail_dot.sh");
+        std::fs::write(&fail_dot, "#!/bin/sh\necho boom >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&fail_dot, std::fs::Permissions::from_mode(0o755)).unwrap();
+        gv_cfg.set(
+            "graphviz_dot",
+            ConfigVal::Str(fail_dot.to_string_lossy().into_owned()),
+        );
+        let mut gv_fail = Doctree::new_document("gv_fail");
+        let nf = gv_fail.append(
+            gv_fail.root(),
+            NodeKind::Extension {
+                class_name: "sphinxdocrs.graphviz".into(),
+                attrs: Default::default(),
+            },
+        );
+        gv_fail.append(nf, NodeKind::Text("digraph { fail -> me }".into()));
+        assert!(
+            render_graphviz_nodes(
+                &mut gv_fail,
+                &src,
+                &src.join("gv_fail.rst"),
+                &out,
+                "gv_fail",
+                "_images",
+                &gv_cfg,
+            )
+            .is_err()
+        );
+
+        // render_inheritance_nodes with fake_dot (PNG + clickable map).
+        let mut inh_cfg = SphinxConfig::new_defaults();
+        inh_cfg.set(
+            "extensions",
+            ConfigVal::List(vec![ConfigVal::Str("sphinx.ext.inheritance_diagram".into())]),
+        );
+        inh_cfg.set(
+            "graphviz_dot",
+            ConfigVal::Str(fake_dot.to_string_lossy().into_owned()),
+        );
+        let mut inh_tree = Doctree::new_document("inh");
+        inh_tree.append(
+            inh_tree.root(),
+            NodeKind::Extension {
+                class_name: "sphinxdocrs.inheritance-diagram".into(),
+                attrs: std::collections::BTreeMap::from([(
+                    "classes".into(),
+                    NodeAttributeValue::List(vec![NodeAttributeValue::String(
+                        "sphinx.errors.SphinxError".into(),
+                    )]),
+                )]),
+            },
+        );
+        let mut inh_env = crate::environment::BuildEnvironment::new(
+            inh_cfg.clone(),
+            crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]),
+            &src,
+            &out,
+        );
+        inh_env
+            .py_domain
+            .note_object("class", "Exception", "inh", "Exception", "");
+        render_inheritance_nodes(
+            &mut inh_tree,
+            &src,
+            &src.join("inh.rst"),
+            &out,
+            "inh",
+            "_images",
+            &inh_cfg,
+            &inh_env,
+            &builder(),
+        )
+        .unwrap();
+
+        // Viewcode with highlight_language = "none" and non-py ObjectDescription skipped.
+        let mut vc_mod = ViewCodeModule {
+            source: "def f():\n    pass\n".into(),
+            lexer: "",
+            tags: HashMap::from([("f".into(), ("def".into(), 1, 2))]),
+            used: HashMap::from([("f".into(), ("index".into(), "f".into()))]),
+        };
+        let rendered_vc = builder().render_viewcode_page(
+            "_modules/demo",
+            "demo",
+            &vc_mod,
+            "none",
+            &inh_env,
+            None,
+            &PageMeta::default(),
+        );
+        assert!(rendered_vc.contains("def f()"));
+        vc_mod.lexer = "python";
+        let rendered_vc2 = builder().render_viewcode_page(
+            "_modules/demo",
+            "demo",
+            &vc_mod,
+            "python",
+            &inh_env,
+            None,
+            &PageMeta::default(),
+        );
+        assert!(rendered_vc2.contains("viewcode-line"));
+    }
 }

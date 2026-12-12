@@ -1343,4 +1343,59 @@ lean_lib «MainLib» where
         std::fs::write(bare_proj.join("lakefile.lean"), "-- empty\n").unwrap();
         assert!(discover_lake_manifest(&bare_proj).is_none());
     }
+
+    #[test]
+    fn recurse_tree_covers_missing_dir_single_lean_file_excludes_private_and_namespaces() {
+        let tmp = TempDir::new().unwrap();
+        let out = tmp.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+
+        // Missing root dir returns empty outputs cleanly.
+        let missing = tmp.path().join("missing");
+        let missing_opts = ApidocOptions::new(missing.clone(), out.clone());
+        assert_eq!(
+            recurse_tree(&missing, &[], &missing_opts, &templates()).unwrap(),
+            (vec![], vec![])
+        );
+
+        // Single .lean file root.
+        let single_lean = tmp.path().join("Single.lean");
+        std::fs::write(&single_lean, "def one := 1\n").unwrap();
+        let mut single_opts = ApidocOptions::new(single_lean.clone(), out.clone());
+        single_opts.source_mode = SourceMode::Lean;
+        single_opts.quiet = true;
+        let (_written, entries) = recurse_tree(&single_lean, &[], &single_opts, &templates()).unwrap();
+        assert_eq!(entries, vec!["Single"]);
+
+        // Namespace Python package with implicit_namespaces=true, _private.py, .hidden, and excludes.
+        let ns_root = tmp.path().join("ns_root");
+        std::fs::create_dir_all(ns_root.join("ns_pkg/sub")).unwrap();
+        std::fs::create_dir_all(ns_root.join(".hidden")).unwrap();
+        std::fs::write(ns_root.join("ns_pkg/sub/__init__.py"), "").unwrap();
+        std::fs::write(ns_root.join("ns_pkg/sub/mod.py"), "").unwrap();
+        std::fs::write(ns_root.join("ns_pkg/sub/_priv.py"), "").unwrap();
+        std::fs::write(ns_root.join(".hidden/skip.py"), "").unwrap();
+        std::fs::write(ns_root.join("excluded.py"), "").unwrap();
+
+        let mut ns_opts = ApidocOptions::new(ns_root.clone(), out.clone());
+        ns_opts.implicit_namespaces = true;
+        ns_opts.include_private = true;
+        ns_opts.quiet = true;
+        let excl = vec![regex::Regex::new("excluded\\.py$").unwrap()];
+        let (_w, ns_entries) = recurse_tree(&ns_root, &excl, &ns_opts, &templates()).unwrap();
+        assert!(ns_entries.iter().any(|e| e.contains("ns_pkg")));
+        assert!(!ns_entries.iter().any(|e| e.contains("excluded")));
+
+        // Rust stem mapping: lib.rs / mod.rs map to parent module path.
+        let rust_root = tmp.path().join("rust_pkg");
+        std::fs::create_dir_all(rust_root.join("src/sub")).unwrap();
+        std::fs::write(rust_root.join("Cargo.toml"), "[package]\nname='r'\n").unwrap();
+        std::fs::write(rust_root.join("src/lib.rs"), "pub fn root() {}\n").unwrap();
+        std::fs::write(rust_root.join("src/sub/mod.rs"), "pub fn sub() {}\n").unwrap();
+        let mut rs_opts = ApidocOptions::new(rust_root.clone(), out);
+        rs_opts.source_mode = SourceMode::Rust;
+        rs_opts.quiet = true;
+        let (_rw, rs_entries) = recurse_tree(&rust_root, &[], &rs_opts, &templates()).unwrap();
+        assert!(!rs_entries.is_empty());
+    }
 }

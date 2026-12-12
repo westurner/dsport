@@ -272,5 +272,41 @@ mod stale_export_tests {
         assert!(outdir.path().join("bibliography.html").exists());
         assert!(!outdir.path().join("bibliography.tex").exists());
         assert!(!outdir.path().join("bibliography.jsonld").exists());
+
+        // Calling again when exports are absent hits the NotFound arm cleanly.
+        remove_stale_bibliography_exports(outdir.path()).unwrap();
+
+        // When bibliography.tex is a non-empty directory, remove_file fails with an error.
+        let dir_conflict = outdir.path().join("bibliography.tex");
+        std::fs::create_dir(&dir_conflict).unwrap();
+        std::fs::write(dir_conflict.join("keep"), "x").unwrap();
+        assert!(remove_stale_bibliography_exports(outdir.path()).is_err());
+    }
+
+    #[test]
+    fn build_finished_dispatches_docindex_and_lean_blueprint_aliases() {
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("index.rst"), "Hi\n==\n").unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let dt = tempfile::tempdir().unwrap();
+        let mut app = crate::application::SphinxApp::new(
+            src.path(),
+            out.path(),
+            dt.path(),
+            "html",
+            std::collections::HashMap::new(),
+        )
+        .unwrap();
+        app.native_extensions
+            .insert("sphinxdocrs::extensions::docindex".to_string());
+        app.native_extensions
+            .insert("sphinxcontrib_lean_blueprint_rs".to_string());
+        super::build_finished(&app).unwrap();
+
+        app.native_extensions
+            .remove("sphinxcontrib_lean_blueprint_rs");
+        app.native_extensions
+            .insert("sphinxcontrib.lean_blueprint".to_string());
+        super::build_finished(&app).unwrap();
     }
 }

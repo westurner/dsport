@@ -539,4 +539,20 @@ mod tests {
                 .contains_key(&("function".to_string(), "b.f".to_string()))
         );
     }
+
+    #[test]
+    fn resolve_suffix_ignores_unrelated_names_and_rejects_ambiguous_obj() {
+        let env = make_env();
+        let mut domain = PyDomain::new();
+        domain.note_object("class", "pkg.alpha", "api", "pkg.alpha", "");
+        domain.note_object("data", "pkg.alpha", "api", "pkg.alpha.data", "");
+        // Wrong suffix on matching objtype exercises the filter-false arm.
+        assert!(domain.resolve_xref(&env, "index", "func", ".beta").is_none());
+        // Ambiguous exact name across non-function objtypes returns None from lookup_exact_any_type.
+        assert!(
+            domain
+                .resolve_xref(&env, "index", "func", "pkg.alpha")
+                .is_none()
+        );
+    }
 }

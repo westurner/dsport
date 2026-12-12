@@ -1840,4 +1840,388 @@ mod tests {
         assert_eq!(builders_row.sphinxdocrs_api_types, 1);
         assert_eq!(builders_row.sphinxdocrs_test_functions, 1);
     }
+
+    #[test]
+    fn python_symbols_cover_async_nested_fields_test_classes_and_parse_errors() {
+        assert!(python_document_symbols("def (broken:").is_empty());
+        let src = r#"
+async def fetch_data():
+    def inner():
+        return 1
+    return inner()
+
+class Child(Base):
+    count: int = 1
+    self.attr: int = 2
+    label = "x"
+    a, b = 1, 2
+    class Nested:
+        pass
+    if True:
+        pass
+
+class TestWidget:
+    def test(self):
+        pass
+"#;
+        let symbols = python_document_symbols(src);
+        assert_eq!(symbols[0]["name"], "fetch_data");
+        assert_eq!(symbols[0]["children"][0]["name"], "inner");
+        assert_eq!(symbols[1]["name"], "Child");
+        assert_eq!(symbols[1]["children"][0]["name"], "count");
+        assert_eq!(symbols[1]["children"][1]["name"], "label");
+        assert_eq!(symbols[1]["children"][2]["name"], "Nested");
+        assert_eq!(symbols[2]["children"][0]["isTest"], true);
+    }
+
+    #[test]
+    fn rust_symbols_cover_qualifiers_multiline_traits_macros_literals_and_test_attrs() {
+        let src = r#"
+// top comment
+/* block comment */
+pub(crate) async unsafe extern "C" fn raw_entry() {}
+pub const fn const_fn() -> usize { 1 }
+pub extern fn bare_extern_fn() {}
+pub const MAX_SIZE: usize = 8;
+pub static GLOBAL_NAME: &str = "hello \"world\" {not a brace}";
+pub type Alias = i32;
+pub enum Mode { Fast, Safe }
+macro_rules! helper_macro { () => {}; }
+
+pub trait Runner {
+    fn step(&self);
+}
+
+impl<T> Runner for &mut pkg::Widget
+where
+    T: Clone,
+{
+    fn step(&self) {
+        let ch = '\'';
+        let brace = '{';
+        let bad_quote = "'";
+        let s = "escaped \\ \" // not comment"; // trailing comment
+        let _ = (ch, brace, bad_quote, s);
+    }
+}
+
+pub fn multiline_fn(
+    a: i32,
+) -> i32 {
+    a
+}
+
+pub fn decl_only(x: i32);
+
+pub struct UnitStruct;
+
+#[cfg(feature = "custom")]
+pub fn gated_fn() {}
+
+pub struct MultiStruct
+where
+    i32: Copy,
+{
+    pub val: i32,
+}
+
+pub trait MultiTrait
+where
+    Self: Sized,
+{
+    fn run(&self);
+}
+
+pub mod inner {
+    #[tokio::test]
+    async fn tokio_case() {}
+
+    #[my::test]
+    fn custom_attr_case() {}
+
+    #[my::test(arg)]
+    fn custom_attr_paren_case() {}
+
+    #[my::rstest]
+    fn custom_rstest_case() {}
+
+    #[my::rstest(arg)]
+    fn custom_rstest_paren_case() {}
+}
+"#;
+        let symbols = rust_document_symbols(src);
+        let names: Vec<_> = symbols.iter().filter_map(|s| s["name"].as_str()).collect();
+        for expected in [
+            "raw_entry",
+            "const_fn",
+            "bare_extern_fn",
+            "MAX_SIZE",
+            "GLOBAL_NAME",
+            "Alias",
+            "Mode",
+            "helper_macro",
+            "Runner",
+            "Widget",
+            "multiline_fn",
+            "decl_only",
+            "MultiStruct",
+            "MultiTrait",
+            "inner",
+        ] {
+            assert!(names.contains(&expected), "missing {expected} in {names:?}");
+        }
+        let inner = symbols.iter().find(|s| s["name"] == "inner").unwrap();
+        let inner_tests = inner["children"].as_array().unwrap();
+        assert_eq!(inner_tests.len(), 5);
+        assert!(inner_tests.iter().all(|s| s["isTest"] == true));
+    }
+
+    #[test]
+    fn lean_symbols_and_declaration_nesting_cover_lsp_kinds() {
+        let syms = lean_document_symbols("namespace Demo\ndef answer : Nat := 42\nend Demo\n");
+        assert!(!syms.is_empty());
+
+        use super::super::model::{SourcePosition, SourceSpan, Visibility};
+        let make_decl = |qname: &str, short: &str, kind: DeclarationKind, is_test: bool| {
+            let mut d = SourceDeclaration::new(
+                SourceLanguage::Lean,
+                "lean",
+                qname,
+                ".",
+                kind,
+                None,
+                Some("T".into()),
+                "",
+                Visibility::Public,
+                SourceSpan::new(
+                    "demo.lean",
+                    SourcePosition {
+                        byte: 0,
+                        line: 1,
+                        column: 0,
+                    },
+                    Some(SourcePosition {
+                        byte: 10,
+                        line: 1,
+                        column: 10,
+                    }),
+                ),
+            );
+            d.short_name = short.into();
+            if is_test {
+                d.attributes.insert("lsp:is_test".into(), "true".into());
+            }
+            d
+        };
+        let decls = vec![
+            make_decl("Pkg", "Pkg", DeclarationKind::Module, false),
+            make_decl("Pkg.Ns", "Ns", DeclarationKind::Namespace, false),
+            make_decl("Pkg.Ns.Cls", "Cls", DeclarationKind::Class, false),
+            make_decl("Pkg.Ns.Cls.m", "m", DeclarationKind::Method, false),
+            make_decl("Pkg.Ns.Cls.f", "f", DeclarationKind::Field, false),
+            make_decl("Pkg.Ns.E", "E", DeclarationKind::Enum, false),
+            make_decl("Pkg.Ns.E.V", "V", DeclarationKind::Variant, false),
+            make_decl("Pkg.Ns.Tr", "Tr", DeclarationKind::Trait, false),
+            make_decl("Pkg.Ns.C", "C", DeclarationKind::Constant, false),
+            make_decl("Pkg.Ns.S", "S", DeclarationKind::Structure, false),
+            make_decl("Pkg.Ns.Other", "Other", DeclarationKind::Impl, false),
+        ];
+        let nested = declarations_to_document_symbols(&decls, ".");
+        assert_eq!(nested.len(), 1);
+        assert_eq!(nested[0]["name"], "Pkg");
+        assert!(!nested[0]["children"][0]["children"].as_array().unwrap().is_empty());
+    }
+
+    #[cfg(feature = "lsp-source-analysis")]
+    #[test]
+    fn embedded_stdio_server_handles_rust_lean_did_close_unknown_and_invalid_json() {
+        for (lang, uri, code) in [
+            (
+                SourceLanguage::Rust,
+                "file:///w/lib.rs",
+                "pub fn rust_fn() {}\n",
+            ),
+            (
+                SourceLanguage::Lean,
+                "file:///w/Main.lean",
+                "def leanFn : Nat := 1\n",
+            ),
+        ] {
+            let mut input = Vec::new();
+            write_frame(
+                &mut input,
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+            write_frame(
+                &mut input,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": { "textDocument": { "uri": uri, "text": code } }
+                }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+            write_frame(
+                &mut input,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "textDocument/documentSymbol",
+                    "params": { "textDocument": { "uri": uri } }
+                }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+            write_frame(
+                &mut input,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {}
+                }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+            write_frame(
+                &mut input,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didClose",
+                    "params": {}
+                }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+            write_frame(
+                &mut input,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didClose",
+                    "params": { "textDocument": { "uri": uri } }
+                }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+            write_frame(
+                &mut input,
+                &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+            write_frame(
+                &mut input,
+                &json!({ "jsonrpc": "2.0", "method": "no_params_notif" }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+            write_frame(
+                &mut input,
+                &json!({ "jsonrpc": "2.0", "id": 3, "method": "unknown/method" }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+            write_frame(
+                &mut input,
+                &json!({ "jsonrpc": "2.0", "id": 4, "method": "shutdown" }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+            write_frame(
+                &mut input,
+                &json!({ "jsonrpc": "2.0", "method": "exit" }),
+                MAX_STDIO_BYTES,
+            )
+            .unwrap();
+
+            let mut output = Vec::new();
+            run_embedded_lsp_stdio(lang, Cursor::new(input), &mut output).unwrap();
+            let mut reader = BufReader::new(Cursor::new(output));
+            let _init: Value =
+                serde_json::from_slice(&read_frame(&mut reader, MAX_STDIO_BYTES).unwrap().unwrap())
+                    .unwrap();
+            let sym_resp: Value =
+                serde_json::from_slice(&read_frame(&mut reader, MAX_STDIO_BYTES).unwrap().unwrap())
+                    .unwrap();
+            assert!(!sym_resp["result"].as_array().unwrap().is_empty());
+        }
+
+        // Malformed JSON frame and EOF both exit cleanly without error.
+        let bad_frame = b"Content-Length: 3\r\n\r\n{{{";
+        let mut out = Vec::new();
+        run_embedded_lsp_stdio(SourceLanguage::Python, Cursor::new(&bad_frame[..]), &mut out)
+            .unwrap();
+        let mut eof_out = Vec::new();
+        run_embedded_lsp_stdio(SourceLanguage::Python, Cursor::new(&b""[..]), &mut eof_out)
+            .unwrap();
+    }
+
+    #[cfg(feature = "lsp-source-analysis")]
+    #[test]
+    fn summarize_collect_files_and_render_markdown_cover_report_paths() {
+        use super::super::model::{SourcePosition, SourceSpan, Visibility};
+
+        let make_decl = |qname: &str, kind: DeclarationKind, path: &str, is_test: bool| {
+            let mut d = SourceDeclaration::new(
+                SourceLanguage::Rust,
+                "lsp",
+                qname,
+                "::",
+                kind,
+                None,
+                None,
+                "",
+                Visibility::Public,
+                SourceSpan::new(
+                    path,
+                    SourcePosition {
+                        byte: 0,
+                        line: 1,
+                        column: 0,
+                    },
+                    None,
+                ),
+            );
+            if is_test {
+                d.attributes.insert("lsp:is_test".into(), "true".into());
+            }
+            d
+        };
+
+        let d1 = make_decl("crate::api", DeclarationKind::Function, "lib.rs", false);
+        let d2 = make_decl("crate::tests::helper", DeclarationKind::Function, "lib.rs", false);
+        let d3 = make_decl("tests::TestStruct", DeclarationKind::Struct, "lib.rs", false);
+        let d4 = make_decl("crate::Api", DeclarationKind::Struct, "lib.rs", false);
+        let d5 = make_decl("crate::tests::t1", DeclarationKind::Function, "lib.rs", true);
+        let summary = summarize_declarations(1, &[&d1, &d2, &d3, &d4, &d5], false);
+        assert_eq!(summary.api_functions_and_methods, 1);
+        assert_eq!(summary.api_types_and_classes, 1);
+        assert_eq!(summary.test_functions, 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("roots")).unwrap();
+        std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("roots/skip.py"), "").unwrap();
+        std::fs::write(dir.path().join("sub/keep.py"), "").unwrap();
+        std::fs::write(dir.path().join("sub/ignore.txt"), "").unwrap();
+        let found = collect_matching_files(dir.path(), "py", &["roots"]).unwrap();
+        assert_eq!(found, vec![dir.path().join("sub/keep.py")]);
+        assert!(collect_matching_files(&dir.path().join("missing"), "py", &[])
+            .unwrap()
+            .is_empty());
+
+        let report = LspComparisonReport {
+            sphinx_api: summary.clone(),
+            sphinx_tests: summary.clone(),
+            sphinxdocrs_src: summary.clone(),
+            sphinxdocrs_integration_tests: summary.clone(),
+            sphinxdocrs_py_tests: summary,
+            subsystems: build_subsystem_rows(&[], &[], &[], &[], &[]),
+        };
+        let md = report.render_markdown();
+        assert!(md.contains("Aggregate Tree Summary"));
+        assert!(md.contains("highlighting & transforms & other ext"));
+    }
 }

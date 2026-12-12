@@ -365,3 +365,52 @@ fn fnmatch_to_regex(pat: &str) -> String {
     }
     re
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sphinxdocrs::apidoc::{ApidocOptions, ApidocTemplates, SourceBackend, SourceMode};
+    use tempfile::TempDir;
+
+    #[test]
+    fn full_quickstart_and_fnmatch_and_lsp_error_paths() {
+        let dir = TempDir::new().unwrap();
+        let pkg = dir.path().join("pkg");
+        let dest = dir.path().join("out");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(pkg.join("__init__.py"), "").unwrap();
+        std::fs::write(pkg.join("sub.py"), "def f():\n    pass\n").unwrap();
+
+        let mut opts = ApidocOptions::new(pkg.clone(), dest.clone());
+        opts.full = true;
+        opts.quiet = true;
+        opts.header = "Pkg".into();
+        opts.extensions = vec!["sphinx.ext.napoleon".into()];
+        let templates = ApidocTemplates::vendored();
+        let (_written, modules) = recurse_tree(&pkg, &[], &opts, &templates).unwrap();
+        run_full_quickstart(&opts, &modules);
+        assert!(dest.join("conf.py").is_file());
+        assert!(dest.join("index.rst").is_file());
+
+        // Existing lsp-api.rst is skipped when force=false.
+        opts.source_backend = SourceBackend::Lsp;
+        opts.source_mode = SourceMode::Python;
+        let existing_lsp = dest.join("lsp-api.rst");
+        std::fs::write(&existing_lsp, "keep\n").unwrap();
+        let (skipped_path, docname) = generate_lsp_source_page(&opts).unwrap();
+        assert_eq!(skipped_path, existing_lsp);
+        assert_eq!(docname, "lsp-api");
+
+        // dry_run + force exercises dry_run path; Python source mode exercises error.
+        opts.force = true;
+        opts.dry_run = true;
+        assert!(generate_lsp_source_page(&opts).is_ok());
+        opts.dry_run = false;
+        assert!(generate_lsp_source_page(&opts).is_err());
+
+        // fnmatch_to_regex escapes metacharacters cleanly.
+        let re = fnmatch_to_regex("*.py?[a]+");
+        assert!(regex::Regex::new(&re).is_ok());
+    }
+}

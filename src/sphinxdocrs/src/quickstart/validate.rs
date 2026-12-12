@@ -218,5 +218,24 @@ mod tests {
     #[test]
     fn is_path_or_empty_empty() {
         assert_eq!(is_path_or_empty(""), Ok("".into()));
+        let dir = tempfile::tempdir().unwrap();
+        let dir_str = dir.path().to_string_lossy().into_owned();
+        assert_eq!(is_path_or_empty(&dir_str), Ok(dir_str));
+        assert!(is_path("/nonexistent/quickstart/path").is_err());
+    }
+
+    #[test]
+    fn is_path_or_new_and_expand_user_edge_cases() {
+        assert!(is_path_or_new("").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("existing.txt");
+        std::fs::write(&file, "x").unwrap();
+        assert!(is_path_or_new(file.to_str().unwrap()).is_err());
+        assert!(is_path_or_new(dir.path().join("fresh").to_str().unwrap()).is_ok());
+
+        let home_expanded = expand_user("~");
+        assert!(!home_expanded.is_empty());
+        assert!(expand_user("~/docs").ends_with("docs"));
+        assert!(expand_user("~\\docs").ends_with("docs"));
     }
 }

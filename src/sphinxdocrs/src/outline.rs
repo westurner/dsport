@@ -3218,6 +3218,74 @@ pub fn write_outline_search_report(
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outline_covers_subprojects_filters_missing_dirs_and_search_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        // Root with Cargo.toml, lakefile.lean, subprojects, hidden dir, and Python private attrs.
+        std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname='r'\n").unwrap();
+        std::fs::write(dir.path().join("lakefile.lean"), "-- root\n").unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/lib.rs"), "pub fn pub_fn() {}\n").unwrap();
+
+        std::fs::create_dir_all(dir.path().join("sub_rust/src")).unwrap();
+        std::fs::write(
+            dir.path().join("sub_rust/Cargo.toml"),
+            "[package]\nname='sub'\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("sub_rust/src/lib.rs"), "pub fn sub_fn() {}\n").unwrap();
+
+        std::fs::create_dir_all(dir.path().join("sub_lean")).unwrap();
+        std::fs::write(dir.path().join("sub_lean/lakefile.toml"), "name = 'sub'\n").unwrap();
+        std::fs::write(dir.path().join("sub_lean/Mod.lean"), "def subDef := 1\n").unwrap();
+
+        std::fs::create_dir_all(dir.path().join(".hidden")).unwrap();
+        std::fs::write(dir.path().join(".hidden/skip.py"), "def skip(): pass\n").unwrap();
+        std::fs::create_dir_all(dir.path().join("pypkg")).unwrap();
+        std::fs::write(
+            dir.path().join("pypkg/mod.py"),
+            "class C:\n    _priv = 1\n    pub_attr = 2\n    def f(self): pass\n",
+        )
+        .unwrap();
+
+        let req = OutlineRequest {
+            kind: OutlineKind::All,
+            srcdir: Some(dir.path().join("missing_docs")),
+            doctreedir: Some(dir.path().join("missing_dt")),
+            source_root: Some(dir.path().to_path_buf()),
+            include_private: false,
+            filter: Some("pub".into()),
+            ..Default::default()
+        };
+        let report = generate_outline(&req).unwrap();
+        let md = format_outline(&report, OutlineFormat::Markdown).unwrap();
+        assert!(md.contains("pub_fn"));
+        assert!(!md.contains("_priv"));
+
+        // Search report formatting with empty searchtools_hits and parent creation.
+        let search_report = OutlineSearchReport {
+            query: "missing".into(),
+            searchtools_hits: vec![],
+            searchtools_index_path: Some("searchindex.js".into()),
+            #[cfg(feature = "docindex-search")]
+            docindex_artifact_path: None,
+            #[cfg(feature = "docindex-search")]
+            docindex_hits: vec![],
+        };
+        let md_search = format_outline_search(&search_report, OutlineFormat::Markdown).unwrap();
+        assert!(md_search.contains("(no matches)"));
+        let rst_search = format_outline_search(&search_report, OutlineFormat::Rst).unwrap();
+        assert!(rst_search.contains("(no matches)"));
+        let out_file = dir.path().join("nested/search.json");
+        write_outline_search_report(&search_report, OutlineFormat::Json, &out_file).unwrap();
+        assert!(out_file.is_file());
+    }
+}
+
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
 fn normalize_display_path(path: &Path) -> String {

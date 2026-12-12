@@ -559,4 +559,52 @@ mod tests {
             "orphan doc must be appended after toctree-ordered docs"
         );
     }
+
+    #[test]
+    fn handles_embedded_theme_fallback_hidden_toctree_caption_and_missing_root() {
+        let src = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        std::fs::write(
+            src.path().join("index.rst"),
+            "Home\n====\n\n.. toctree::\n   :caption: Guide\n\n   sub\n   sub\n\n.. toctree::\n   :hidden:\n\n   hidden\n",
+        )
+        .unwrap();
+        std::fs::write(src.path().join("sub.rst"), "Sub\n===\n\nSub body.\n").unwrap();
+        std::fs::write(src.path().join("hidden.rst"), "Hidden\n======\n\nHidden body.\n").unwrap();
+
+        let mut config = crate::config::SphinxConfig::new_defaults();
+        config.set(
+            "html_theme",
+            crate::config::ConfigVal::Str("nonexistent-cov-theme".into()),
+        );
+        let project =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let mut env =
+            crate::environment::BuildEnvironment::new(config, project, src.path(), out.path());
+        env.find_files().unwrap();
+        env.read_all().unwrap();
+
+        let result = SinglehtmlBuilder::new()
+            .build_all(src.path(), out.path(), &env)
+            .unwrap();
+        assert_eq!(result.written, 3);
+        let html = std::fs::read_to_string(out.path().join("index.html")).unwrap();
+        assert!(html.contains("Guide"));
+        assert!(html.contains("Sub body."));
+        assert!(html.contains("Hidden body."));
+
+        // Missing root_doc and missing docname in documents map are handled gracefully.
+        let mut docs = HashMap::new();
+        docs.insert(
+            "only".to_string(),
+            parse_rst_with_source("Only\n====\n", "only"),
+        );
+        let merged = assemble_singlehtml_doctree(
+            &env,
+            "missing_root",
+            &["only".to_string(), "absent".to_string()],
+            &docs,
+        );
+        assert_eq!(HtmlBuilder::document_title(&merged), None);
+    }
 }

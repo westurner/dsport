@@ -1037,3 +1037,54 @@ impl Domain for CPPDomain {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_domaindata_call_operator_templates_and_void_params() {
+        let mut a = CPPDomain::new();
+        let mut b = CPPDomain::new();
+        b.note_object("class", "Foo", "doc1", "Foo", "class Foo");
+        b.note_object("class", "Bar", "doc2", "Bar", "class Bar");
+        b.declaration_origins.push(DeclarationOrigin {
+            objtype: "class".into(),
+            fullname: "Foo".into(),
+            signature: "class Foo".into(),
+            docname: "doc1".into(),
+            line: Some(1),
+        });
+        b.declaration_origins.push(DeclarationOrigin {
+            objtype: "class".into(),
+            fullname: "Bar".into(),
+            signature: "class Bar".into(),
+            docname: "doc2".into(),
+            line: Some(2),
+        });
+        a.merge_domaindata(&b, &["doc1".into()]);
+        a.merge_domaindata(&b, &["doc1".into()]);
+        assert!(a.objects.contains_key(&("class".into(), "Foo".into())));
+        assert!(!a.objects.contains_key(&("class".into(), "Bar".into())));
+
+        assert_eq!(
+            call_operator_reference("Foo::operator()").as_deref(),
+            Some("Foo::operator()")
+        );
+        assert!(call_operator_reference("Foo::operator()(int)").is_none());
+
+        assert!(cpp_template_introduction_declaration("Bad Concept{T} void f()").is_none());
+        assert_eq!(
+            cpp_normalize_unspecialized_template_args("Box<T>*::f", &["T".into()]),
+            "Box<T>*::f"
+        );
+        assert_eq!(
+            cpp_normalize_unspecialized_template_args("Box<U>::f", &["T".into()]),
+            "Box<U>::f"
+        );
+        assert_eq!(
+            cpp_function_declaration_name("void f(void)").as_deref(),
+            Some("f")
+        );
+    }
+}

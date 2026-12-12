@@ -2050,3 +2050,124 @@ pub fn run_cli_with_args(argv: &[String]) -> ExitCode {
         ExitCode::from(exec.exit_code.clamp(0, 255) as u8)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_search_query_handles_regexp_flags() {
+        assert_eq!(
+            extract_search_query(SearchTool::Grep, &["-e".into(), "foo".into()]),
+            "foo"
+        );
+        assert_eq!(
+            extract_search_query(SearchTool::Ripgrep, &["--regexp".into(), "bar".into()]),
+            "bar"
+        );
+        assert_eq!(
+            extract_search_query(SearchTool::Ripgrep, &["--regexp=baz".into()]),
+            "baz"
+        );
+    }
+
+    #[test]
+    fn run_cli_covers_invalid_sandbox_env_no_sandbox_json_and_save_append() {
+        assert_eq!(
+            run_cli_with_args(&[
+                "sg".into(),
+                "grep".into(),
+                "--sandbox-env".into(),
+                "MISSING_EQ".into(),
+                "q".into(),
+            ]),
+            ExitCode::from(2)
+        );
+        assert_eq!(
+            run_cli_with_args(&[
+                "sg".into(),
+                "ripgrep".into(),
+                "--sandbox-env".into(),
+                "MISSING_EQ".into(),
+                "q".into(),
+            ]),
+            ExitCode::from(2)
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("docs");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("conf.py"),
+            "html_static_path = 'static_str'\nhtml_extra_path = 'extra_str'\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("index.rst"), "Alpha\n=====\n\nhello_token\n").unwrap();
+
+        assert_eq!(
+            run_cli_with_args(&[
+                "sg".into(),
+                "grep".into(),
+                "--no-sandbox".into(),
+                "--srcdir".into(),
+                src.to_str().unwrap().into(),
+                "--exclude-drafts".into(),
+                "--exclude-downloads".into(),
+                "no_such_pattern_xyz".into(),
+            ]),
+            ExitCode::from(1)
+        );
+
+        // Missing searchindex with SearchIndex subcommand returns non-zero cleanly.
+        let code = run_cli_with_args(&[
+            "sg".into(),
+            "searchindex".into(),
+            "--srcdir".into(),
+            src.to_str().unwrap().into(),
+            "--json".into(),
+            "hello".into(),
+        ]);
+        assert_ne!(code, ExitCode::SUCCESS);
+
+        // Save append without trailing newline on existing file.
+        let save_file = dir.path().join("saved/out.rst");
+        std::fs::create_dir_all(save_file.parent().unwrap()).unwrap();
+        std::fs::write(&save_file, "initial").unwrap();
+        let _ = run_cli_with_args(&[
+            "sg".into(),
+            "grep".into(),
+            "--no-sandbox".into(),
+            "--srcdir".into(),
+            src.to_str().unwrap().into(),
+            "--save".into(),
+            save_file.to_str().unwrap().into(),
+            "hello_token".into(),
+        ]);
+        let saved_text = std::fs::read_to_string(&save_file).unwrap();
+        assert!(saved_text.starts_with("initial\n"));
+    }
+
+    #[test]
+    fn run_index_queries_and_resolve_executable_cover_missing_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = GrepCommandConfig {
+            tool: SearchTool::SearchIndex,
+            srcdir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        let ctx = ConfContext {
+            srcdir: dir.path().to_path_buf(),
+            conf_path: None,
+            exclude_patterns: vec![],
+            static_dirs: vec![],
+            download_dirs: vec![],
+            language: "en".into(),
+        };
+        let (_matches, _out, err, found) =
+            run_index_queries(&cfg, &ctx, "q", true, false).unwrap();
+        assert!(!found);
+        assert!(err.contains("no Sphinx searchtools index"));
+
+        let missing_exe = dir.path().join("missing-grep");
+        assert!(resolve_tool(SearchTool::Grep, Some(&missing_exe)).is_err());
+    }
+}

@@ -452,3 +452,40 @@ pub fn scan_requirements(docs_root: &Path, project_root: &Path) -> ScanResult {
         requirements_files,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_handles_missing_conf_mixed_quotes_relative_imports_duplicates_and_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        assert!(parse_conf_extensions(&missing.join("conf.py")).is_empty());
+        assert!(parse_conf_third_party_imports(&missing.join("conf.py")).is_empty());
+
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::write(
+            docs.join("conf.py"),
+            concat!(
+                "import sys, nonexistent_cov_pkg_xyz, sphinx.ext, docutils.core\n",
+                "import , \n",
+                "from .local_mod import helper\n",
+                "from nonexistent_cov_pkg_xyz.sub import thing\n",
+                "extensions = [\"nonexistent_cov_pkg_xyz\", 'other_cov_missing_ext', \"unclosed\n",
+                "]\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(docs.join("requirements.txt"), "pytest\n").unwrap();
+
+        let result = scan_requirements(&docs, dir.path());
+        assert!(!result.all_present());
+        assert!(!result.missing().is_empty());
+        let report = result.report();
+        assert!(report.contains("[MISSING]"));
+        assert!(report.contains("requirements.txt"));
+        assert!(report.contains("MISSING packages detected"));
+    }
+}

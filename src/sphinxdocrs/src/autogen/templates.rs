@@ -84,3 +84,23 @@ impl AutogenTemplates {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::AutogenTemplates;
+    use serde_json::json;
+
+    #[test]
+    fn custom_template_directory_overrides_builtin_template() {
+        let dir = tempfile::tempdir().unwrap();
+        let subdir = dir.path().join("autosummary");
+        std::fs::create_dir_all(&subdir).unwrap();
+        std::fs::write(subdir.join("module.rst"), "CUSTOM {{ fullname }}\n").unwrap();
+
+        let loader = AutogenTemplates::with_templatedir(Some(dir.path()));
+        let rendered = loader
+            .render("autosummary/module.rst", &json!({"fullname": "pkg.mod"}))
+            .unwrap();
+        assert_eq!(rendered, "CUSTOM pkg.mod");
+    }
+}

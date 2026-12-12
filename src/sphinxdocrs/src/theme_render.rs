@@ -3802,4 +3802,111 @@ mod tests {
             "{css_files:?}"
         );
     }
+
+    #[test]
+    fn pathto_genindex_and_theme_metatags_cover_edge_branches() {
+        let mut env = make_test_env("/tmp/tr-src", "/tmp/tr-dt");
+        let dir = tempfile::tempdir().unwrap();
+
+        // pathto edge paths: empty, external URL, root-relative, resource with URL, and html_theme=jinja.
+        env.config
+            .set("html_theme", crate::config::ConfigVal::Str("jinja".into()));
+        let jinja_ctx =
+            build_global_context(&env, dir.path(), &Default::default(), &[], &[], PathStyle::Single);
+        assert!(jinja_ctx.contains_key("project"));
+        if let Some(jinja_renderer) =
+            ThemeRenderer::new(&env, dir.path(), &["index".into()], PathStyle::Single)
+        {
+            let rendered = jinja_renderer
+                .render_page(&env, "index", "Title", "<p>Body</p>", ".rst", None)
+                .unwrap();
+            assert!(rendered.contains("<p>Body</p>"));
+        }
+
+        assert_eq!(
+            page_relative_asset_url(PathStyle::Flat, "index", "https://example.test/x"),
+            "https://example.test/x"
+        );
+        assert_eq!(
+            page_relative_asset_url(PathStyle::Flat, "index", ""),
+            ""
+        );
+        assert_eq!(
+            page_relative_asset_url(PathStyle::Flat, "index", "/abs.css"),
+            "_static/abs.css"
+        );
+
+        let pathto = Arc::new(PathtoGlobal(Arc::new(PageState {
+            current_docname: std::sync::Mutex::new("guide/intro".into()),
+            path_style: PathStyle::Single,
+            root_doc: "index".into(),
+            all_docs: std::collections::HashSet::from(["index".into(), "guide/intro".into()]),
+            use_index: true,
+            toc_entries: vec![],
+            toc_groups: vec![],
+            toc_groups_with_hidden: vec![],
+            outdir: dir.path().to_path_buf(),
+            css_attributes: HashMap::new(),
+            js_attributes: HashMap::new(),
+            accesskeys: std::sync::Mutex::new(std::collections::HashSet::new()),
+        })));
+        let minijinja_env = minijinja::Environment::new();
+        let state = minijinja_env.empty_state();
+        assert_eq!(
+            pathto
+                .call(
+                    &state,
+                    &[
+                        minijinja::Value::from("https://example.test/x"),
+                        minijinja::Value::from(true),
+                    ],
+                )
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "https://example.test/x"
+        );
+        assert_eq!(
+            pathto
+                .call(&state, &[minijinja::Value::from("index")])
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "#"
+        );
+        assert_eq!(
+            pathto
+                .call(&state, &[minijinja::Value::from("missing#frag")])
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "missing.html#frag"
+        );
+
+        // render_genindex_page with see / seealso terms.
+        env.config
+            .set("html_theme", crate::config::ConfigVal::Str("alabaster".into()));
+        if let Some(renderer) = ThemeRenderer::new(&env, dir.path(), &["index".into()], PathStyle::Flat) {
+            let buckets = vec![(
+                "A".into(),
+                vec![
+                    crate::genindex::GenIndexTerm {
+                        name: "alpha".into(),
+                        links: vec![],
+                        subterms: vec![],
+                        see: Some(("beta".into(), false)),
+                    },
+                    crate::genindex::GenIndexTerm {
+                        name: "apricot".into(),
+                        links: vec![],
+                        subterms: vec![],
+                        see: Some(("fruit".into(), true)),
+                    },
+                ],
+            )];
+            let html = renderer.render_genindex_page(&env, &buckets).unwrap();
+            assert!(html.contains("see beta"));
+            assert!(html.contains("see also fruit"));
+        }
+    }
 }

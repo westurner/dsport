@@ -674,4 +674,47 @@ mod tests {
         assert!(output_diff.patch.contains("-old"));
         assert!(output_diff.patch.contains("+new"));
     }
+
+    #[test]
+    fn covers_direct_mode_doctree_detection_empty_reports_and_matching_suffix() {
+        let dir = tempfile::tempdir().unwrap();
+        let build_dir = dir.path().join("_build");
+        let direct_dt = build_dir.join("html/.doctrees");
+        std::fs::create_dir_all(&direct_dt).unwrap();
+        std::fs::write(direct_dt.join("environment.json"), "{}").unwrap();
+        let mut args = parse_diff_args(&[]).unwrap();
+        args.build_dir = build_dir.clone();
+        assert_eq!(resolve_doctree_dir(&args), direct_dt);
+
+        // If make_mode also has environment.json, make_mode takes precedence.
+        let make_dt = build_dir.join("doctrees");
+        std::fs::create_dir_all(&make_dt).unwrap();
+        std::fs::write(make_dt.join("environment.json"), "{}").unwrap();
+        assert_eq!(resolve_doctree_dir(&args), make_dt);
+
+        assert_eq!(
+            format_source_hashes(dir.path(), &[]).unwrap(),
+            "No source files to hash.\n"
+        );
+        assert_eq!(
+            format_source_diffs(dir.path(), dir.path(), &[], &[".rst".into()], ".txt").unwrap(),
+            "No source content changes.\n"
+        );
+        assert_eq!(
+            format_source_stat(dir.path(), dir.path(), &[], &[".rst".into()], ".txt").unwrap(),
+            "No source content changes.\n"
+        );
+
+        // Source suffix equals source_link_suffix -> no extra suffix appended, and missing _sources ok.
+        let src_dir = dir.path().join("src");
+        let out_dir = dir.path().join("out");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(out_dir.join("_sources")).unwrap();
+        let txt_src = src_dir.join("note.txt");
+        std::fs::write(&txt_src, "same\n").unwrap();
+        std::fs::write(out_dir.join("_sources/note.txt"), "same\n").unwrap();
+        let unchanged =
+            format_source_diffs(&src_dir, &out_dir, &[txt_src], &[".txt".into()], ".txt").unwrap();
+        assert_eq!(unchanged, "No source content changes.\n");
+    }
 }

@@ -608,4 +608,74 @@ mod tests {
         let w = UnicodeWidthStr::width(title);
         assert!(w > title.chars().count()); // width > len for CJK
     }
+
+    #[test]
+    fn valid_dir_ask_user_and_finish_message_cover_branches() {
+        use crate::cli::io::{MockClock, RealFs, ScriptedTerminal};
+        let dir = tempfile::tempdir().unwrap();
+        let fs = RealFs;
+
+        // File instead of dir -> false.
+        let file_path = dir.path().join("a_file");
+        std::fs::write(&file_path, "x").unwrap();
+        assert!(!valid_dir(&file_path, false, "_", "index", ".rst", &fs));
+
+        // Makefile present -> false.
+        let make_dir = dir.path().join("has_make");
+        std::fs::create_dir_all(&make_dir).unwrap();
+        std::fs::write(make_dir.join("Makefile"), "").unwrap();
+        assert!(!valid_dir(&make_dir, false, "_", "index", ".rst", &fs));
+
+        // sep=true with missing source dir -> true; with source as file -> false.
+        let sep_dir = dir.path().join("sep_dir");
+        std::fs::create_dir_all(&sep_dir).unwrap();
+        assert!(valid_dir(&sep_dir, true, "_", "index", ".rst", &fs));
+        std::fs::write(sep_dir.join("source"), "not a dir").unwrap();
+        assert!(!valid_dir(&sep_dir, true, "_", "index", ".rst", &fs));
+
+        // Interactive ask_user recovering from existing conf.py, language=en, existing master, and imgmath+mathjax.
+        let occupied = dir.path().join("occupied");
+        std::fs::create_dir_all(&occupied).unwrap();
+        std::fs::write(occupied.join("conf.py"), "").unwrap();
+        let fresh = dir.path().join("fresh");
+        std::fs::create_dir_all(&fresh).unwrap();
+        std::fs::write(fresh.join("index.rst"), "").unwrap();
+
+        let term = ScriptedTerminal::new([
+            occupied.to_str().unwrap(),
+            fresh.to_str().unwrap(),
+            "",       // accept `fresh` on loop re-check
+            "n",      // sep
+            "_",      // dot
+            "MyProj", // project
+            "Me",     // author
+            "1.0",    // version
+            "1.0",    // release
+            "en",     // language -> None
+            ".rst",   // suffix
+            "index",  // master (exists in fresh -> triggers conflict message!)
+            "guide",  // master (clean!)
+            "y",      // autodoc
+            "n", "n", "n", "n", // doctest, intersphinx, todo, coverage
+            "y", // imgmath
+            "y", // mathjax (triggers warning!)
+            "n", "n", "n", // ifconfig, viewcode, githubpages
+            "n", // makefile
+            "n", // batchfile
+        ]);
+        let mut settings = QuickstartSettings::default();
+        ask_user(&mut settings, &term, &fs);
+        assert_eq!(settings.language, None);
+        assert_eq!(settings.master, "guide");
+        assert!(!settings.makefile && !settings.batchfile);
+        assert!(term.printed().iter().any(|l| l.contains("imgmath and mathjax")));
+
+        let templates = QuickstartTemplates::vendored();
+        let mut clock = MockClock::new();
+        clock.expect_asctime().returning(|| "Mon Jan  1 00:00:00 2024".into());
+        clock.expect_year().returning(|| 2024);
+        generate(&settings, &templates, &fs, &clock).unwrap();
+        assert!(fresh.join("conf.py").is_file());
+        assert!(!fresh.join("Makefile").exists());
+    }
 }

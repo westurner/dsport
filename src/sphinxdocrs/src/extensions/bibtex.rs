@@ -1239,6 +1239,52 @@ Non-standard analysis is fun :footcite:p:`1987:nelson`.
             NodeKind::SystemMessage { ty: "ERROR", .. }
         )));
     }
+
+    #[test]
+    fn render_thebibliography_body_handles_invalid_and_duplicate_labels_and_doi_urls() {
+        let rendered = super::render_thebibliography_body(
+            &[
+                ("sfref2".into(), "A".into()),
+                ("bad key".into(), "B".into()),
+                ("dup".into(), "C".into()),
+                ("dup".into(), "D".into()),
+                (String::new(), "E".into()),
+            ],
+            "thebibliography",
+        );
+        assert!(rendered.contains(r"\bibitem{sfref2} A"));
+        assert!(rendered.contains(r"\bibitem{sfref2_} B"));
+        assert!(rendered.contains(r"\bibitem{dup} C"));
+        assert!(rendered.contains(r"\bibitem{sfref4} D"));
+        assert!(rendered.contains(r"\bibitem{sfref5} E"));
+
+        let bib = Bibliography::parse(
+            r#"
+                @article{a, title={A}, doi={http://doi.org/10.1/a}}
+                @article{b, title={B}, doi={https://doi.org/10.1/b}}
+                @article{c, title={C}, doi={10.1/c}}
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            bib.get("a").unwrap().field_provenance["title"]
+                .source_iri
+                .as_deref(),
+            Some("http://doi.org/10.1/a")
+        );
+        assert_eq!(
+            bib.get("b").unwrap().field_provenance["title"]
+                .source_iri
+                .as_deref(),
+            Some("https://doi.org/10.1/b")
+        );
+        assert_eq!(
+            bib.get("c").unwrap().field_provenance["title"]
+                .source_iri
+                .as_deref(),
+            Some("https://doi.org/10.1/c")
+        );
+    }
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]

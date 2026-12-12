@@ -760,4 +760,36 @@ See section_.\n\
         assert!(output_txt_path(out.path()).exists());
         assert_eq!(result.warnings.len(), 0);
     }
+
+    #[test]
+    fn covers_allowed_redirect_percent_decode_duplicate_links_and_custom_timeout() {
+        let cfg = LinkcheckConfig::default()
+            .with_allowed_redirects(&[(r"^https://old\.example/", r"^https://new\.example/")])
+            .with_ignore(&[r"ignored"]);
+        assert!(cfg.is_allowed_redirect("https://old.example/a", "https://new.example/b"));
+        assert!(!cfg.is_allowed_redirect("https://other.example/a", "https://new.example/b"));
+        assert_eq!(percent_decode("bad%ZZ%2"), "bad%ZZ%2");
+        assert_eq!(
+            collect_hyperlinks(&parse_rst_with_source(".. image:: local.png\n", "index")),
+            Vec::<String>::new()
+        );
+
+        let src = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        std::fs::write(
+            src.path().join("index.rst"),
+            "Title\n=====\n\n`A <mailto:dup@example.com>`_ and `B <mailto:dup@example.com>`_.\n",
+        )
+        .unwrap();
+        let mut config = crate::config::SphinxConfig::new_defaults();
+        config.set("linkcheck_timeout", crate::config::ConfigVal::Int(5));
+        let project =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let env = crate::environment::BuildEnvironment::new(config, project, src.path(), out.path());
+        let mut builder = LinkcheckBuilder::new();
+        builder.timeout_secs = 7;
+        builder.build_all(src.path(), out.path(), &env).unwrap();
+        let json = std::fs::read_to_string(output_json_path(out.path())).unwrap();
+        assert_eq!(json.lines().count(), 1);
+    }
 }

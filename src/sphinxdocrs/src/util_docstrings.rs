@@ -34,7 +34,9 @@ pub fn prepare_docstring(s: &str, tabsize: usize) -> Vec<String> {
     let mut lines: Vec<String> = expanded.lines().map(String::from).collect();
 
     // Find minimum indentation of any non-blank lines AFTER line 0.
-    let margin = lines[1..]
+    let margin = lines
+        .get(1..)
+        .unwrap_or(&[])
         .iter()
         .filter(|l| !l.trim().is_empty())
         .map(|l| l.len() - l.trim_start().len())
@@ -323,5 +325,22 @@ mod tests {
         let (result, meta) = separate_metadata(None);
         assert!(result.is_none());
         assert!(meta.is_empty());
+    }
+
+    #[test]
+    fn prepare_docstring_and_commentdoc_edge_cases() {
+        assert_eq!(prepare_docstring("", 8), Vec::<String>::new());
+        assert_eq!(
+            prepare_docstring("\n\n\tfirst\n\tsecond\n\n", 4),
+            vec!["first", "second", ""]
+        );
+        assert_eq!(
+            prepare_docstring("hello\n\n", 8),
+            vec!["hello", ""]
+        );
+        assert_eq!(
+            prepare_commentdoc("#:\talpha\n#: "),
+            vec!["     alpha", ""]
+        );
     }
 }

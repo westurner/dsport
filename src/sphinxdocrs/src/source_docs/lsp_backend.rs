@@ -3710,7 +3710,7 @@ mod tests {
         let mut settings = SourceDocsSettings::default();
         settings.backend = super::super::provider::SourceBackendMode::Lsp;
         settings.lsp_sandbox = SourceSandboxMode::ProtectedLsp;
-        settings.lsp_timeout_ms = 3_000;
+        settings.lsp_timeout_ms = 10_000;
         settings.lsp_servers.insert(
             "rust".into(),
             vec![
@@ -3753,7 +3753,7 @@ mod tests {
         settings.backend = super::super::provider::SourceBackendMode::Lsp;
         settings.lsp_sandbox = SourceSandboxMode::ProtectedLsp;
         settings.lsp_sandbox_engine = SourceSandboxEngine::AiSandbox;
-        settings.lsp_timeout_ms = 3_000;
+        settings.lsp_timeout_ms = 10_000;
         settings.lsp_servers.insert(
             "rust".into(),
             vec![
@@ -4177,4 +4177,143 @@ fn outgoing_rpc_messages_obey_the_frame_limit() {
     let mut output = Vec::new();
     assert!(write_frame(&mut output, &message, 32).is_err());
     assert!(output.is_empty());
+}
+
+#[cfg(test)]
+mod extra_coverage_tests {
+    use super::*;
+    use crate::source_docs::SourceBackendMode;
+    use std::io::Cursor;
+    use tempfile::TempDir;
+
+    #[test]
+    fn settings_and_client_reject_relative_roots_nul_args_and_invalid_timeouts() {
+        let mut settings = SourceDocsSettings::default();
+        settings.backend = SourceBackendMode::Lsp;
+        settings
+            .lsp_servers
+            .insert("rust".into(), vec!["rust-analyzer".into()]);
+
+        // Relative workspace_root fails.
+        assert!(
+            LspSnapshotProvider::from_settings(
+                &settings,
+                SourceLanguage::Rust,
+                Path::new("relative/root"),
+            )
+            .is_err()
+        );
+
+        let abs = TempDir::new().unwrap();
+        // Timeout 0 fails.
+        settings.lsp_timeout_ms = 0;
+        assert!(
+            LspSnapshotProvider::from_settings(&settings, SourceLanguage::Rust, abs.path()).is_err()
+        );
+        // Timeout > MAX fails.
+        settings.lsp_timeout_ms = MAX_REQUEST_TIMEOUT_MS + 1;
+        assert!(
+            LspSnapshotProvider::from_settings(&settings, SourceLanguage::Rust, abs.path()).is_err()
+        );
+        settings.lsp_timeout_ms = 1_000;
+
+        // Command with NUL byte fails.
+        settings
+            .lsp_servers
+            .insert("rust".into(), vec!["bad\0cmd".into()]);
+        assert!(
+            LspSnapshotProvider::from_settings(&settings, SourceLanguage::Rust, abs.path()).is_err()
+        );
+
+        // LspProcess::start rejects zero and over-max request_timeout.
+        let zero_cfg = LspServerConfig {
+            command: vec!["true".into()],
+            workspace_root: abs.path().to_path_buf(),
+            language: SourceLanguage::Rust,
+            request_timeout: Duration::ZERO,
+            allow_fallback: false,
+            environment: vec![],
+            server_environment: vec![],
+            max_message_bytes: 1024,
+        };
+        assert!(LspProcess::start(zero_cfg.clone(), LspExecutionMode::TrustedLocal).is_err());
+        let huge_cfg = LspServerConfig {
+            request_timeout: Duration::from_millis(MAX_REQUEST_TIMEOUT_MS + 1),
+            ..zero_cfg
+        };
+        assert!(LspProcess::start(huge_cfg, LspExecutionMode::TrustedLocal).is_err());
+
+        // Relative path with `/` fails executable resolution.
+        assert!(resolve_executable("./nonexistent_lsp_bin", abs.path()).is_err());
+    }
+
+    #[test]
+    fn frame_reader_hover_and_test_classifiers_cover_edge_cases() {
+        // LF-only header lines in read_frame.
+        let lf_frame = b"Content-Length: 2\n\n{}";
+        let body = read_frame(&mut Cursor::new(&lf_frame[..]), 1024)
+            .unwrap()
+            .unwrap();
+        assert_eq!(body, b"{}");
+
+        // Hover normalization with object `{ "value": "..." }` and oversized hover text.
+        assert_eq!(
+            hover_documentation(&json!({"contents": {"value": "doc text"}})).as_deref(),
+            Some("doc text")
+        );
+        let huge = "a".repeat(MAX_HOVER_CONTENT_BYTES + 1);
+        assert!(hover_documentation(&json!({"contents": huge})).is_none());
+
+        // Rust test attribute variants and Python `test` inside Test* class.
+        for attr in [
+            "#[test]",
+            "#[tokio::test]",
+            "#[pkg::test]",
+            "#[pkg::test(flavor = \"multi_thread\")]",
+            "#[pkg::rstest]",
+        ] {
+            assert!(is_rust_test_attribute(attr), "{attr}");
+        }
+        let pos = SourcePosition {
+            byte: 0,
+            line: 1,
+            column: 0,
+        };
+        assert!(symbol_is_test_function(
+            &json!({"name": "any", "isTest": true}),
+            "any",
+            None,
+            "",
+            pos,
+            pos,
+            SourceLanguage::Python,
+        ));
+        assert!(symbol_is_test_function(
+            &json!({"name": "test", "kind": 6}),
+            "test",
+            Some("TestWidget"),
+            "",
+            pos,
+            pos,
+            SourceLanguage::Python,
+        ));
+    }
+
+    #[test]
+    fn collect_source_files_handles_relative_roots_file_roots_and_empty_dirs() {
+        let dir = TempDir::new().unwrap();
+        assert!(collect_source_files(Path::new("relative_nonexistent"), SourceLanguage::Rust).is_err());
+
+        let file = dir.path().join("single.rs");
+        std::fs::write(&file, "pub fn one() {}\n").unwrap();
+        // When passed a regular file instead of a directory, read_dir returns Io error.
+        assert!(collect_source_files(&file, SourceLanguage::Rust).is_err());
+
+        // `target` directory at root is skipped for Rust discovery.
+        std::fs::create_dir_all(dir.path().join("target")).unwrap();
+        std::fs::write(dir.path().join("target/gen.rs"), "pub fn gen() {}\n").unwrap();
+        let found = collect_source_files(dir.path(), SourceLanguage::Rust).unwrap();
+        assert!(!found.iter().any(|p| p.ends_with("gen.rs")));
+        assert!(found.iter().any(|p| p.ends_with("single.rs")));
+    }
 }

@@ -1800,4 +1800,302 @@ importlib.metadata.entry_points = legacy_entry_points
     fn native_builders_includes_html() {
         assert!(NATIVE_BUILDERS.contains(&"html"));
     }
+
+    #[test]
+    fn new_rejects_file_outdir_handles_languages_bad_conf_and_duplicate_plugins() {
+        let src = TempDir::new().unwrap();
+        std::fs::write(src.path().join("index.rst"), "Hi\n==\n").unwrap();
+        // Syntax error in conf.py exercises build_config fallback to defaults + overrides.
+        std::fs::write(src.path().join("conf.py"), "project = (\n").unwrap();
+        let tmp = TempDir::new().unwrap();
+        let file_out = tmp.path().join("not-a-dir");
+        std::fs::write(&file_out, "file").unwrap();
+        let dt = tmp.path().join("dt");
+
+        let err = SphinxApp::new(src.path(), &file_out, &dt, "html", HashMap::new()).unwrap_err();
+        assert!(matches!(err, AppError::InvalidPath(_)));
+
+        // Unsupported language hits the non-"en" / no-translation branch.
+        let out_zz = tmp.path().join("out_zz");
+        let overrides = HashMap::from([("language".to_string(), "zz".to_string())]);
+        let mut app = SphinxApp::new_with_plugins(
+            src.path(),
+            &out_zz,
+            &dt,
+            "html",
+            overrides,
+            &["sphinxdocrs::extensions::docindex".to_string()],
+        )
+        .unwrap();
+        assert!(
+            app.startup_messages
+                .iter()
+                .any(|m| m.contains("not available for built-in messages"))
+        );
+
+        // Loading the same native extension twice is idempotent.
+        app.load_extension("sphinxdocrs::extensions::docindex")
+            .unwrap();
+
+        // Passing an already-loaded extension via plugins skips reloading it.
+        let out_dup = tmp.path().join("out_dup");
+        let mut app_dup = SphinxApp::new_with_plugins(
+            src.path(),
+            &out_dup,
+            &dt,
+            "html",
+            HashMap::from([("language".to_string(), "de".to_string())]),
+            &[
+                "sphinxdocrs::extensions::docindex".to_string(),
+                "sphinxdocrs::extensions::docindex".to_string(),
+            ],
+        )
+        .unwrap();
+        app_dup.build().unwrap();
+        assert!(
+            app_dup
+                .status_messages
+                .iter()
+                .any(|m| m.contains("dumping search index in de (code: de)"))
+        );
+
+        // Failing HTML build skips success status messages (`result.is_ok()` false arm).
+        let out_err = tmp.path().join("out_err");
+        let mut app_err = SphinxApp::new(
+            src.path(),
+            &out_err,
+            &dt,
+            "html",
+            HashMap::new(),
+        )
+        .unwrap();
+        app_err.outdir = file_out;
+        assert!(app_err.build().is_err());
+    }
+
+    #[test]
+    fn docindex_contributions_update_in_place_and_resolve_document_ids() {
+        let src = make_src();
+        let out = TempDir::new().unwrap();
+        let dt = TempDir::new().unwrap();
+        let app =
+            SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+
+        // Fallback when neither flat nor directory file exists.
+        assert_eq!(app.docindex_document_id("guide/page"), "index.html");
+
+        // Flat file match.
+        std::fs::create_dir_all(out.path().join("guide")).unwrap();
+        std::fs::write(out.path().join("guide/page.html"), "ok").unwrap();
+        assert_eq!(app.docindex_document_id("guide/page"), "guide/page.html");
+
+        // Directory index.html match.
+        std::fs::create_dir_all(out.path().join("dirguide")).unwrap();
+        std::fs::write(out.path().join("dirguide/index.html"), "ok").unwrap();
+        assert_eq!(
+            app.docindex_document_id("dirguide"),
+            "dirguide/index.html"
+        );
+
+        let make_doc = |title: &str| docindexrs_native::Document {
+            id: "doc-1".into(),
+            document_type: docindexrs_native::DocumentType::SphinxHtml,
+            title: title.into(),
+            content: "body".into(),
+            filename: "doc-1.html".into(),
+            url: Some("doc-1.html".into()),
+            summary: None,
+            code_snippets: Vec::new(),
+            metadata: Default::default(),
+            build_id: None,
+        };
+        app.contribute_docindex_document(make_doc("First"));
+        app.contribute_docindex_document(make_doc("Updated"));
+        let docs = app.docindex_contributions();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].title, "Updated");
+    }
+
+    #[test]
+    fn needs_extensions_handles_unknown_non_pep440_and_satisfied_versions() {
+        let ext_dir = TempDir::new().unwrap();
+        std::fs::write(
+            ext_dir.path().join("cov_none_meta_ext.py"),
+            "def setup(app):\n    return None\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ext_dir.path().join("cov_non_pep440_ext.py"),
+            "def setup(app):\n    return {'version': 'custom-a'}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ext_dir.path().join("cov_ok_ver_ext.py"),
+            "def setup(app):\n    return {'version': '1.2'}\n",
+        )
+        .unwrap();
+        Python::attach(|py| {
+            let sys = py.import("sys").unwrap();
+            sys.getattr("path")
+                .unwrap()
+                .call_method1("insert", (0, ext_dir.path().to_str().unwrap()))
+                .unwrap();
+        });
+
+        let src = TempDir::new().unwrap();
+        std::fs::write(src.path().join("index.rst"), "Hi\n==\n").unwrap();
+        std::fs::write(
+            src.path().join("conf.py"),
+            "extensions = ['cov_none_meta_ext']\nneeds_extensions = {'cov_none_meta_ext': '1.0'}\n",
+        )
+        .unwrap();
+        let out = TempDir::new().unwrap();
+        let dt = TempDir::new().unwrap();
+        let err = SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown version"), "{err}");
+
+        // Non-PEP440 string comparison fallback: 'custom-b' > 'custom-a' fails.
+        std::fs::write(
+            src.path().join("conf.py"),
+            "extensions = ['cov_non_pep440_ext']\nneeds_extensions = {'cov_non_pep440_ext': 'custom-b'}\n",
+        )
+        .unwrap();
+        let err2 = SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err2.contains("custom-b"), "{err2}");
+
+        // Satisfied non-PEP440 version passes fallback string check.
+        std::fs::write(
+            src.path().join("conf.py"),
+            "extensions = ['cov_non_pep440_ext']\nneeds_extensions = {'cov_non_pep440_ext': 'custom-a'}\n",
+        )
+        .unwrap();
+        SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+
+        // Satisfied PEP440 version passes, and too-old PEP440 version fails.
+        std::fs::write(
+            src.path().join("conf.py"),
+            "extensions = ['cov_ok_ver_ext']\nneeds_extensions = {'cov_ok_ver_ext': '1.0'}\n",
+        )
+        .unwrap();
+        SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+
+        std::fs::write(
+            src.path().join("conf.py"),
+            "extensions = ['cov_ok_ver_ext']\nneeds_extensions = {'cov_ok_ver_ext': '2.0'}\n",
+        )
+        .unwrap();
+        let err3 = SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err3.contains("2.0"), "{err3}");
+    }
+
+    #[test]
+    fn read_handles_force_all_freshenv_and_config_changes() {
+        let src = make_src();
+        let out = TempDir::new().unwrap();
+        let dt = TempDir::new().unwrap();
+        let mut app =
+            SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+        app.read().unwrap();
+
+        app.force_all = true;
+        app.freshenv = true;
+        app.read().unwrap();
+        assert!(app.status_messages.iter().any(|m| m.contains("reading sources...")));
+
+        app.force_all = false;
+        app.freshenv = false;
+        app.config = SphinxConfig::new(
+            HashMap::new(),
+            HashMap::from([("project".into(), "Changed".into())]),
+        );
+        app.read().unwrap();
+        assert!(
+            app.status_messages
+                .iter()
+                .any(|m| m.contains("[config changed]"))
+        );
+    }
+
+    #[test]
+    fn explicit_python_plugin_entrypoint_loads_from_mapping_and_legacy_entry_points() {
+        let _entry_points = crate::plugin_discovery::entry_points_test_guard();
+        let src = make_src();
+        let out = TempDir::new().unwrap();
+        let dt = TempDir::new().unwrap();
+
+        Python::attach(|py| {
+            py.run(
+                c"
+import importlib.metadata
+def cov_ep_role(name, rawtext, text, lineno, inliner, options={}, content=[]):
+    return [], []
+class RoleEntry:
+    name = 'cov_ep_role_one'
+    def load(self):
+        return cov_ep_role
+def dict_entry_points(*, group):
+    return {'sphinxdocrs.roles': [RoleEntry()]} if group == 'sphinxdocrs.roles' else {}
+importlib.metadata.entry_points = dict_entry_points
+",
+                None,
+                None,
+            )
+            .unwrap();
+        });
+
+        let app = SphinxApp::new_with_plugins(
+            src.path(),
+            out.path(),
+            dt.path(),
+            "html",
+            HashMap::new(),
+            &["cov_ep_role_one".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            app.extension_sources.get("cov_ep_role_one").copied(),
+            Some("python-entry-point")
+        );
+
+        Python::attach(|py| {
+            py.run(
+                c"
+import importlib.metadata
+def cov_ep_role2(name, rawtext, text, lineno, inliner, options={}, content=[]):
+    return [], []
+class LegacyEntry:
+    name = 'cov_ep_role_two'
+    def load(self):
+        return cov_ep_role2
+def legacy_entry_points():
+    return {'sphinxdocrs.roles': [LegacyEntry()]}
+importlib.metadata.entry_points = legacy_entry_points
+",
+                None,
+                None,
+            )
+            .unwrap();
+        });
+
+        let out2 = TempDir::new().unwrap();
+        let app2 = SphinxApp::new_with_plugins(
+            src.path(),
+            out2.path(),
+            dt.path(),
+            "html",
+            HashMap::new(),
+            &["cov_ep_role_two".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            app2.extension_sources.get("cov_ep_role_two").copied(),
+            Some("python-entry-point")
+        );
+    }
 }

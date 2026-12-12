@@ -370,6 +370,16 @@ mod tests {
             .run("sphinx-build", &args, &src)
             .unwrap_err();
         assert_eq!(forced_python.kind(), io::ErrorKind::InvalidInput);
+
+        for flag in ["--stat", "--diff-output"] {
+            let mut flag_args = build_args("unknown", &src, &out, &doctrees);
+            let insert_at = flag_args.len() - 2;
+            flag_args.splice(insert_at..insert_at, [flag.to_owned()]);
+            let err = NativeMakeRunner::new(true)
+                .run("sphinx-build", &flag_args, &src)
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        }
     }
 
     #[test]

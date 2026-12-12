@@ -6,7 +6,7 @@ This plan covers hand-written Rust production code in `src/sphinxdocrs`, with
 upstream behavior traced from `src/sphinx/tests/` and native behavior verified
 by `src/sphinxdocrs/tests/`.
 
-### Current all-target measurement (2026-12-11)
+### Current all-target measurement (2026-12-12)
 
 The authoritative current gate is:
 
@@ -14,10 +14,13 @@ The authoritative current gate is:
 PYTHONPATH="$PWD/src/sphinx:$PWD/src/docutils" cargo +nightly llvm-cov -p sphinxdocrs --lib --bins --tests --branch --summary-only -- --quiet --test-threads=4
 ```
 
-All library tests and all binary/integration test targets pass with bounded
-parallelism. The all-target report is **75.65% branch coverage** (2,508/10,298
-branches missed), 91.84% line coverage, and 89.59% function coverage. The 100%
-branch target is still open; no exclusions or parity thresholds were relaxed.
+All 1,423 library tests and all binary/integration test targets pass with
+bounded parallelism (after eliminating process-global `PATH` mutation in
+`http_client.rs` tests and widening the instrumented mxc sandbox fake-LSP
+test timeout). The all-target report is **81.02% branch coverage**
+(1,957/10,312 branches missed), **93.91% line coverage**, **91.33% function
+coverage**, and **93.16% region coverage**. The 100% branch target remains
+open; no exclusions or parity thresholds were relaxed.
 The branch denominator is toolchain- and invocation-specific; compare future
 measurements using the exact command above.
 
@@ -25,24 +28,37 @@ Current highest-miss modules by absolute missed-branch count:
 
 | Module | Missed/total | Branch coverage |
 | --- | ---: | ---: |
-| `environment.rs` | 709/2,990 | 76.29% |
-| `builders/html.rs` | 151/386 | 60.88% |
-| `source_docs/embedded_lsp.rs` | 148/280 | 47.14% |
-| `source_docs/lsp_backend.rs` | 128/375 | 65.87% |
-| `apidoc/generate.rs` | 84/246 | 65.85% |
-| `theme_render.rs` | 76/370 | 79.46% |
-| `autodoc.rs` | 74/280 | 73.57% |
-| `domains/signature.rs` | 65/360 | 81.94% |
-| `source_docs.rs` | 61/213 | 71.36% |
-| `search.rs` | 57/172 | 66.86% |
-| `domains/scan.rs` | 49/342 | 85.67% |
-| `bin/sphinx_source_port.rs` | 47/52 | 9.62% |
+| `environment.rs` | 668/2,990 | 77.66% |
+| `builders/html.rs` | 136/386 | 64.77% |
+| `source_docs/lsp_backend.rs` | 111/375 | 70.40% |
+| `outline.rs` | 104/536 | 80.60% |
+| `theme_render.rs` | 71/374 | 81.02% |
+| `apidoc/generate.rs` | 68/246 | 72.36% |
+| `autodoc.rs` | 61/280 | 78.21% |
+| `domains/signature.rs` | 60/364 | 83.52% |
+| `source_docs/embedded_lsp.rs` | 56/284 | 80.28% |
+| `domains/scan.rs` | 47/344 | 86.34% |
+| `domains/cpp_domain.rs` | 47/264 | 82.20% |
+| `search.rs` | 43/186 | 76.88% |
+| `builders/epub.rs` | 43/146 | 70.55% |
+| `source_docs.rs` | 41/213 | 80.75% |
+| `grep.rs` | 39/333 | 88.29% |
 
-The latest additions also bring `apidoc/templates.rs`, `genindex.rs`,
-`quickstart/templates.rs`, `builders/texinfo.rs`, and
-`plugin_discovery.rs` to 100% branch coverage. Tests that replace the
-process-global Python `importlib.metadata.entry_points` function share a test
-lock and restore the original function on scope exit.
+Thirty-three modules now have **100.00% branch coverage**, including
+`apidoc/parser.rs`, `apidoc/settings.rs`, `apidoc/templates.rs`,
+`app_events.rs`, `build/args.rs`, `build/native_runner.rs`,
+`builders/texinfo.rs`, `domains/js_domain.rs`, `domains/mod.rs`,
+`domains/source_domain.rs`, `domains/std_domain.rs`, `events.rs`,
+`extension.rs`, `extensions/bibtex.rs`, `extensions/lean_blueprint.rs`,
+`genindex.rs`, `http_client.rs`, `plugin_discovery.rs`, `project.rs`,
+`quickstart/templates.rs`, `registry.rs`, `roles.rs`, `stemmer.rs`,
+`toctree.rs`, `util_console.rs`, `util_display.rs`, `util_docstrings.rs`,
+`util_lines.rs`, `util_matching.rs`, `util_osutil.rs`, `util_rst.rs`,
+`util_uri.rs`, and `versioning.rs`. `app_facade.rs` is at 98.61% (1/72 missed,
+an OOM-only `PyResult` arm in `seed_shared_config`) and `application.rs` is at
+89.42% (11/104 missed). Tests that replace the process-global Python
+`importlib.metadata.entry_points` function share a test lock and restore the
+original function on scope exit.
 
 Inline tests in source modules are included in LLVM's instrumented source, so
 adding tests can change the aggregate branch denominator. Judge a test tranche

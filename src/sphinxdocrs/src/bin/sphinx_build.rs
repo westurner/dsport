@@ -536,4 +536,77 @@ mod tests {
         assert_eq!(overrides["nb_markdown_format"], "txt");
         assert_eq!(overrides["nb_cell_split"], "m1");
     }
+
+    #[test]
+    fn diff_command_and_list_themes_cover_cli_branches() {
+        assert_eq!(super::run_diff_command(&["--help".into()]), 0);
+        assert_eq!(super::run_diff_command(&["--unknown-flag".into()]), 2);
+
+        let dir = tempfile::tempdir().unwrap();
+        let missing_diff = dir.path().join("missing.diff");
+        assert_eq!(
+            super::run_diff_command(&[
+                "--read-diff".into(),
+                missing_diff.to_str().unwrap().into()
+            ]),
+            2
+        );
+
+        let patch_path = dir.path().join("sample.diff");
+        std::fs::write(
+            &patch_path,
+            "diff --git a/a.rst b/a.rst\n--- a/a.rst\n+++ b/a.rst\n@@ -1 +1 @@\n-old\n+new\n",
+        )
+        .unwrap();
+        assert_eq!(
+            super::run_diff_command(&[
+                "--read-diff".into(),
+                patch_path.to_str().unwrap().into(),
+                "--stat".into(),
+            ]),
+            0
+        );
+        assert_eq!(
+            super::run_diff_command(&[
+                "--read-diff".into(),
+                patch_path.to_str().unwrap().into(),
+            ]),
+            0
+        );
+
+        let src = dir.path().join("src");
+        let build = dir.path().join("_build");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("index.rst"), "Hi\n==\n").unwrap();
+        std::fs::write(src.join("conf.py"), "").unwrap();
+
+        assert_eq!(
+            super::run_diff_command(&[
+                src.to_str().unwrap().into(),
+                "--build-dir".into(),
+                build.to_str().unwrap().into(),
+                "--diff".into(),
+                "--stat".into(),
+            ]),
+            0
+        );
+        assert_eq!(
+            super::run_diff_command(&[
+                src.to_str().unwrap().into(),
+                "--build-dir".into(),
+                build.to_str().unwrap().into(),
+                "--hashes".into(),
+                "all".into(),
+            ]),
+            0
+        );
+
+        let theme_args = parse_args(&[
+            "--list-themes".into(),
+            "-c".into(),
+            src.to_str().unwrap().into(),
+        ])
+        .unwrap();
+        assert_eq!(super::list_themes(&theme_args), 0);
+    }
 }

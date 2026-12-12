@@ -53,3 +53,59 @@ pub fn setup(app: &mut SphinxApp) -> Result<(), AppError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use pyo3::types::PyAnyMethods;
+    use super::setup;
+    use crate::application::SphinxApp;
+    use std::collections::HashMap;
+    use tempfile::TempDir;
+
+    #[test]
+    fn setup_preserves_pre_registered_suffix_and_parsers() {
+        let ext_dir = TempDir::new().unwrap();
+        std::fs::write(
+            ext_dir.path().join("cov_pre_ipynb_ext.py"),
+            "def setup(app):\n    app.add_source_suffix('.ipynb', 'custom_nb', override_=True)\n    return {'version': '0.1'}\n",
+        )
+        .unwrap();
+        pyo3::Python::attach(|py| {
+            let sys = py.import("sys").unwrap();
+            sys.getattr("path")
+                .unwrap()
+                .call_method1("insert", (0, ext_dir.path().to_str().unwrap()))
+                .unwrap();
+        });
+
+        let src = TempDir::new().unwrap();
+        std::fs::write(src.path().join("index.rst"), "Hi\n==\n").unwrap();
+        std::fs::write(
+            src.path().join("conf.py"),
+            "extensions = ['cov_pre_ipynb_ext']\n",
+        )
+        .unwrap();
+        let out = TempDir::new().unwrap();
+        let dt = TempDir::new().unwrap();
+        let mut app =
+            SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+        assert_eq!(
+            app.config.source_suffix().get(".ipynb").map(String::as_str),
+            Some("custom_nb")
+        );
+
+        {
+            let mut reg = app.registry.borrow_mut();
+            let _ = reg.add_source_parser("custom_parser", &["notebook"], true);
+        }
+        setup(&mut app).unwrap();
+        assert_eq!(
+            app.registry
+                .borrow()
+                .source_parsers
+                .get("notebook")
+                .map(String::as_str),
+            Some("custom_parser")
+        );
+    }
+}

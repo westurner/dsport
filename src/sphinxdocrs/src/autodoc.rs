@@ -2829,4 +2829,74 @@ def callback(name: 'str', count: 'int') -> 'None':
         let rst = document_module_auto(&path, "json", &opts, &[]).unwrap();
         assert!(rst.contains("py:function:: dumps"), "got:\n{rst}");
     }
+
+    #[test]
+    fn autodoc_covers_empty_docstrings_quotes_varargs_source_filters_and_links() {
+        assert_eq!(dedent_docstring(""), "");
+        assert_eq!(dedent_docstring("\n\nhello\n"), "hello");
+
+        let single_quote_src = "def fn(x: \"a'b\" = \"a'b\"):\n    pass\n\nclass CustomError(Exception):\n    pass\n";
+        let rst = document_module_source_with_options(
+            "m",
+            single_quote_src,
+            &AutodocOptions {
+                members: MemberSelector::All,
+                undoc_members: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(rst.contains("py:function:: fn("), "{rst}");
+        assert!(rst.contains("py:exception:: CustomError"), "{rst}");
+
+        let varargs_sig = "fn(*args: CustomArg, **kwargs: CustomKw) -> CustomError";
+        let refs = signature_type_references(varargs_sig);
+        let names: Vec<_> = refs.iter().map(|r| &varargs_sig[r.start..r.end]).collect();
+        assert!(names.contains(&"CustomArg"));
+        assert!(names.contains(&"CustomKw"));
+        assert!(names.contains(&"CustomError"));
+
+        // Blank alias/target type-alias strings return no references.
+        assert!(signature_type_references(" = int").is_empty());
+        assert!(signature_type_references("MyInt =   ").is_empty());
+
+        // definition_url rejects missing `{path}`, non-http schemes, and unsafe chars.
+        let span = crate::source_docs::SourceSpan::new(
+            "src/lib.rs",
+            crate::source_docs::SourcePosition {
+                byte: 0,
+                line: 1,
+                column: 0,
+            },
+            None,
+        );
+        assert!(definition_url("https://example.test/no_placeholder", &span).is_none());
+        assert!(definition_url("ftp://example.test/{path}#L{line}", &span).is_none());
+        assert!(definition_url("https://example.test/{path} <bad>", &span).is_none());
+
+        // document_source language mismatch error.
+        let req = SourceAutodocRequest::new("/tmp", crate::source_docs::SourceLanguage::Lean);
+        struct DummyRustProvider;
+        impl crate::source_docs::SourceSnapshotProvider for DummyRustProvider {
+            fn analyze(
+                &self,
+                _r: &crate::source_docs::SourceAnalysisRequest,
+            ) -> Result<crate::source_docs::AnalysisSnapshot, crate::source_docs::AnalysisError>
+            {
+                Ok(crate::source_docs::AnalysisSnapshot::new(
+                    crate::source_docs::SourceLanguage::Rust,
+                    "rust",
+                    "1.0",
+                    "/tmp",
+                    "h",
+                    vec![],
+                    vec![],
+                ))
+            }
+            fn backend_kind(&self) -> crate::source_docs::SourceBackendKind {
+                crate::source_docs::SourceBackendKind::Static
+            }
+        }
+        assert!(document_source(&req, &DummyRustProvider, &RustSourceRenderer).is_err());
+    }
 }

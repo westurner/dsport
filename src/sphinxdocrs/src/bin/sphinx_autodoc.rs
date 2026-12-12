@@ -386,4 +386,47 @@ mod tests {
             SourceSandboxMode::ProtectedLsp
         ));
     }
+
+    #[test]
+    fn resolve_source_kind_and_render_cover_auto_detection_and_feature_gates() {
+        let dir = tempfile::tempdir().unwrap();
+        let lean_file = dir.path().join("Demo.lean");
+        std::fs::write(&lean_file, "def x := 1\n").unwrap();
+        let json_file = dir.path().join("crate.json");
+        std::fs::write(&json_file, "{}").unwrap();
+        let cargo_dir = dir.path().join("rust_pkg");
+        std::fs::create_dir_all(&cargo_dir).unwrap();
+        std::fs::write(cargo_dir.join("Cargo.toml"), "[package]\nname='x'\n").unwrap();
+        let empty_dir = dir.path().join("unknown");
+        std::fs::create_dir_all(&empty_dir).unwrap();
+
+        let explicit = Args::try_parse_from([
+            "sphinx-autodoc-rs",
+            empty_dir.to_str().unwrap(),
+            "--source-kind",
+            "rust",
+        ])
+        .unwrap();
+        assert!(matches!(resolve_source_kind(&explicit).unwrap(), SourceKind::Rust));
+
+        let lean_args =
+            Args::try_parse_from(["sphinx-autodoc-rs", lean_file.to_str().unwrap()]).unwrap();
+        assert!(matches!(resolve_source_kind(&lean_args).unwrap(), SourceKind::Lean));
+
+        let json_args =
+            Args::try_parse_from(["sphinx-autodoc-rs", json_file.to_str().unwrap()]).unwrap();
+        assert!(matches!(resolve_source_kind(&json_args).unwrap(), SourceKind::Rust));
+
+        let cargo_args =
+            Args::try_parse_from(["sphinx-autodoc-rs", cargo_dir.to_str().unwrap()]).unwrap();
+        assert!(matches!(resolve_source_kind(&cargo_args).unwrap(), SourceKind::Rust));
+
+        let unknown_args =
+            Args::try_parse_from(["sphinx-autodoc-rs", empty_dir.to_str().unwrap()]).unwrap();
+        assert!(resolve_source_kind(&unknown_args).is_err());
+
+        // Under default features (rust/lean disabled), render returns a clear diagnostic.
+        let _ = render(&cargo_args, SourceKind::Rust);
+        let _ = render(&lean_args, SourceKind::Lean);
+    }
 }

@@ -1449,6 +1449,51 @@ mod tests {
     }
 
     #[test]
+    fn build_all_covers_matching_sourcelink_sidebars_extra_path_and_empty_object_anchor() {
+        let src = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        std::fs::create_dir_all(src.path().join("extra/sub")).unwrap();
+        std::fs::write(src.path().join("extra/sub/data.txt"), "hi").unwrap();
+        write_file(src.path(), "index.rst", "Welcome\n=======\n\nBody.\n");
+
+        let mut raw = HashMap::new();
+        raw.insert(
+            "html_sourcelink_suffix".to_string(),
+            crate::config::ConfigVal::Str(".rst".into()),
+        );
+        raw.insert(
+            "html_extra_path".to_string(),
+            crate::config::ConfigVal::List(vec![crate::config::ConfigVal::Str("extra".into())]),
+        );
+        raw.insert(
+            "html_sidebars".to_string(),
+            crate::config::ConfigVal::Map(vec![(
+                "**".into(),
+                crate::config::ConfigVal::List(vec![crate::config::ConfigVal::Str(
+                    "localtoc.html".into(),
+                )]),
+            )]),
+        );
+        let config = crate::config::SphinxConfig::new(raw, HashMap::new());
+        let project =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let mut env =
+            crate::environment::BuildEnvironment::new(config, project, src.path(), out.path());
+        env.py_domain
+            .note_object("function", "demo.fn_no_anchor", "index", "", "");
+
+        JsonBuilder::new()
+            .build_all(src.path(), out.path(), &env)
+            .unwrap();
+        let index_json: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(out.path().join("index.fjson")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(index_json["sourcename"], "index.rst");
+        assert!(index_json["sidebars"].is_array());
+    }
+
+    #[test]
     fn collect_sources_returns_early_when_dir_unreadable() {
         let tmp = TempDir::new().unwrap();
         let mut out = Vec::new();

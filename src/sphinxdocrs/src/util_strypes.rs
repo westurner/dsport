@@ -552,6 +552,8 @@ mod tests {
             "\x08\x0c\r\t\x0b\"\\\\x\\q\""
         );
         assert_eq!(unescape_po_string("trailing\\"), "trailing\\");
+        assert_eq!(unescape_po_string(r"\12"), "\x0a");
+        assert_eq!(unescape_po_string(r"\777"), "");
     }
 
     #[test]
@@ -590,5 +592,8 @@ mod tests {
     fn terminal_sanitizer_handles_c1_controls_and_escape_variants() {
         let input = "a\u{009b}31mb\u{009d}title\u{009c}c\x1bPdata\x1b\\d\x1bZef\x1b";
         assert_eq!(strip_escape_sequences(input), "abcdef");
+        // Standalone C1 controls (0x7F..=0x9F) and unterminated CSI/OSC sequences
+        assert_eq!(strip_escape_sequences("x\u{007f}\u{0085}y\x1b[31"), "xy");
+        assert_eq!(strip_escape_sequences("z\x1b]0;unterminated"), "z");
     }
 }

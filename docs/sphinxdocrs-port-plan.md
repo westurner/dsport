@@ -5,23 +5,25 @@ This document merges the former `docs/sphinx-port-inventory.md`
 (*sphinx port inventory, Phase 4*) and `docs/sphinxdocrs-cli-port-plan.md`
 (*sphinxdocrs CLI port & test plan*); both are superseded by this file.
 
-## Last all-target verification (2026-12-11)
+## Last all-target verification (2026-12-12)
 
 The all-target branch-coverage gate used for this snapshot is
 `PYTHONPATH="$PWD/src/sphinx:$PWD/src/docutils" cargo +nightly llvm-cov -p sphinxdocrs --lib --bins --tests --branch --summary-only -- --quiet --test-threads=4`.
-All 1,348 library tests and every binary/integration test target pass with
-bounded parallelism. The measured result is 75.65% branch coverage
-(2,508/10,298 branches missed), 91.84% line coverage, and 89.59% function
+All 1,423 library tests and every binary/integration test target pass with
+bounded parallelism. The measured result is 81.02% branch coverage
+(1,957/10,312 branches missed), 93.91% line coverage, and 91.33% function
 coverage. The repository's 100% branch target remains open; neither coverage
 exclusions nor semantic parity thresholds were relaxed.
 
-The highest branch gaps in this 2026-12-11 report are
-`environment.rs` (709/2,990 missed), `builders/html.rs` (151/386),
-`source_docs/embedded_lsp.rs` (148/280), `source_docs/lsp_backend.rs` (128/375),
-`apidoc/generate.rs` (84/246), and `theme_render.rs` (76/370).
-`apidoc/templates.rs`, `genindex.rs`, `quickstart/templates.rs`,
-`builders/texinfo.rs`, and `plugin_discovery.rs` each have 100% branch
-coverage.
+The highest branch gaps in this 2026-12-12 report are
+`environment.rs` (668/2,990 missed), `builders/html.rs` (136/386),
+`source_docs/lsp_backend.rs` (111/375), `outline.rs` (104/536),
+`theme_render.rs` (71/374), and `apidoc/generate.rs` (68/246).
+Thirty-three modules now have 100.00% branch coverage (including `build/args.rs`,
+`build/native_runner.rs`, `domains/{js_domain,std_domain}.rs`,
+`extensions/bibtex.rs`, `http_client.rs`, `plugin_discovery.rs`, `project.rs`,
+`util_{docstrings,lines,matching,osutil,rst,uri}.rs`, and `versioning.rs`),
+and `app_facade.rs` is at 98.61% (1/72 missed).
 
 The environment now emits Sphinx-compatible verbose diagnostics for
 incremental additions and reread decisions, including missing doctrees and

@@ -603,4 +603,42 @@ mod tests {
             .unwrap();
         assert_eq!(target.docname, "page");
     }
+
+    #[test]
+    fn resolves_option_stems_subcommands_and_empty_section_labels() {
+        let mut env = make_env();
+        env.set_title("guide", "Guide Title");
+        // Named label with empty sectionname falls back to page title.
+        env.std_domain.labels.insert(
+            "bare-label".into(),
+            ("guide".into(), "bare-label".into(), String::new()),
+        );
+        let bare = env
+            .std_domain
+            .resolve_xref(&env, "index", "ref", "bare-label")
+            .unwrap();
+        assert_eq!(bare.title, "Guide Title");
+
+        // Option with `=` separator and subcommand prefix.
+        env.std_domain
+            .note_program_option(Some("cmd"), "--out", "cli", "cmdoption-cmd-out");
+        env.std_domain.note_program_option(
+            Some("git-commit"),
+            "--amend",
+            "git",
+            "cmdoption-git-commit-amend",
+        );
+
+        let eq_opt = env
+            .std_domain
+            .resolve_option_xref(Some("cmd"), "--out=file.txt")
+            .unwrap();
+        assert_eq!(eq_opt.anchor, "cmdoption-cmd-out");
+
+        let sub_opt = env
+            .std_domain
+            .resolve_option_xref(None, "git commit --amend")
+            .unwrap();
+        assert_eq!(sub_opt.anchor, "cmdoption-git-commit-amend");
+    }
 }

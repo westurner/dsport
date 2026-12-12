@@ -1733,4 +1733,84 @@ The widget handles rendering and layout.\n";
         assert_eq!(hits[0][1], "index-0");
         assert_eq!(hits[0][2], false);
     }
+
+    #[test]
+    fn parsed_searchtools_index_covers_objects_alltitles_indexentries_titles_and_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let js_path = dir.path().join("searchindex.js");
+        let payload = serde_json::json!({
+            "docnames": ["", "guide", "api"],
+            "filenames": ["", "guide.rst", "api.rst"],
+            "titles": ["", "Widget Guide", "API Reference"],
+            "terms": { "widget": [0, 1], "api": 2 },
+            "titleterms": { "widget": 1 },
+            "objects": {
+                "": [[1, 0, 1, "-", "Widget"]],
+                "pkg": [
+                    [0, 0, 1, "", "EmptyDoc"],
+                    [2, 0, 1, "", "WidgetHelper"],
+                    [2, 0, 1, "sec", "WidgetMethod"]
+                ]
+            },
+            "objtypes": { "0": "py:function" },
+            "objnames": { "0": ["py", "function", "Python function"] },
+            "alltitles": {
+                "Widget": [[0, null], [1, null]],
+                "Widget Overview": [[2, "overview"]]
+            },
+            "sourceobjects": [
+                {"canonical_name": "widget", "name": "widget", "docname": "guide", "domain": "rust", "kind": "fn", "anchor": "w"},
+                {"canonical_name": "other_widget", "name": "other_widget", "docname": "api", "domain": "rust", "kind": "fn"}
+            ],
+            "indexentries": {
+                "widget": [[0, "idx0", false], [1, "idx1", false]],
+                "widget guide": [[2, "idx2", true]]
+            }
+        });
+        std::fs::write(&js_path, format!("Search.setIndex({payload})")).unwrap();
+
+        assert!(search_searchtools_index(&js_path, "   ", "en", None).unwrap().is_empty());
+        let hits = search_searchtools_index(&js_path, "widget", "en", None).unwrap();
+        assert!(hits.iter().any(|h| h.kind == "object" && h.score == 100));
+        assert!(hits.iter().any(|h| h.kind == "object" && h.score == 98));
+        assert!(hits.iter().any(|h| h.kind == "object" && h.score == 85 && h.anchor.as_deref() == Some("sec")));
+        assert!(hits.iter().any(|h| h.kind == "section" && h.score == 92));
+        assert!(hits.iter().any(|h| h.kind == "section" && h.score == 76));
+        assert!(hits.iter().any(|h| h.kind == "index"));
+        let api_hits = search_searchtools_index(&js_path, "api", "en", None).unwrap();
+        assert!(api_hits.iter().any(|h| h.kind == "title" && h.score == 78));
+
+        // Discover from explicit directory, doctreedir parent, and srcdir.
+        assert_eq!(
+            discover_searchtools_index(Some(dir.path()), None, None).unwrap(),
+            Some(js_path.clone())
+        );
+        let dt = dir.path().join("doctrees");
+        std::fs::create_dir_all(dir.path().join("html")).unwrap();
+        let html_idx = dir.path().join("html/searchindex.js");
+        std::fs::copy(&js_path, &html_idx).unwrap();
+        assert_eq!(
+            discover_searchtools_index(None, Some(dir.path()), Some(&dt)).unwrap(),
+            Some(html_idx)
+        );
+    }
+
+    #[test]
+    fn extract_terms_handles_deprecated_caption_and_missing_source() {
+        let rst = "Title\n=====\n\n.. figure:: a.png\n\n   Guide Cap\n\n.. deprecated:: 2.0\n   Old way.\n";
+        let tree = parse_rst_with_source(rst, "index");
+        let mut idx = SearchIndex::new();
+        idx.feed("index", &tree);
+        let json = idx.to_json();
+        assert!(json["titleterms"].get("cap").is_some());
+        assert!(json["terms"].get("sinc").is_some());
+
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let cfg = SphinxConfig::new_defaults();
+        let proj = EnvProject::new(dir.path(), &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(cfg, proj, dir.path(), &out);
+        SearchIndex::build_and_write_with_env(&env, dir.path(), &out, &["missing".into()]).unwrap();
+    }
 }

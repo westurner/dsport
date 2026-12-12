@@ -402,6 +402,14 @@ mod tests {
         assert_eq!(textwidth("", WIDECHARS_DEFAULT), 0);
     }
 
+    #[test]
+    fn textwidth_fullwidth_and_wide_cjk() {
+        assert_eq!(east_asian_width_category('Ａ'), 'F');
+        assert_eq!(east_asian_width_category('￥'), 'F');
+        assert_eq!(east_asian_width_category('一'), 'W');
+        assert_eq!(textwidth("Ａ一￥", WIDECHARS_DEFAULT), 6);
+    }
+
     // ── heading ───────────────────────────────────────────────────────────────
 
     #[test]

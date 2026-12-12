@@ -439,4 +439,38 @@ Title
         assert_eq!(b.get_target_uri("index"), "");
         assert_eq!(b.get_target_uri("guide/intro"), "");
     }
+
+    #[test]
+    fn scan_and_build_handle_empty_version_blank_continuations_and_empty_language() {
+        // Directive without version is ignored; single blank line before indented body
+        // continues; trailing blank line at EOF terminates cleanly.
+        let changes = scan_version_changes(
+            ".. versionadded::\n\n.. versionadded:: 1.0\n\n   First line.\n\nOther paragraph.\n\n.. deprecated:: 2.0\n\n",
+        );
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].description, "First line.");
+        assert_eq!(changes[1].version, "2.0");
+
+        let src = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        std::fs::write(
+            src.path().join("index.rst"),
+            "Index\n=====\n\n.. versionadded:: 3.0\n   Added.\n",
+        )
+        .unwrap();
+        let mut config = crate::config::SphinxConfig::new_defaults();
+        config.set("version", crate::config::ConfigVal::Str(String::new()));
+        config.set("language", crate::config::ConfigVal::Str(String::new()));
+        let project =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let env = crate::environment::BuildEnvironment::new(config, project, src.path(), out.path());
+        ChangesBuilder::new()
+            .build_all(src.path(), out.path(), &env)
+            .unwrap();
+        let index_html = std::fs::read_to_string(out.path().join("index.html")).unwrap();
+        assert!(index_html.contains("Changes in Version 3.0"));
+        assert!(!index_html.contains(" lang="));
+        let changes_html = std::fs::read_to_string(out.path().join("changes.html")).unwrap();
+        assert!(!changes_html.contains(" lang="));
+    }
 }

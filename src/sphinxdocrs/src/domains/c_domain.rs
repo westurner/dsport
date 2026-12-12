@@ -89,13 +89,6 @@ impl CDomain {
             };
             let declared_name =
                 crate::domains::c_declared_identifier(&declaration, objtype, objtype == "function");
-            if declared_name.is_none() && declaration != attributed_declaration {
-                warnings.push(format!(
-                    "{docname}:{}: WARNING: Invalid C {objtype} declaration (expected declarator identifier after user-defined attribute): {sig_text}",
-                    line.unwrap_or_default()
-                ));
-                continue;
-            }
             if let Some(name) = declared_name
                 && extra_keywords.iter().any(|keyword| keyword == name)
             {
@@ -310,5 +303,53 @@ impl Domain for CDomain {
         self.objects.retain(|_, (owner, _, _)| owner != docname);
         self.declaration_origins
             .retain(|origin| origin.docname != docname);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CDomain;
+    use crate::domains::Domain;
+
+    #[test]
+    fn alias_signature_and_lookup_cover_scope_suffix_and_attribute_warnings() {
+        let mut domain = CDomain::new();
+        domain.note_object("type", "MyScope.Widget", "api", "c.MyScope.Widget", "typedef int Widget");
+        domain.note_object("struct", "Other::Node", "api", "c.Other.Node", "struct Node");
+        domain.note_object("struct", "Dup::Node", "api", "c.Dup.Node", "struct Node");
+
+        // Scope-qualified alias lookup succeeds; dotted target falls back to global lookup.
+        let scoped = domain.alias_signature("Widget", Some("MyScope")).unwrap();
+        assert_eq!(scoped.1, "c.MyScope.Widget");
+        assert!(domain.alias_signature(".Widget", Some("MyScope")).is_some());
+        // Ambiguous suffix across Other::Node and Dup::Node returns None.
+        assert!(domain.alias_signature("Node", None).is_none());
+
+        // Missing identifier after stripped user attribute produces a warning,
+        // and function declaration without `(` triggers expected parameter list warning.
+        let tree = docutilsrs::parse_rst_with_source(
+            ".. c:var:: MY_ATTR\n\n.. c:function:: int bad_fn\n",
+            "api",
+        );
+        let warnings = domain.note_tree(
+            "api",
+            ".. c:var:: MY_ATTR\n\n.. c:function:: int bad_fn\n",
+            &tree,
+            &["MY_ATTR".into()],
+            &[],
+            &[],
+        );
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("Expected identifier in declarator.")));
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("expected parameter list")));
+        assert!(domain.resolve_xref(&crate::environment::BuildEnvironment::new(
+            crate::config::SphinxConfig::new_defaults(),
+            crate::environment::EnvProject::new(std::path::Path::new("/tmp"), &[(".rst", "restructuredtext")]),
+            "/tmp",
+            "/tmp/dt",
+        ), "index", "unknown", "Widget").is_none());
     }
 }

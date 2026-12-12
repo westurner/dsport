@@ -37,12 +37,12 @@ rejected clearly when using Python fallback. Focused tests cover these paths.
 
 The 100% full-crate branch-coverage requirement remains unmet: the measured
 `docutilsrs` branch coverage was 27.62%; the latest Sphinx all-target run
-passed with bounded parallelism at 75.65% branch coverage (2,508/10,298
-branches missed). The Sphinx 100% target and full-crate requirement remain
-open. `cargo fmt --all -- --check` also reports pre-existing formatting
-differences outside this change; the new discovery module passes a targeted
-rustfmt check. Treat Phase 5 as still in progress until the coverage
-requirement is addressed.
+passed with bounded parallelism at 81.02% branch coverage (1,957/10,312
+branches missed, with 33 modules at 100% branch coverage). The Sphinx 100%
+target and full-crate requirement remain open. `cargo fmt --all -- --check`
+also reports pre-existing formatting differences outside this change; the new
+discovery module passes a targeted rustfmt check. Treat Phase 5 as still in
+progress until the coverage requirement is addressed.
 
 Phase 6 implementation checkpoint: `src/nbconvertrs` is the canonical package
 path and the older `src/sustainablefactory/src/transform_md` copy is untouched.

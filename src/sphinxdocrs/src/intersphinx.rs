@@ -785,4 +785,48 @@ mod tests {
             .join("localfile_objects.inv");
         assert!(!cache_file.exists(), "must not have fetched via file://");
     }
+
+    #[test]
+    fn fetch_and_parse_cover_dir_error_posix_join_and_malformed_inventories() {
+        let tmp = TempDir::new().unwrap();
+        let file_doctreedir = tmp.path().join("not-a-dir");
+        std::fs::write(&file_doctreedir, "file").unwrap();
+        let cfg = config_with_intersphinx(vec![(
+            "py".into(),
+            ConfigVal::List(vec![
+                ConfigVal::Str("https://example.com/".into()),
+                ConfigVal::Null,
+            ]),
+        )]);
+        assert!(fetch_inventories(&cfg, &file_doctreedir).is_empty());
+
+        // v1 inventory with blank/malformed line
+        let v1_body = b"# Sphinx inventory version 1\n# Project: Demo\n# Version: 1.0\nbadline\npkg.mod mod mod.html\n";
+        let inv1 = Inventory::loads(v1_body, "https://example.test/docs").unwrap();
+        assert!(inv1.get("py:module", "pkg.mod").is_some());
+
+        // v2 inventory with missing header fails
+        assert!(matches!(
+            Inventory::loads(b"# Sphinx inventory version 2\n# Project: Demo\n", "https://example.test/"),
+            Err(InventoryError::MissingProjectInfo)
+        ));
+
+        // v2 inventory with an unrecognized entry line skips it cleanly
+        use flate2::write::ZlibEncoder;
+        use std::io::Write as _;
+        let mut compressed = Vec::new();
+        {
+            let mut enc = ZlibEncoder::new(&mut compressed, flate2::Compression::default());
+            enc.write_all(b"not an entry line\ndemo.fn py:function 1 api.html#$ -\n").unwrap();
+        }
+        let mut v2 = b"# Sphinx inventory version 2\n# Project: Demo\n# Version: 1.0\n# The remainder of this file is compressed using zlib.\n".to_vec();
+        v2.extend_from_slice(&compressed);
+        let inv2 = Inventory::loads(&v2, "https://example.test/").unwrap();
+        assert!(inv2.get("py:function", "demo.fn").is_some());
+
+        // posix_join with leading `/` and empty base, plus trim_ascii_end on empty
+        assert_eq!(posix_join("https://example.test/base", "/abs.html"), "/abs.html");
+        assert_eq!(posix_join("", "rel.html"), "rel.html");
+        assert_eq!(trim_ascii_end(b""), b"");
+    }
 }

@@ -431,7 +431,29 @@ mod tests {
             .returning(|_, _, _| Ok(0));
         let m = MakeMode::new(&src, &build, vec![]);
         assert_eq!(m.run_generic_build("latex", None, &mock), 0);
+
+        unsafe { std::env::set_var("PAPER", "letter") };
+        let mut mock_letter = MockRunner::new();
+        mock_letter
+            .expect_run()
+            .withf(|_, args, _| args.contains(&"latex_elements.papersize=letterpaper".to_owned()))
+            .returning(|_, _, _| Ok(0));
+        assert_eq!(m.run_generic_build("latex", None, &mock_letter), 0);
         unsafe { std::env::remove_var("PAPER") };
+    }
+
+    #[test]
+    fn dispatch_returns_nonzero_when_latexpdf_or_latexpdfja_build_fails() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("src");
+        let build = tmp.path().join("build");
+        std::fs::create_dir_all(&src).unwrap();
+
+        let mut mock = MockRunner::new();
+        mock.expect_run().returning(|_, _, _| Ok(2)).times(2);
+        let m = MakeMode::new(&src, &build, vec![]);
+        assert_eq!(m.dispatch("latexpdf", &mock), 1);
+        assert_eq!(m.dispatch("latexpdfja", &mock), 1);
     }
 
     #[test]

@@ -204,6 +204,16 @@ fn curl_request(
     timeout_secs: u32,
     max_bytes: u64,
 ) -> Result<Response, RequestError> {
+    curl_request_with_program("curl", uri, method, timeout_secs, max_bytes)
+}
+
+fn curl_request_with_program(
+    program: &str,
+    uri: &str,
+    method: Method,
+    timeout_secs: u32,
+    max_bytes: u64,
+) -> Result<Response, RequestError> {
     let body_path = (method == Method::Get).then(|| {
         std::env::temp_dir().join(format!("sphinxdocrs-http-{}.body", uuid::Uuid::new_v4()))
     });
@@ -245,7 +255,7 @@ fn curl_request(
     args.push("--".into());
     args.push(uri.to_string());
 
-    let output = Command::new("curl").args(&args).output();
+    let output = Command::new(program).args(&args).output();
     let out = match output {
         Ok(o) => o,
         Err(e) => {
@@ -308,10 +318,20 @@ fn curl_download(
     timeout_secs: u32,
     max_bytes: u64,
 ) -> Result<(), RequestError> {
+    curl_download_with_program("curl", uri, dest, timeout_secs, max_bytes)
+}
+
+fn curl_download_with_program(
+    program: &str,
+    uri: &str,
+    dest: &Path,
+    timeout_secs: u32,
+    max_bytes: u64,
+) -> Result<(), RequestError> {
     let dest_str = dest
         .to_str()
         .ok_or_else(|| RequestError("destination path is not valid UTF-8".into()))?;
-    let status = Command::new("curl")
+    let status = Command::new(program)
         .args([
             "--silent",
             "--fail",
@@ -541,28 +561,34 @@ mod tests {
     fn curl_handles_missing_status_and_missing_executable() {
         use std::os::unix::fs::PermissionsExt;
 
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let fake_bin = tempfile::tempdir().unwrap();
         let fake_curl = fake_bin.path().join("curl");
         std::fs::write(&fake_curl, "#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(&fake_curl, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let previous_path = std::env::var_os("PATH");
-        // SAFETY: HTTP_ENV_LOCK serializes every test that invokes curl.
-        unsafe {
-            std::env::set_var("PATH", fake_bin.path());
-        }
-        let no_status = request("http://example.com", Method::Head, 1).unwrap_err();
+        let no_status = curl_request_with_program(
+            fake_curl.to_str().unwrap(),
+            "http://example.com",
+            Method::Head,
+            1,
+            DEFAULT_MAX_BODY_BYTES,
+        )
+        .unwrap_err();
         assert!(no_status.0.contains("curl produced no status code"));
 
         let missing_bin = tempfile::tempdir().unwrap();
-        // SAFETY: HTTP_ENV_LOCK serializes every test that invokes curl.
-        unsafe {
-            std::env::set_var("PATH", missing_bin.path());
-        }
-        let missing_request = request("http://example.com", Method::Head, 1).unwrap_err();
+        let missing_curl = missing_bin.path().join("curl");
+        let missing_request = curl_request_with_program(
+            missing_curl.to_str().unwrap(),
+            "http://example.com",
+            Method::Head,
+            1,
+            DEFAULT_MAX_BODY_BYTES,
+        )
+        .unwrap_err();
         assert!(missing_request.0.contains("failed to run curl"));
-        let missing_download = download_to_file(
+        let missing_download = curl_download_with_program(
+            missing_curl.to_str().unwrap(),
             "http://example.com",
             &fake_bin.path().join("unused.bin"),
             1,
@@ -570,14 +596,6 @@ mod tests {
         )
         .unwrap_err();
         assert!(missing_download.0.contains("failed to run curl"));
-
-        // SAFETY: HTTP_ENV_LOCK serializes every test that invokes curl.
-        unsafe {
-            match previous_path {
-                Some(path) => std::env::set_var("PATH", path),
-                None => std::env::remove_var("PATH"),
-            }
-        }
     }
 
     #[cfg(feature = "http-reqwest")]

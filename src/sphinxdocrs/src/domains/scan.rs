@@ -1904,4 +1904,26 @@ See :lean:thm:`Demo.add_zero`, :lean:decl:`Demo.Point`, :lean:tactic:`Demo.myTac
         assert_eq!(xrefs[2].reftype, "tactic");
         assert_eq!(xrefs[3].domain, "rust");
     }
+
+    #[test]
+    fn scanners_cover_overline_sections_glossary_options_and_rst_aliases() {
+        let overline = ".. _over:\n\n   \n=====\nTitle\n=====\n\n.. _bad_glos:\n\n.. note::\n";
+        let labels = scan_labels(overline);
+        assert!(labels.iter().any(|(n, _)| n == "over"));
+
+        let glossary = ".. glossary::\n\n   .. skipped::\n   empty_def\n\n   valid_term\n      Definition.\n";
+        let terms = scan_glossary_terms(glossary);
+        assert!(terms.iter().any(|t| t == "valid_term"));
+
+        let rst_objs = scan_rst_domain_objects(
+            ".. rst:directive:: mydir\n   :noindex:\n\n.. rst:directive:: bad_dir\n   :alias: :colon\n\n.. rst:directive:: .. not_directive\n",
+        );
+        assert!(rst_objs.iter().any(|(_, n)| n == "mydir"));
+
+        let opts = scan_program_options(".. program:: None\n\n.. option:: \n.. option:: --flag\n");
+        assert!(opts.iter().any(|(p, o, _)| p.is_none() && o == "--flag"));
+
+        let confvals = scan_confval_names(".. confval::\n\n.. confval:: ok\n");
+        assert_eq!(confvals, vec!["ok"]);
+    }
 }

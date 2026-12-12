@@ -335,4 +335,29 @@ mod tests {
         assert_eq!(escape_po("a\\b"), "a\\\\b");
         assert_eq!(escape_po("a\nb"), "a\\nb");
     }
+
+    #[test]
+    fn extract_deduplicates_within_doc_skips_empty_text_and_renders_copyright() {
+        let tree = parse_rst_with_source(
+            "Repeat\n======\n\nRepeat\n\n.. image:: a.png\n   :alt:   \n\n.. image:: b.png\n   :alt: Diagram\n",
+            "doc",
+        );
+        let mut catalog = MessageCatalog::new();
+        extract_into(&tree, "doc", &mut catalog);
+        assert_eq!(catalog.get("Repeat").unwrap(), &vec!["doc".to_string()]);
+        assert!(catalog.contains_key("Diagram"));
+
+        let mut empty_tree = Doctree::new_document("empty");
+        let p = empty_tree.append(empty_tree.root(), NodeKind::Paragraph);
+        empty_tree.append(p, NodeKind::Text("   ".into()));
+        let t = empty_tree.append(empty_tree.root(), NodeKind::Term);
+        empty_tree.append(t, NodeKind::Text(" ".into()));
+        extract_into(&empty_tree, "empty", &mut catalog);
+        assert!(!catalog.contains_key("   "));
+        assert!(!catalog.contains_key(" "));
+
+        let pot = render_pot(&catalog, "", "1.0", "2026 Author");
+        assert!(pot.contains("# Copyright (C) 2026 Author\n"));
+        assert!(pot.contains("PACKAGE 1.0"));
+    }
 }

@@ -4134,4 +4134,46 @@ fallback_dict = {1: "bad-key"}
         })
         .unwrap();
     }
+
+    #[test]
+    fn raw_config_and_getters_cover_scalar_types_invalid_shapes_and_fallbacks() {
+        let (_dir, path) = write_conf(
+            r#"
+language = None
+html_title = True
+version = 2
+release = 2.5
+author = object()
+intersphinx_mapping = {1: ('https://skip', None), 'bad': (123, None)}
+"#,
+        );
+        let raw = raw_config_from_conf_py(&path).unwrap();
+        assert_eq!(raw.get("language"), Some(&ConfigVal::Null));
+        assert_eq!(raw.get("html_title"), Some(&ConfigVal::Bool(true)));
+        assert_eq!(raw.get("version"), Some(&ConfigVal::Int(2)));
+        assert_eq!(raw.get("release"), Some(&ConfigVal::Float(2.5)));
+        assert!(!raw.contains_key("author"));
+
+        let mut cfg = SphinxConfig::new(
+            HashMap::from([
+                ("linkcheck_timeout".into(), ConfigVal::Float(2.5)),
+                ("linkcheck_rate_limit_timeout".into(), ConfigVal::Int(12)),
+                ("linkcheck_retries".into(), ConfigVal::Int(-1)),
+                ("html_baseurl".into(), ConfigVal::Str(String::new())),
+                ("intersphinx_mapping".into(), ConfigVal::Int(1)),
+                ("html_context".into(), ConfigVal::List(vec![])),
+            ]),
+            HashMap::new(),
+        );
+        assert_eq!(cfg.linkcheck_timeout(), 2);
+        assert_eq!(cfg.linkcheck_rate_limit_timeout(), 12.0);
+        assert_eq!(cfg.linkcheck_retries(), 1);
+        assert_eq!(cfg.html_baseurl(), "");
+        assert!(cfg.intersphinx_mapping().is_empty());
+
+        cfg.set("linkcheck_timeout", ConfigVal::Float(-1.0));
+        assert_eq!(cfg.linkcheck_timeout(), 30);
+        cfg.set("linkcheck_rate_limit_timeout", ConfigVal::Int(-5));
+        assert_eq!(cfg.linkcheck_rate_limit_timeout(), 300.0);
+    }
 }

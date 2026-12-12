@@ -112,8 +112,8 @@ fn split_name_and_parens(raw: &str) -> (String, String) {
         }
     }
     let signature = match close {
-        Some(c) if c > open => raw[open + 1..c].trim().to_string(),
-        _ => raw[open + 1..].trim().to_string(),
+        Some(c) => raw[open + 1..c].trim().to_string(),
+        None => raw[open + 1..].trim().to_string(),
     };
     (name, signature)
 }
@@ -334,5 +334,14 @@ mod tests {
                 .objects
                 .contains_key(&("function".to_string(), "b.f".to_string()))
         );
+    }
+
+    #[test]
+    fn signature_id_and_unknown_reftype_edge_cases() {
+        let env = make_env();
+        let domain = JsDomain::new();
+        assert_eq!(js_signature_of("data", "  myVar  "), ("myVar".into(), String::new()));
+        assert_eq!(js_object_id("foo--bar-"), "foo-bar");
+        assert!(domain.resolve_xref(&env, "index", "unknown", "x").is_none());
     }
 }

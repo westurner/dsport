@@ -368,6 +368,20 @@ mod tests {
             "index.rst: WARNING: located warning"
         );
     }
+
+    #[test]
+    fn status_message_formatting_covers_color_on_and_off_variants() {
+        assert_eq!(format_status_message("Running Sphinx v8.0", false), "Running Sphinx v8.0");
+        assert!(format_status_message("Running Sphinx v8.0", true).contains("\x1b[01m"));
+        assert!(format_status_message("build succeeded, 1 warning.", true).contains("\x1b[01m"));
+        assert!(format_status_message("building [html]: targets", true).contains("\x1b[01m"));
+        assert!(format_status_message("updating environment: 1 added", true).contains("\x1b[01m"));
+        let read_msg = format_status_message("reading sources... [100%] index", true);
+        assert!(read_msg.contains("\x1b[35mindex"));
+        let search_msg = format_status_message("dumping search index in English (code: en)... done", true);
+        assert!(search_msg.contains("\x1b[01m"));
+        assert_eq!(format_status_message("plain line", true), "plain line");
+    }
 }
 
 fn debug_messages_enabled(config: &LoggingConfig) -> bool {

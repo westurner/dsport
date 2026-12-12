@@ -1178,4 +1178,92 @@ mod tests {
             )]
         );
     }
+
+    #[test]
+    fn epub_covers_css_attrs_cover_page_extra_paths_and_templates() {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("src");
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(src.join("_templates")).unwrap();
+        std::fs::create_dir_all(src.join("extra")).unwrap();
+        std::fs::write(src.join("index.rst"), "Home\n====\n\nBody.\n").unwrap();
+        std::fs::write(src.join("extra/robot.txt"), "ok").unwrap();
+        std::fs::write(src.join("cover.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(
+            src.join("_templates/epub-cover.html"),
+            "{% block content %}<img src=\"{{ image }}\" alt=\"{{ title }}\" />{% endblock %}",
+        )
+        .unwrap();
+
+        let mut cfg = crate::config::SphinxConfig::new_defaults();
+        cfg.set("epub_version", ConfigVal::Str("2.0".into()));
+        cfg.set(
+            "html_extra_path",
+            ConfigVal::List(vec![ConfigVal::Str("extra".into())]),
+        );
+        cfg.set(
+            "templates_path",
+            ConfigVal::List(vec![ConfigVal::Str("_templates".into())]),
+        );
+        cfg.set(
+            "epub_cover",
+            ConfigVal::List(vec![
+                ConfigVal::Str("cover.png".into()),
+                ConfigVal::Str("epub-cover.html".into()),
+            ]),
+        );
+        cfg.set(
+            "epub_css_files",
+            ConfigVal::List(vec![
+                ConfigVal::List(vec![
+                    ConfigVal::Str("custom.css".into()),
+                    ConfigVal::Map(vec![("media".into(), ConfigVal::Str("print".into()))]),
+                ]),
+                ConfigVal::Str("_static/already.css".into()),
+                ConfigVal::Str("https://example.test/ext.css".into()),
+            ]),
+        );
+        let project =
+            crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]);
+        let env = crate::environment::BuildEnvironment::new(cfg, project, &src, &out);
+        let result = EpubBuilder::new().build_all(&src, &out, &env).unwrap();
+        assert_eq!(result.written, 1);
+
+        // Empty filenames and invalid attribute names in epub_css_files are skipped silently.
+        let mut skipped_css = crate::config::SphinxConfig::new_defaults();
+        skipped_css.set(
+            "epub_css_files",
+            ConfigVal::List(vec![
+                ConfigVal::Str(String::new()),
+                ConfigVal::List(vec![
+                    ConfigVal::Str("a.css".into()),
+                    ConfigVal::Map(vec![("bad attr!".into(), ConfigVal::Str("v".into()))]),
+                ]),
+            ]),
+        );
+        let proj2 = crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]);
+        assert!(EpubBuilder::new()
+            .build_all(
+                &src,
+                &out,
+                &crate::environment::BuildEnvironment::new(skipped_css, proj2.clone(), &src, &out),
+            )
+            .is_ok());
+
+        let mut bad_cover = crate::config::SphinxConfig::new_defaults();
+        bad_cover.set(
+            "epub_cover",
+            ConfigVal::List(vec![
+                ConfigVal::Str("missing.png".into()),
+                ConfigVal::Str("".into()),
+            ]),
+        );
+        assert!(EpubBuilder::new()
+            .build_all(
+                &src,
+                &out,
+                &crate::environment::BuildEnvironment::new(bad_cover, proj2, &src, &out),
+            )
+            .is_err());
+    }
 }

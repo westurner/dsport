@@ -474,7 +474,8 @@ mod tests {
             "--diff-output=changes.diff".into(),
         ])
         .unwrap();
-        assert!(parsed.stat && parsed.diff);
+        assert!(parsed.stat);
+        assert!(parsed.diff);
         assert_eq!(parsed.diff_output, Some(PathBuf::from("changes.diff")));
     }
 
@@ -489,6 +490,12 @@ mod tests {
 
         let explicit = parse_args(&["--list-themes".into(), "-c".into(), "docs".into()]).unwrap();
         assert_eq!(explicit.confdir, Some(PathBuf::from("docs")));
+
+        let with_source = parse_args(&["--list-themes".into(), "docs".into()]).unwrap();
+        assert_eq!(with_source.confdir, Some(PathBuf::from("docs")));
+
+        let no_conf = parse_args(&["--list-themes".into(), "-C".into()]).unwrap();
+        assert_eq!(no_conf.confdir, None);
     }
 
     #[test]
@@ -501,7 +508,8 @@ mod tests {
         assert_eq!(parsed.confdir, None);
 
         let both = parse_args(&["--list-themes".into(), "--list-entry-points".into()]).unwrap();
-        assert!(both.list_themes && both.list_entry_points);
+        assert!(both.list_themes);
+        assert!(both.list_entry_points);
         assert_eq!(both.confdir, None);
     }
 
@@ -634,5 +642,10 @@ mod tests {
             "out".to_owned(),
         ];
         assert!(matches!(parse_args(&conflicting), Err(ParseError::Clap(_))));
+
+        // Empty -d falls back to outputdir/.doctrees.
+        let empty_doctree =
+            parse_args(&["-d".into(), "".into(), "src".into(), "out".into()]).unwrap();
+        assert_eq!(empty_doctree.doctreedir, PathBuf::from("out/.doctrees"));
     }
 }

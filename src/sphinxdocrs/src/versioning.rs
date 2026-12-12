@@ -72,8 +72,8 @@ pub fn levenshtein_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let (a, b) = if a.len() < b.len() { (b, a) } else { (a, b) };
-    if a.is_empty() {
-        return b.len();
+    if b.is_empty() {
+        return a.len();
     }
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for (i, &ca) in a.iter().enumerate() {
@@ -658,9 +658,22 @@ mod tests {
             changed.contains(&1),
             "index 1 should be changed/new: {changed:?}"
         );
-        // First node reuses old uid
         assert_eq!(new_nodes[0].uid().unwrap(), "uid-a");
-        // Second node gets fresh uid
         assert!(new_nodes[1].uid().is_some());
+    }
+
+    #[test]
+    fn merge_reuses_uid_for_similar_paragraph_and_assigns_uid_to_extra_old_node() {
+        let mut old_nodes = make_nodes(&[
+            "This paragraph has plenty of shared words to match closely.",
+            "Extra old node without uid",
+        ]);
+        let mut new_nodes = make_nodes(&[
+            "This paragraph has plenty of shared words to match cleanly.",
+        ]);
+        let changed = merge_doctrees(&mut old_nodes, &mut new_nodes);
+        assert!(changed.is_empty());
+        assert!(old_nodes[1].uid().is_some());
+        assert_eq!(new_nodes[0].uid(), old_nodes[0].uid());
     }
 }

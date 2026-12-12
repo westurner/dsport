@@ -2931,4 +2931,211 @@ mod tests {
             Some("/opt/rust-toolchain/rustup")
         );
     }
+
+    #[test]
+    fn session_hybrid_fallback_cache_and_enrichment_cover_conflicts_and_validators() {
+        use super::model::{
+            AnalysisDiagnostic, AnalysisSnapshot, DiagnosticSeverity, SourceDeclaration,
+            SourceLanguage, SourcePosition, SourceSpan, Visibility,
+        };
+        use super::provider::{
+            SourceAnalysisRequest, SourceAnalysisSession, SourceBackendKind, SourceBackendMode,
+            SourceSnapshotProvider,
+        };
+
+        struct StubProvider {
+            kind: SourceBackendKind,
+            snapshot: Option<AnalysisSnapshot>,
+        }
+        impl SourceSnapshotProvider for StubProvider {
+            fn analyze(&self, _req: &SourceAnalysisRequest) -> Result<AnalysisSnapshot, AnalysisError> {
+                match &self.snapshot {
+                    Some(s) => Ok(s.clone()),
+                    None => Err(AnalysisError::BackendUnavailable {
+                        backend: "lsp".into(),
+                        message: "down".into(),
+                    }),
+                }
+            }
+            fn backend_kind(&self) -> SourceBackendKind {
+                self.kind
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("crate.json");
+        std::fs::write(&file, "{}").unwrap();
+        let mut req = SourceAnalysisRequest::new(dir.path());
+        req.selected.push(file);
+
+        let make_decl = |id: &str, qname: &str, doc: &str, sig: Option<&str>, ty: Option<&str>, vis: Visibility| {
+            let mut d = SourceDeclaration::new(
+                SourceLanguage::Rust,
+                "stub",
+                qname,
+                "::",
+                super::model::DeclarationKind::Function,
+                sig.map(str::to_string),
+                ty.map(str::to_string),
+                doc,
+                vis,
+                SourceSpan::new("lib.rs", SourcePosition { byte: 0, line: 1, column: 0 }, None),
+            );
+            d.id = id.to_string();
+            d
+        };
+
+        let static_decl = make_decl("id-1", "crate::alpha", "", None, None, Visibility::Public);
+        let static_snap = AnalysisSnapshot::new(
+            SourceLanguage::Rust,
+            "static",
+            "1.0",
+            dir.path(),
+            "h1",
+            vec![static_decl],
+            vec![],
+        );
+        let mut lsp_decl = make_decl(
+            "id-2",
+            "crate::alpha",
+            "LSP doc",
+            Some("fn alpha()"),
+            Some("()"),
+            Visibility::Private,
+        );
+        lsp_decl.deprecated = true;
+        lsp_decl.noindex = true;
+        lsp_decl.aliases.push("alpha_alias".into());
+        lsp_decl.attributes.insert("lsp:extra".into(), "1".into());
+        let lsp_snap = AnalysisSnapshot::new(
+            SourceLanguage::Rust,
+            "lsp",
+            "1.0",
+            dir.path(),
+            "h2",
+            vec![lsp_decl],
+            vec![AnalysisDiagnostic {
+                severity: DiagnosticSeverity::Warning,
+                backend: "lsp".into(),
+                message: "warn".into(),
+                source: None,
+                declaration: None,
+            }],
+        );
+
+        let settings = super::config::SourceDocsSettings {
+            backend: SourceBackendMode::Hybrid,
+            lsp_allow_fallback: false,
+            ..Default::default()
+        };
+        let session_err = SourceAnalysisSession::from_settings(
+            &settings,
+            "rust",
+            Some(Box::new(StubProvider {
+                kind: SourceBackendKind::Static,
+                snapshot: Some(static_snap.clone()),
+            })),
+            Some(Box::new(StubProvider {
+                kind: SourceBackendKind::Lsp,
+                snapshot: None,
+            })),
+        );
+        assert!(session_err.analyze(&req).is_err());
+        assert_eq!(session_err.backend_kind(), SourceBackendKind::Hybrid);
+        session_err.prepare_for_cache().unwrap();
+
+        let lsp_only_missing = SourceAnalysisSession::from_settings(
+            &super::config::SourceDocsSettings {
+                backend: SourceBackendMode::Lsp,
+                ..Default::default()
+            },
+            "rust",
+            None,
+            None,
+        );
+        assert!(lsp_only_missing.prepare_for_cache().is_err());
+        assert_eq!(lsp_only_missing.backend_kind(), SourceBackendKind::Lsp);
+
+        // Merge via Hybrid session fills empty doc/sig/type_text AND records conflicts.
+        let hybrid_ok = SourceAnalysisSession::from_settings(
+            &super::config::SourceDocsSettings {
+                backend: SourceBackendMode::Hybrid,
+                ..Default::default()
+            },
+            "rust",
+            Some(Box::new(StubProvider {
+                kind: SourceBackendKind::Static,
+                snapshot: Some(static_snap.clone()),
+            })),
+            Some(Box::new(StubProvider {
+                kind: SourceBackendKind::Lsp,
+                snapshot: Some(lsp_snap.clone()),
+            })),
+        );
+        let merged = hybrid_ok.analyze(&req).unwrap();
+        assert_eq!(merged.declarations[0].documentation, "LSP doc");
+        assert_eq!(merged.declarations[0].signature.as_deref(), Some("fn alpha()"));
+        assert_eq!(merged.declarations[0].type_text.as_deref(), Some("()"));
+        assert!(!merged.diagnostics.is_empty());
+
+        // Merge when static ALREADY has doc/sig/type_text that differ from LSP -> records conflicts.
+        let conflict_base = AnalysisSnapshot::new(
+            SourceLanguage::Rust,
+            "static",
+            "1.0",
+            dir.path(),
+            "h1",
+            vec![make_decl(
+                "id-1",
+                "crate::alpha",
+                "Static doc",
+                Some("fn alpha_static()"),
+                Some("i32"),
+                Visibility::Public,
+            )],
+            vec![],
+        );
+        let hybrid_conflict = SourceAnalysisSession::from_settings(
+            &super::config::SourceDocsSettings {
+                backend: SourceBackendMode::Hybrid,
+                ..Default::default()
+            },
+            "rust",
+            Some(Box::new(StubProvider {
+                kind: SourceBackendKind::Static,
+                snapshot: Some(conflict_base),
+            })),
+            Some(Box::new(StubProvider {
+                kind: SourceBackendKind::Lsp,
+                snapshot: Some(lsp_snap),
+            })),
+        );
+        let conflicted = hybrid_conflict.analyze(&req).unwrap();
+        assert!(conflicted.diagnostics.iter().any(|d| d.message.contains("documentation")));
+        assert!(conflicted.diagnostics.iter().any(|d| d.message.contains("signature")));
+        assert!(conflicted.diagnostics.iter().any(|d| d.message.contains("type_text")));
+
+        // Config validation error paths
+        for (key, val) in [
+            ("source_lsp_server_read_only_roots", ConfigVal::Map(vec![("rust".into(), ConfigVal::Int(1))])),
+            ("source_lsp_sandbox_environment", ConfigVal::Int(1)),
+            ("source_lsp_sandbox_environment", ConfigVal::Map(vec![("KEY".into(), ConfigVal::Int(1))])),
+            ("source_lsp_sandbox_environment", ConfigVal::Map(vec![("1BAD".into(), ConfigVal::Str("x".into()))])),
+            ("source_lsp_sandbox_environment", ConfigVal::Map(vec![("DYLD_INSERT_LIBRARIES".into(), ConfigVal::Str("x".into()))])),
+            ("source_lsp_sandbox_environment", ConfigVal::Map(vec![("PATH".into(), ConfigVal::Str(String::new()))])),
+            ("source_lsp_sandbox_environment", ConfigVal::Map(vec![("PATH".into(), ConfigVal::Str("relative/bin".into()))])),
+            ("source_build_sandbox", ConfigVal::Str("protected-build".into())),
+        ] {
+            let mut raw = HashMap::new();
+            raw.insert(key.into(), val);
+            assert!(
+                super::config::SourceDocsSettings::from_sphinx_config(&SphinxConfig::new(
+                    raw,
+                    HashMap::new()
+                ))
+                .is_err(),
+                "expected error for {key}"
+            );
+        }
+    }
 }

@@ -14623,6 +14623,19 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
     }
 
     #[test]
+    fn find_files_reports_invalid_patterns() {
+        let (_tmp, mut env) = make_env_with_tempdir();
+        env.config.set(
+            "include_patterns",
+            ConfigVal::List(vec![ConfigVal::Str("[z-a]".into())]),
+        );
+
+        let error = env.find_files().unwrap_err().to_string();
+
+        assert!(error.contains("invalid exclude/include pattern"));
+    }
+
+    #[test]
     fn path2doc_resolves_relative_paths_and_rejects_unknown_suffixes() {
         let (_tmp, mut env) = make_env_with_tempdir();
 
@@ -14643,6 +14656,32 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         env.note_included("index", &outside_source);
         assert_eq!(env.included["index"].len(), 1);
         assert!(env.included["index"].contains("guide"));
+    }
+
+    #[test]
+    fn path2doc_returns_none_when_external_paths_cannot_be_canonicalized() {
+        let (tmp, env) = make_env_with_tempdir();
+
+        assert_eq!(env.path2doc(&tmp.path().join("missing.rst")), None);
+
+        std::fs::remove_dir_all(&env.srcdir).unwrap();
+        let outside_source = tmp.path().join("outside.rst");
+        std::fs::write(&outside_source, "").unwrap();
+        assert_eq!(env.path2doc(&outside_source), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path2doc_resolves_external_symlinks_into_srcdir() {
+        use std::os::unix::fs::symlink;
+
+        let (tmp, env) = make_env_with_tempdir();
+        let source = env.srcdir.join("guide.rst");
+        std::fs::write(&source, "").unwrap();
+        let external_link = tmp.path().join("guide-link.rst");
+        symlink(&source, &external_link).unwrap();
+
+        assert_eq!(env.path2doc(&external_link).as_deref(), Some("guide"));
     }
 
     #[test]

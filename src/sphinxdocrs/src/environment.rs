@@ -16739,15 +16739,13 @@ chapters:
             .parse_source("external-standard-roles", standard_source)
             .unwrap();
         env.resolve_xref_nodes(&mut standard_tree, "external-standard-roles");
+        let standard_uris = reference_uris(&standard_tree);
         for uri in [
             "https://docs.python.org/3/reference/simple_stmts.html#type",
             "https://docs.python.org/3/using/cmdline.html#cmdoption-v",
         ] {
             assert!(
-                (0..standard_tree.nodes_len()).any(|id| matches!(
-                    &standard_tree.node(id).kind,
-                    NodeKind::Reference { refuri, .. } if refuri == uri
-                )),
+                standard_uris.contains(&uri),
                 "{uri}: {}",
                 docutilsrs::pseudo_xml(&standard_tree)
             );
@@ -16759,14 +16757,11 @@ chapters:
             .parse_source("external-python-exceptions", exception_source)
             .unwrap();
         env.resolve_xref_nodes(&mut exception_tree, "external-python-exceptions");
+        let exception_uris = reference_uris(&exception_tree);
         for warning in ["PendingDeprecationWarning", "DeprecationWarning"] {
             let expected_uri =
                 format!("https://docs.python.org/3/builtins/exceptions.html#{warning}");
-            assert!((0..exception_tree.nodes_len()).any(|id| matches!(
-                &exception_tree.node(id).kind,
-                NodeKind::Reference { refuri, .. }
-                    if refuri == &expected_uri
-            )));
+            assert!(exception_uris.contains(&expected_uri.as_str()));
         }
 
         let annotated_source = "See :py:class:`~typing.Annotated`.\n";
@@ -16774,10 +16769,9 @@ chapters:
             .parse_source("unresolved-python-class", annotated_source)
             .unwrap();
         env.resolve_xref_nodes(&mut annotated_tree, "unresolved-python-class");
-        assert!((0..annotated_tree.nodes_len()).all(|id| !matches!(
-            &annotated_tree.node(id).kind,
-            NodeKind::Reference { refuri, .. } if refuri.contains("typing.html#typing.Annotated")
-        )));
+        assert!(reference_uris(&annotated_tree)
+            .iter()
+            .all(|uri| !uri.contains("typing.html#typing.Annotated")));
 
         let module_source = "See :mod:`gettext`.\n";
         let mut module_tree = env

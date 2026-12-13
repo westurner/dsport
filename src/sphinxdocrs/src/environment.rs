@@ -14607,6 +14607,40 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         assert_eq!(env.path2doc(Path::new("guide.md")), None);
     }
 
+    #[test]
+    fn relative_dep_path_normalizes_current_and_parent_segments() {
+        let (_tmp, env) = make_env_with_tempdir();
+
+        assert_eq!(env.relative_dep_path(Path::new("./..")), "..");
+    }
+
+    #[test]
+    fn configured_bibliography_dependencies_skip_empty_and_non_string_values() {
+        let mut env = make_env();
+        env.config.set(
+            "bibtex_bibfiles",
+            ConfigVal::List(vec![
+                ConfigVal::Str("z.bib".into()),
+                ConfigVal::Str(String::new()),
+                ConfigVal::Int(42),
+            ]),
+        );
+        env.config.set(
+            "bibtex_linked_data_sources",
+            ConfigVal::List(vec![
+                ConfigVal::Str("a.json".into()),
+                ConfigVal::Str(String::new()),
+            ]),
+        );
+        env.config
+            .set("bibtex_csl_style", ConfigVal::Str("  ".into()));
+
+        assert_eq!(
+            env.configured_bibliography_dependencies(),
+            vec!["a.json".to_string(), "z.bib".to_string()]
+        );
+    }
+
     #[cfg(feature = "notebooks")]
     #[test]
     fn register_yaml_notebooks_adds_targets_titles_and_root_toctree() {

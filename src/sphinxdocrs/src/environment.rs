@@ -13798,10 +13798,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         ] {
             let expected = format!("module-{module}");
             assert!(
-                (0..tree.nodes_len()).any(|id| matches!(
-                    &tree.node(id).kind,
-                    NodeKind::Section { ids, .. } if ids == &expected
-                )),
+                section_ids(&tree).contains(&expected.as_str()),
                 "missing section id {expected}"
             );
         }
@@ -13817,10 +13814,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             )
             .unwrap();
 
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::Section { ids, .. } if ids == "examples"
-        )));
+        assert!(section_ids(&tree).contains(&"examples"));
     }
 
     #[test]
@@ -13834,17 +13828,23 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             .unwrap();
         let section = (0..tree.nodes_len())
             .find(|&id| {
-                matches!(
-                    &tree.node(id).kind,
-                    NodeKind::Section { ids, .. } if ids == "module-sphinx.events"
-                )
+                match &tree.node(id).kind {
+                    NodeKind::Section { ids, .. } => ids == "module-sphinx.events",
+                    _ => false,
+                }
             })
             .expect("module target should anchor the document-title section");
 
-        assert!(tree.node(section).children.iter().any(|&id| matches!(
-            &tree.node(id).kind,
-            NodeKind::Target { ids, .. } if ids == "event-manager-api"
-        )));
+        let target_ids = tree
+            .node(section)
+            .children
+            .iter()
+            .filter_map(|&id| match &tree.node(id).kind {
+                NodeKind::Target { ids, .. } => Some(ids.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(target_ids.contains(&"event-manager-api"));
     }
 
     #[test]

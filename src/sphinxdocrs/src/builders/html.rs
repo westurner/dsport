@@ -3834,17 +3834,41 @@ mod tests {
     }
 
     #[test]
-    fn viewcode_skips_ineligible_object_descriptions() {
+    fn viewcode_links_skip_ineligible_and_missing_objects() {
+        use pyo3::prelude::*;
+        use pyo3::types::PyModule;
+
         let dir = TempDir::new().unwrap();
         let src = dir.path().join("src");
         let out = dir.path().join("out");
         std::fs::create_dir_all(&src).unwrap();
+        let missing_module = format!("viewcode_missing_{}", std::process::id());
+        let cached_missing_module = format!("viewcode_cached_missing_{}", std::process::id());
         std::fs::write(
             src.join("demo.py"),
             "def func():\n    pass\n\ndef linked():\n    pass\n\ndef hidden():\n    pass\n",
         )
         .unwrap();
         std::fs::write(src.join("cached.py"), "def present():\n    pass\n").unwrap();
+        std::fs::write(
+            src.join(format!("{missing_module}.py")),
+            "def available():\n    pass\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join(format!("{cached_missing_module}.py")),
+            "def available():\n    pass\n",
+        )
+        .unwrap();
+        Python::attach(|py| {
+            let module = PyModule::new(py, &missing_module).unwrap();
+            py.import("sys")
+                .unwrap()
+                .getattr("modules")
+                .unwrap()
+                .set_item(&missing_module, module)
+                .unwrap();
+        });
 
         let config = SphinxConfig::new_defaults();
         let project =
@@ -3862,7 +3886,14 @@ mod tests {
             ),
             ("py", "demo.hidden".into(), None, true),
             ("rst", "demo.ignored".into(), None, false),
+            (
+                "py",
+                format!("{missing_module}.unknown"),
+                None,
+                false,
+            ),
             ("py", "demo.func".into(), None, false),
+            ("py", format!("{cached_missing_module}.unknown"), None, false),
             ("py", "cached.present".into(), None, false),
         ] {
             tree.append(
@@ -3878,18 +3909,37 @@ mod tests {
             );
         }
 
-        let mut modules = HashMap::from([(
-            "cached".into(),
-            ViewCodeModule {
-                source: "def present():\n    pass\n".into(),
-                lexer: "python",
-                tags: HashMap::from([("present".into(), ("def".into(), 1, 2))]),
-                used: HashMap::new(),
-            },
-        )]);
+        let mut modules = HashMap::from([
+            (
+                "cached".into(),
+                ViewCodeModule {
+                    source: "def present():\n    pass\n".into(),
+                    lexer: "python",
+                    tags: HashMap::from([("present".into(), ("def".into(), 1, 2))]),
+                    used: HashMap::new(),
+                },
+            ),
+            (
+                cached_missing_module,
+                ViewCodeModule {
+                    source: String::new(),
+                    lexer: "python",
+                    tags: HashMap::new(),
+                    used: HashMap::new(),
+                },
+            ),
+        ]);
         builder().attach_viewcode_links(&env, &mut tree, "index", &mut modules);
+        Python::attach(|py| {
+            py.import("sys")
+                .unwrap()
+                .getattr("modules")
+                .unwrap()
+                .del_item(&missing_module)
+                .unwrap();
+        });
 
-        assert_eq!(modules.len(), 2);
+        assert_eq!(modules.len(), 3);
         assert_eq!(modules["demo"].used.len(), 1);
         assert_eq!(modules["cached"].used.len(), 1);
     }

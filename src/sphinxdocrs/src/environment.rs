@@ -16108,18 +16108,19 @@ chapters:
 
         env.resolve_xref_nodes(&mut tree, "consumer");
 
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::ObjectDescription {
-                sig_text,
-                signature_references,
-                ..
-            } if sig_text.contains("consume")
-                && signature_references.iter().any(|reference| {
-                    reference.uri.ends_with("#pkg.types.Widget")
-                        && !reference.uri.starts_with('#')
-                })
-        )));
+        let reference = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::ObjectDescription {
+                    sig_text,
+                    signature_references,
+                    ..
+                } if sig_text.contains("consume") => Some(signature_references),
+                _ => None,
+            })
+            .flatten()
+            .find(|reference| reference.uri.ends_with("#pkg.types.Widget"))
+            .expect("consume should reference the external Widget type");
+        assert!(!reference.uri.starts_with('#'));
     }
 
     #[test]
@@ -16131,7 +16132,8 @@ chapters:
         );
 
         let unique = env.resolve_local_signature_xref("consumer", "unknown", "Widget");
-        assert!(matches!(unique, Some(target) if target.docname == "first"));
+        let target = unique.expect("Widget should resolve while its name is unambiguous");
+        assert_eq!(target.docname, "first");
 
         env.note_domain_data(
             "second",

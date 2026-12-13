@@ -3833,6 +3833,7 @@ mod tests {
             "def func():\n    pass\n\ndef linked():\n    pass\n\ndef hidden():\n    pass\n",
         )
         .unwrap();
+        std::fs::write(src.join("cached.py"), "def present():\n    pass\n").unwrap();
 
         let config = SphinxConfig::new_defaults();
         let project =
@@ -3840,20 +3841,23 @@ mod tests {
         let env = BuildEnvironment::new(config, project, &src, &out);
         let mut tree = Doctree::new_document("index");
         let root = tree.root();
-        for (ids, source_link, no_contents_entry) in [
-            (String::new(), None, false),
+        for (classes, ids, source_link, no_contents_entry) in [
+            ("py", String::new(), None, false),
             (
+                "py",
                 "demo.linked".into(),
                 Some("existing.html#linked".into()),
                 false,
             ),
-            ("demo.hidden".into(), None, true),
-            ("demo.func".into(), None, false),
+            ("py", "demo.hidden".into(), None, true),
+            ("rst", "demo.ignored".into(), None, false),
+            ("py", "demo.func".into(), None, false),
+            ("py", "cached.present".into(), None, false),
         ] {
             tree.append(
                 root,
                 NodeKind::ObjectDescription {
-                    classes: "py".into(),
+                    classes: classes.into(),
                     ids,
                     no_contents_entry,
                     sig_text: String::new(),
@@ -3863,11 +3867,20 @@ mod tests {
             );
         }
 
-        let mut modules = HashMap::new();
+        let mut modules = HashMap::from([(
+            "cached".into(),
+            ViewCodeModule {
+                source: "def present():\n    pass\n".into(),
+                lexer: "python",
+                tags: HashMap::from([("present".into(), ("def".into(), 1, 2))]),
+                used: HashMap::new(),
+            },
+        )]);
         builder().attach_viewcode_links(&env, &mut tree, "index", &mut modules);
 
-        assert_eq!(modules.len(), 1);
+        assert_eq!(modules.len(), 2);
         assert_eq!(modules["demo"].used.len(), 1);
+        assert_eq!(modules["cached"].used.len(), 1);
     }
 
     #[test]

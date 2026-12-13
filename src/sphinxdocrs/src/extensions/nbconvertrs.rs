@@ -63,6 +63,61 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    fn setup_registers_notebook_suffix_and_source_parsers() {
+        let src = TempDir::new().unwrap();
+        std::fs::write(src.path().join("conf.py"), "").unwrap();
+        let out = TempDir::new().unwrap();
+        let dt = TempDir::new().unwrap();
+        let mut app =
+            SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+
+        setup(&mut app).unwrap();
+
+        let registry = app.registry.borrow();
+        assert_eq!(
+            registry.source_suffix.get(".ipynb").map(String::as_str),
+            Some("notebook")
+        );
+        assert_eq!(
+            registry
+                .source_parsers
+                .get("notebook")
+                .map(String::as_str),
+            Some("nbconvertrs")
+        );
+        assert_eq!(
+            registry.source_parsers.get("md").map(String::as_str),
+            Some("nbconvertrs")
+        );
+    }
+
+    #[test]
+    fn setup_preserves_pre_registered_notebook_suffix() {
+        let src = TempDir::new().unwrap();
+        std::fs::write(src.path().join("conf.py"), "").unwrap();
+        let out = TempDir::new().unwrap();
+        let dt = TempDir::new().unwrap();
+        let mut app =
+            SphinxApp::new(src.path(), out.path(), dt.path(), "html", HashMap::new()).unwrap();
+        app.registry
+            .borrow_mut()
+            .add_source_suffix(".ipynb", "custom-notebook", true)
+            .unwrap();
+        app.config = crate::config::SphinxConfig::new_defaults();
+
+        setup(&mut app).unwrap();
+
+        assert_eq!(
+            app.registry
+                .borrow()
+                .source_suffix
+                .get(".ipynb")
+                .map(String::as_str),
+            Some("custom-notebook")
+        );
+    }
+
+    #[test]
     fn setup_preserves_pre_registered_suffix_and_parsers() {
         let ext_dir = TempDir::new().unwrap();
         std::fs::write(

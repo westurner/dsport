@@ -47,9 +47,7 @@ impl XmlBuilder {
         let output = to_xml(&tree);
         let rel: PathBuf = docname.split('/').collect::<PathBuf>();
         let out_path = outdir.join(rel).with_extension("xml");
-        if let Some(parent) = out_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        std::fs::create_dir_all(out_path.parent().expect("output path has a parent"))?;
         std::fs::write(&out_path, output.as_bytes())?;
         Ok(())
     }

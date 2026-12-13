@@ -91,6 +91,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn no_custom_directory_uses_the_vendored_template() {
+        let loader = AutogenTemplates::with_templatedir(None::<&std::path::Path>);
+        let rendered = loader
+            .render(
+                "base.rst",
+                &json!({
+                    "fullname": "pkg.mod",
+                    "module": "pkg",
+                    "objtype": "module",
+                    "objname": "mod",
+                }),
+            )
+            .unwrap();
+        assert!(rendered.starts_with("pkg.mod\n======="));
+    }
+
+    #[test]
     fn custom_template_directory_overrides_builtin_template() {
         let dir = tempfile::tempdir().unwrap();
         let subdir = dir.path().join("autosummary");
@@ -102,5 +119,23 @@ mod tests {
             .render("autosummary/module.rst", &json!({"fullname": "pkg.mod"}))
             .unwrap();
         assert_eq!(rendered, "CUSTOM pkg.mod");
+    }
+
+    #[test]
+    fn missing_custom_template_falls_back_to_vendored_template() {
+        let dir = tempfile::tempdir().unwrap();
+        let loader = AutogenTemplates::with_templatedir(Some(dir.path()));
+        let rendered = loader
+            .render(
+                "base.rst",
+                &json!({
+                    "fullname": "pkg.mod",
+                    "module": "pkg",
+                    "objtype": "module",
+                    "objname": "mod",
+                }),
+            )
+            .unwrap();
+        assert!(rendered.starts_with("pkg.mod\n======="));
     }
 }

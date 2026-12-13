@@ -866,7 +866,7 @@ fn outline_covers_doctree_cycles_orphans_private_ast_and_directive_edges() {
     fs::write(
         dir_src.join("index.rst"),
         format!(
-            "DirOutline\n==========\n\n.. toctree::\n\n   prose\n\n.. outline::\n   :kind: autodoc\n   :source: .\n   :doctrees: {}\n   :language: auto\n   :depth: 2\n   :filter: dir_fn\n   :include-hidden:\n   :include-private:\n   :unknown-opt: ignored\n   :output: {}\n\n.. outline:: lsp\n   :language: rust\n\n.. outline:: lsp\n   :language: lean\n",
+            "DirOutline\n==========\n\n.. toctree::\n\n   prose\n\n.. outline::\n   :kind: autodoc\n   :source: .\n   :doctrees: {}\n   :language: auto\n   :depth: 2\n   :filter: dir_fn\n   :include-hidden:\n   :include-private:\n   :unknown-opt: ignored\n   :output: {}\n\n.. outline:: lsp\n               :language: rust\n   :maxdepth: 2\n   :hidden:\n\n.. outline:: lsp\n   :language: lean\n   :private:\n",
             dt_dir.display(),
             abs_out.display(),
         ),

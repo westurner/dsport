@@ -93,10 +93,9 @@ pub fn fetch_and_cache(url: &str, cache_dir: &Path) -> PyResult<PathBuf> {
     if path.exists() {
         return Ok(path);
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| ConfigError::new_err(format!("mkdir {}: {e}", parent.display())))?;
-    }
+    let parent = path.parent().expect("cache path always has a parent");
+    std::fs::create_dir_all(parent)
+        .map_err(|e| ConfigError::new_err(format!("mkdir {}: {e}", parent.display())))?;
     let bytes: Vec<u8> = Python::attach(|py| -> PyResult<Vec<u8>> {
         let urllib = py.import("urllib.request")?;
         let resp = urllib.call_method1("urlopen", (url,))?;

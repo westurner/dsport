@@ -3655,6 +3655,42 @@ mod tests {
         assert!(gv_html.contains("align-center"));
         assert!(gv_html.contains("Cap"));
 
+        // Relative filenames and cached output avoid another Graphviz process.
+        let mut gv_cached = Doctree::new_document("gv_cached");
+        gv_cached.append(
+            gv_cached.root(),
+            NodeKind::Extension {
+                class_name: "sphinxdocrs.graphviz".into(),
+                attrs: std::collections::BTreeMap::from([
+                    (
+                        "filename".into(),
+                        NodeAttributeValue::String("sub.dot".into()),
+                    ),
+                    (
+                        "layout".into(),
+                        NodeAttributeValue::String("None".into()),
+                    ),
+                    (
+                        "classes".into(),
+                        NodeAttributeValue::List(vec![
+                            NodeAttributeValue::String("extra".into()),
+                            NodeAttributeValue::Signed(1),
+                        ]),
+                    ),
+                ]),
+            },
+        );
+        render_graphviz_nodes(
+            &mut gv_cached,
+            &src,
+            &src.join("gv.rst"),
+            &out,
+            "gv",
+            "_images",
+            &gv_cfg,
+        )
+        .unwrap();
+
         // SVG output format.
         gv_cfg.set("graphviz_output_format", ConfigVal::Str("svg".into()));
         let mut gv_svg = Doctree::new_document("gv_svg");
@@ -3780,5 +3816,76 @@ mod tests {
             &PageMeta::default(),
         );
         assert!(rendered_vc2.contains("viewcode-line"));
+    }
+
+    #[test]
+    fn view_source_page_resolves_workspace_and_source_paths() {
+        let dir = TempDir::new().unwrap();
+        let workspace = dir.path();
+        std::fs::write(workspace.join("Cargo.toml"), "[workspace]\n").unwrap();
+        let srcdir = workspace.join("docs");
+        std::fs::create_dir_all(srcdir.join("src")).unwrap();
+        std::fs::create_dir_all(workspace.join("src")).unwrap();
+        std::fs::write(
+            workspace.join("src/lib.rs"),
+            "pub fn answer() -> i32 { 42 }\n",
+        )
+        .unwrap();
+        std::fs::write(srcdir.join("local.rs"), "pub fn local() {}\n").unwrap();
+        let doctreedir = workspace.join("doctrees");
+        let config = SphinxConfig::new_defaults();
+        let project = crate::environment::EnvProject::new(
+            &srcdir,
+            &[(".rst", "restructuredtext")],
+        );
+        let env = crate::environment::BuildEnvironment::new(
+            config,
+            project,
+            &srcdir,
+            &doctreedir,
+        );
+
+        let workspace_page = builder()
+            .render_view_source_page(
+                "src/lib.rs",
+                "index",
+                "none",
+                &env,
+                None,
+                &PageMeta::default(),
+            )
+            .unwrap();
+        assert!(workspace_page.contains("id=\"L1\""));
+        assert!(workspace_page.contains("pub fn answer"));
+
+        let local_page = builder()
+            .render_view_source_page(
+                "local.rs",
+                "index",
+                "rust",
+                &env,
+                None,
+                &PageMeta::default(),
+            )
+            .unwrap();
+        assert!(local_page.contains("id=\"L1\""));
+        let source_line = local_page
+            .lines()
+            .find(|line| line.contains("class=\"viewsource-line\""))
+            .unwrap();
+        assert!(source_line.contains("local"));
+
+        assert!(
+            builder()
+                .render_view_source_page(
+                    "missing.rs",
+                    "index",
+                    "rust",
+                    &env,
+                    None,
+                    &PageMeta::default(),
+                )
+                .is_none()
+        );
     }
 }

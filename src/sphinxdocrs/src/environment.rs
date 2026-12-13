@@ -4467,6 +4467,20 @@ impl BuildEnvironment {
         })
     }
 
+    fn autosummary_first_sentence(docstring: &str) -> String {
+        let paragraph = docstring
+            .trim()
+            .split("\n\n")
+            .next()
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        paragraph
+            .find(". ")
+            .map_or(paragraph.clone(), |end| paragraph[..=end].to_string())
+    }
+
     fn resolve_autosummary_nodes<B: crate::builders::Builder>(
         &self,
         tree: &mut Doctree,
@@ -4487,20 +4501,6 @@ impl BuildEnvironment {
                 pending.extend(node.children.iter().rev().copied());
             }
             text
-        }
-
-        fn first_sentence(docstring: &str) -> String {
-            let paragraph = docstring
-                .trim()
-                .split("\n\n")
-                .next()
-                .unwrap_or_default()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            paragraph
-                .find(". ")
-                .map_or(paragraph.clone(), |end| paragraph[..=end].to_string())
         }
 
         let source_uri = builder.get_target_uri(docname);
@@ -4597,7 +4597,7 @@ impl BuildEnvironment {
                                         signature.unwrap_or(stored_signature),
                                         docstring
                                             .as_deref()
-                                            .map(first_sentence)
+                                            .map(Self::autosummary_first_sentence)
                                             .unwrap_or_default(),
                                     ),
                                     Err(error) => {
@@ -5121,6 +5121,20 @@ impl BuildEnvironment {
         self.resolve_xref_nodes_with_builder(tree, docname, &builder);
     }
 
+    fn python_class_context(tree: &Doctree, id: NodeId) -> Option<String> {
+        let mut parent = tree.node(id).parent;
+        while let Some(parent_id) = parent {
+            if let NodeKind::ObjectDescription { classes, ids, .. } = &tree.node(parent_id).kind
+                && classes.split_whitespace().any(|class| class == "py")
+                && classes.split_whitespace().any(|class| class == "class")
+            {
+                return Some(ids.clone());
+            }
+            parent = tree.node(parent_id).parent;
+        }
+        None
+    }
+
     /// Resolve cross-references using target URIs from the active builder.
     ///
     /// Builders with directory or single-page output should use this helper
@@ -5174,20 +5188,6 @@ impl BuildEnvironment {
                 }
             }
             out
-        }
-
-        fn python_class_context(tree: &Doctree, id: NodeId) -> Option<String> {
-            let mut parent = tree.node(id).parent;
-            while let Some(parent_id) = parent {
-                if let NodeKind::ObjectDescription { classes, ids, .. } = &tree.node(parent_id).kind
-                    && classes.split_whitespace().any(|class| class == "py")
-                    && classes.split_whitespace().any(|class| class == "class")
-                {
-                    return Some(ids.clone());
-                }
-                parent = tree.node(parent_id).parent;
-            }
-            None
         }
 
         let base_uri = builder.get_target_uri(docname);
@@ -5645,7 +5645,7 @@ impl BuildEnvironment {
                 )
                 && !target.starts_with('.')
                 && !target.contains('.'))
-            .then(|| python_class_context(tree, id).map(|class| format!("{class}.{target}")))
+            .then(|| Self::python_class_context(tree, id).map(|class| format!("{class}.{target}")))
             .flatten();
             let resolve_target = contextual_target.as_deref().unwrap_or(&target);
             let resolution_target = if domain == "cpp"
@@ -16766,6 +16766,18 @@ chapters:
 mod yaml_and_scan_helper_tests {
     use super::*;
 
+    fn make_rust_module_test_env() -> (tempfile::TempDir, BuildEnvironment) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let srcdir = tmp.path().join("src");
+        let doctreedir = tmp.path().join("doctrees");
+        std::fs::create_dir_all(&srcdir).unwrap();
+        std::fs::create_dir_all(&doctreedir).unwrap();
+        let config = SphinxConfig::new_defaults();
+        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(config, project, &srcdir, &doctreedir);
+        (tmp, env)
+    }
+
     #[test]
     fn sanitize_docname_rejects_empty_and_traversal_and_absolute() {
         assert!(sanitize_docname("index").is_ok());
@@ -17350,28 +17362,41 @@ impl Boxed {
 #[test]
 fn unit_case() {}
 "#;
-        let snap_no_tests = extract_rust_source_snapshot(
-            tmp.path(),
-            "src/lib.rs",
-            "demo",
-            rust_code,
-            false,
-            false,
+        let snap_no_tests =
+            extract_rust_source_snapshot(tmp.path(), "src/lib.rs", "demo", rust_code, false, false);
+        assert!(
+            snap_no_tests
+                .declarations
+                .iter()
+                .any(|d| d.short_name == "MY_STAT")
         );
-        assert!(snap_no_tests.declarations.iter().any(|d| d.short_name == "MY_STAT"));
-        assert!(!snap_no_tests.declarations.iter().any(|d| d.short_name == "unit_case"));
+        assert!(
+            !snap_no_tests
+                .declarations
+                .iter()
+                .any(|d| d.short_name == "unit_case")
+        );
 
-        let snap_with_tests = extract_rust_source_snapshot(
-            tmp.path(),
-            "src/lib.rs",
-            "demo",
-            rust_code,
-            true,
-            true,
+        let snap_with_tests =
+            extract_rust_source_snapshot(tmp.path(), "src/lib.rs", "demo", rust_code, true, true);
+        assert!(
+            snap_with_tests
+                .declarations
+                .iter()
+                .any(|d| d.short_name == "my_mac")
         );
-        assert!(snap_with_tests.declarations.iter().any(|d| d.short_name == "my_mac"));
-        assert!(snap_with_tests.declarations.iter().any(|d| d.short_name == "unit_case"));
-        assert!(snap_with_tests.declarations.iter().any(|d| d.short_name == "priv_method"));
+        assert!(
+            snap_with_tests
+                .declarations
+                .iter()
+                .any(|d| d.short_name == "unit_case")
+        );
+        assert!(
+            snap_with_tests
+                .declarations
+                .iter()
+                .any(|d| d.short_name == "priv_method")
+        );
     }
 
     #[test]
@@ -17413,6 +17438,58 @@ See :!ref:`disabled`, :!py:func:`disabled_py`, :!rst:dir:`disabled_rst`, and `dl
     }
 
     #[test]
+    fn autosummary_first_sentence_normalizes_paragraphs_and_whitespace() {
+        assert_eq!(
+            BuildEnvironment::autosummary_first_sentence(
+                "  First\t sentence.  Second sentence.\n\nSecond paragraph."
+            ),
+            "First sentence."
+        );
+        assert_eq!(
+            BuildEnvironment::autosummary_first_sentence("  One line without a sentence end  "),
+            "One line without a sentence end"
+        );
+        assert_eq!(BuildEnvironment::autosummary_first_sentence(""), "");
+    }
+
+    #[test]
+    fn python_class_context_requires_a_python_class_ancestor() {
+        let object = |classes: &str, ids: &str| NodeKind::ObjectDescription {
+            classes: classes.into(),
+            ids: ids.into(),
+            no_contents_entry: false,
+            sig_text: String::new(),
+            signature_references: Vec::new(),
+            source_link: None,
+        };
+        let mut tree = Doctree::new_document("api");
+        let root = tree.root();
+        assert_eq!(BuildEnvironment::python_class_context(&tree, root), None);
+
+        let non_python = tree.append(root, object("class", "Widget"));
+        let non_python_child = tree.append(non_python, NodeKind::Text("child".into()));
+        assert_eq!(
+            BuildEnvironment::python_class_context(&tree, non_python_child),
+            None
+        );
+
+        let method = tree.append(root, object("py method", "pkg.Widget.run"));
+        let method_child = tree.append(method, NodeKind::Text("child".into()));
+        assert_eq!(
+            BuildEnvironment::python_class_context(&tree, method_child),
+            None
+        );
+
+        let class = tree.append(root, object("py class", "pkg.Widget"));
+        let nested_method = tree.append(class, object("py method", "pkg.Widget.run"));
+        let nested_child = tree.append(nested_method, NodeKind::Text("child".into()));
+        assert_eq!(
+            BuildEnvironment::python_class_context(&tree, nested_child).as_deref(),
+            Some("pkg.Widget")
+        );
+    }
+
+    #[test]
     fn environment_covers_sphinxgrep_c_alias_and_cpp_constraint_expressions() {
         let tmp = tempfile::TempDir::new().unwrap();
         let src = tmp.path().join("src");
@@ -17428,8 +17505,15 @@ See :!ref:`disabled`, :!py:func:`disabled_py`, :!rst:dir:`disabled_rst`, and `dl
             &src,
             &dt,
         );
-        let sg_doc = ".. sphinxgrep:: find_this_token\n   :tool: grep\n   :format: table\n   :no-sandbox:\n   :exclude-build:\n   :include-downloads:\n   :exclude-drafts:\n   :include-static:\n   :args: -n\n   :limit: 5\n";
+        let sg_doc = ".. sg:: find_this_token\n   :tool: grep\n   :format: table\n   :no-sandbox:\n   :exclude-build:\n   :include-downloads:\n   :exclude-drafts:\n   :include-static:\n   :args: -n\n   :limit: 5\n";
         env.read_one_with_source("sg", sg_doc).unwrap();
+        for invalid in [
+            ".. sphinxgrep:: query\n   :format: unknown\n",
+            ".. sphinxgrep:: query\n   :sandbox: unknown\n",
+            ".. sphinxgrep:: query\n   :tool: unknown\n",
+        ] {
+            assert!(env.expand_sphinxgrep_directives("sg", invalid).is_err());
+        }
 
         // c:alias empty and missing targets, plus python docfields (:canonical:, :type:).
         let alias_doc = "\
@@ -17456,5 +17540,228 @@ See :!ref:`disabled`, :!py:func:`disabled_py`, :!rst:dir:`disabled_rst`, and `dl
         assert!(cpp_encode_expression_v2("new int").is_some());
         assert!(cpp_encode_expression_v2("delete p").is_some());
         assert!(cpp_encode_member_function_pointer_type("bad").is_none());
+    }
+
+    #[test]
+    fn rust_module_directives_expand_sources_with_visibility_and_path_options() {
+        let (tmp, env) = make_rust_module_test_env();
+        std::fs::write(tmp.path().join("Cargo.toml"), "[workspace]\n").unwrap();
+        let doc_dir = env.srcdir.join("guide");
+        std::fs::create_dir_all(&doc_dir).unwrap();
+        std::fs::write(
+            doc_dir.join("local.rs"),
+            "pub fn visible() {}\nfn private_fn() {}\n#[test]\nfn unit_case() {}\n",
+        )
+        .unwrap();
+        std::fs::write(doc_dir.join("private.rs"), "// no declarations\n").unwrap();
+        std::fs::write(env.srcdir.join("root.rs"), "pub fn root_source() {}\n").unwrap();
+        std::fs::write(tmp.path().join("workspace.rs"), "pub fn workspace_source() {}\n")
+            .unwrap();
+        let absolute_source = env.srcdir.join("absolute.rs");
+        std::fs::write(&absolute_source, "pub fn absolute_source() {}\n").unwrap();
+
+        let source = format!(
+            "\
+.. rust:module:: demo
+   :source: local.rs
+   :include-private:
+   :include-tests:
+
+.. rust:module:: demo_again
+   :source: local.rs
+
+.. rust:module:: root_mod
+   :source: root.rs
+
+.. rust:module:: workspace_mod
+   :source: workspace.rs
+
+.. rust:module:: absolute_mod
+   :source: {}
+
+.. rust:module:: missing
+   :source: missing.rs
+
+.. rust:module:: empty
+
+.. rust:module:: private_only
+   :source: private.rs
+
+```{{eval-rst}}
+.. rust:module:: eval_rst_mod
+   :source: local.rs
+``` trailing text
+```
+
+```rust
+``` trailing text
+.. rust:module:: fenced
+   :source: local.rs
+```
+
+~~~rust
+.. rust:module:: tilde_fenced
+   :source: local.rs
+~~~
+",
+            absolute_source.display()
+        );
+        let (rewritten, snapshots, dependencies) =
+            env.expand_rust_module_directives("guide/page", &source)
+                .unwrap();
+
+        let rewritten = rewritten.unwrap();
+        assert!(rewritten.contains(".. rust:module:: missing"));
+        assert!(rewritten.contains(".. rust:module:: empty"));
+        assert!(rewritten.contains(".. rust:module:: private_only"));
+        assert!(rewritten.contains(".. rust:module:: fenced"));
+        assert!(rewritten.contains(".. rust:module:: tilde_fenced"));
+        assert_eq!(snapshots.len(), 1);
+        assert!(snapshots[0]
+            .declarations
+            .iter()
+            .any(|declaration| declaration.qualified_name == "eval_rst_mod"));
+        assert_eq!(dependencies.len(), 5);
+        assert!(dependencies.contains(&doc_dir.join("local.rs")));
+        assert!(dependencies.contains(&doc_dir.join("private.rs")));
+        assert!(dependencies.contains(&env.srcdir.join("root.rs")));
+        assert!(dependencies.contains(&tmp.path().join("workspace.rs")));
+        assert!(dependencies.contains(&absolute_source));
+        assert!(snapshots[0]
+            .declarations
+            .iter()
+            .any(|declaration| declaration.short_name == "private_fn"));
+        assert!(snapshots[0]
+            .declarations
+            .iter()
+            .any(|declaration| declaration.short_name == "unit_case"));
+    }
+
+    #[test]
+    fn rust_module_directives_respect_file_insertion_setting() {
+        let (_tmp, mut env) = make_rust_module_test_env();
+        env.config
+            .set("file_insertion_enabled", crate::config::ConfigVal::Bool(false));
+
+        let (unchanged, snapshots, dependencies) = env
+            .expand_rust_module_directives("index", "Plain source.\n")
+            .unwrap();
+        assert!(unchanged.is_none());
+        assert!(snapshots.is_empty());
+        assert!(dependencies.is_empty());
+
+        let source = ".. rust:module:: demo\n   :source: module.rs\n";
+        let (rewritten, snapshots, dependencies) =
+            env.expand_rust_module_directives("index", source).unwrap();
+
+        assert!(rewritten
+            .unwrap()
+            .contains("\"rust:module\" :source: file insertion disabled."));
+        assert!(snapshots.is_empty());
+        assert!(dependencies.is_empty());
+    }
+
+    #[test]
+    fn outline_expansion_handles_plain_source_and_invalid_options() {
+        let (_tmp, env) = make_rust_module_test_env();
+        assert!(
+            env.expand_outline_directives("index", "Plain source.\n")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            env.expand_outline_directives("index", "  .. outline::\n")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            env.expand_outline_directives("index", ".. outline::\n   :kind: unknown\n")
+                .is_err()
+        );
+        assert!(
+            env.expand_outline_directives("index", ".. outline::\n   :format: unknown\n")
+                .is_err()
+        );
+        let blocked_output = env.srcdir.join("blocked-output");
+        std::fs::create_dir_all(&blocked_output).unwrap();
+        assert!(
+            env.expand_outline_directives(
+                "index",
+                ".. outline::\n   :kind: doctrees\n   :output: blocked-output\n"
+            )
+            .is_err()
+        );
+        assert!(
+            env.expand_outline_directives("index", ".. outline::\n   :language: unknown\n")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn outline_expansion_applies_options_and_writes_relative_output() {
+        let (_tmp, env) = make_rust_module_test_env();
+        let doc_dir = env.srcdir.join("guide");
+        std::fs::create_dir_all(doc_dir.join("code")).unwrap();
+        std::fs::create_dir_all(doc_dir.join("trees")).unwrap();
+        let source = format!(
+            "\
+.. sphinx-outline::
+   :kind: doctrees
+   :format: tree
+   :source: code
+   :doctrees: trees
+   :language: rust
+   :maxdepth: 2
+   :filter: index
+   :hidden:
+   :private:
+   :output: outline.txt
+   :unknown: ignored
+
+.. graph-outline::
+   :format:
+   :source: {}
+   :doctrees: missing
+   :language: auto
+   :depth: invalid
+   :filter:
+   :include-hidden:
+   :include-private:
+   :output:
+
+.. outline::
+   :kind: doctrees
+   :language: py
+
+.. graph-outline::
+   :kind: doctrees
+   :language: lean4
+
+.. outline::
+   :kind: doctrees
+   :output: {}
+
+Following text.
+",
+            doc_dir.join("absolute-code").display(),
+            _tmp.path().join("absolute-outline.txt").display()
+        );
+
+        let expanded = env
+            .expand_outline_directives("guide/index", &source)
+            .unwrap()
+            .unwrap();
+
+        assert!(expanded.contains("Following text."));
+        assert!(env.srcdir.join("outline.txt").is_file());
+        assert!(_tmp.path().join("absolute-outline.txt").is_file());
+        let expanded_source_without_trailing_newline = env
+            .expand_outline_directives(
+                "guide/index",
+                ".. outline::\n   :kind: doctrees",
+            )
+            .unwrap()
+            .unwrap();
+        assert!(expanded_source_without_trailing_newline.ends_with('\n'));
     }
 }

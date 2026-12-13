@@ -58,9 +58,11 @@ impl DownloadTarget {
 
     pub(crate) fn copy_to(&self, outdir: &Path) -> io::Result<()> {
         let destination = outdir.join(&self.output_relative);
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        std::fs::create_dir_all(
+            destination
+                .parent()
+                .expect("download target path always has a parent"),
+        )?;
         std::fs::copy(&self.source_path, destination)?;
         Ok(())
     }
@@ -119,6 +121,9 @@ mod tests {
         assert!(DownloadTarget::resolve(srcdir.path(), "guide/page", "/assets/file.txt").is_some());
         assert!(
             DownloadTarget::resolve(srcdir.path(), "guide/page", "../assets/file.txt").is_some()
+        );
+        assert!(
+            DownloadTarget::resolve(srcdir.path(), "guide/page", "../../assets/file.txt").is_none()
         );
         assert!(DownloadTarget::resolve(srcdir.path(), "guide/page", "missing.txt").is_none());
         assert!(

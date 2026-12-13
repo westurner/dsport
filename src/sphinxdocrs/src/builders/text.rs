@@ -39,9 +39,7 @@ impl TextBuilder {
         let output = text(tree);
         let rel: PathBuf = docname.split('/').collect::<PathBuf>();
         let out_path = outdir.join(rel).with_extension("txt");
-        if let Some(parent) = out_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        std::fs::create_dir_all(out_path.parent().expect("output path has a parent"))?;
         std::fs::write(&out_path, output.as_bytes())?;
         Ok(())
     }
@@ -187,5 +185,26 @@ mod tests {
                 .build_all(tmp.path(), &outdir, &env)
                 .is_err()
         );
+        std::fs::write(tmp.path().join("bad.rst"), [0xff]).unwrap();
+        env.all_docs.clear();
+        env.all_docs.insert("bad".into(), 1);
+        assert!(
+            TextBuilder::new()
+                .build_all(tmp.path(), &outdir, &env)
+                .is_err()
+        );
+
+        env.all_docs.clear();
+        let tree = docutilsrs::parse_rst("Stored\n======\n\nBody.\n");
+        env.store_doctree("stored", &tree).unwrap();
+        env.all_docs.insert("stored".into(), 1);
+        assert_eq!(
+            TextBuilder::new()
+                .build_all(tmp.path(), &outdir, &env)
+                .unwrap()
+                .written,
+            1
+        );
+        assert!(outdir.join("stored.txt").exists());
     }
 }

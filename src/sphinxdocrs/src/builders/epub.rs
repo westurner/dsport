@@ -390,7 +390,8 @@ fn order_epub_documents(env: &BuildEnvironment, mut candidates: Vec<String>) -> 
     let root = env.config.root_doc();
     let mut ordered = Vec::new();
     let mut seen = HashSet::new();
-    if available.contains(&root) && seen.insert(root.clone()) {
+    if available.contains(&root) {
+        seen.insert(root.clone());
         ordered.push(root.clone());
     }
     fn append(
@@ -434,8 +435,8 @@ fn epub_use_index(env: &BuildEnvironment) -> bool {
     }
 }
 
-fn epub_modified_date() -> String {
-    let timestamp = std::env::var("SOURCE_DATE_EPOCH")
+fn epub_modified_date_from_env(value: Result<String, std::env::VarError>) -> String {
+    let timestamp = value
         .ok()
         .and_then(|value| value.parse::<i64>().ok())
         .and_then(|seconds| chrono::DateTime::<chrono::Utc>::from_timestamp(seconds, 0));
@@ -445,13 +446,20 @@ fn epub_modified_date() -> String {
         .to_string()
 }
 
+fn epub_modified_date() -> String {
+    epub_modified_date_from_env(std::env::var("SOURCE_DATE_EPOCH"))
+}
+
 fn epub_version(env: &BuildEnvironment) -> String {
-    match env.config.get("epub_version") {
-        Some(ConfigVal::Float(version)) if version.fract() == 0.0 => {
+    let value = env
+        .config
+        .get("epub_version")
+        .unwrap_or(ConfigVal::Float(3.0));
+    match value {
+        ConfigVal::Float(version) if version.fract() == 0.0 => {
             format!("{version:.1}")
         }
-        Some(value) => value.display(),
-        None => "3.0".into(),
+        value => value.display(),
     }
 }
 
@@ -627,9 +635,7 @@ fn stage_configured_epub_file(
                 filename
             ))
         })?;
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    std::fs::create_dir_all(destination.parent().unwrap_or(outdir))?;
     crate::theme_static::copy_file_preserving_modified_time(&source, &destination)?;
     Ok((filename, destination))
 }
@@ -668,9 +674,10 @@ fn configured_epub_cover(
     srcdir: &Path,
     outdir: &Path,
 ) -> Result<Option<(String, Option<String>)>, BuildError> {
-    let Some(value) = env.config.get("epub_cover") else {
-        return Ok(None);
-    };
+    let value = env
+        .config
+        .get("epub_cover")
+        .unwrap_or(ConfigVal::List(vec![]));
     let ConfigVal::List(fields) = value else {
         return Err(BuildError::Other(
             "epub_cover must be an (image, template) pair".into(),
@@ -694,15 +701,10 @@ fn configured_epub_cover(
             ));
         }
     };
-    let (image, path) = stage_configured_epub_file(env, srcdir, outdir, image)?;
+    let (image, _) = stage_configured_epub_file(env, srcdir, outdir, image)?;
     if !epub_media_type(&image).is_some_and(|media_type| media_type.starts_with("image/")) {
         return Err(BuildError::Other(format!(
             "epub_cover image has an unsupported media type: {image:?}"
-        )));
-    }
-    if !path.is_file() {
-        return Err(BuildError::Other(format!(
-            "epub_cover image was not staged: {image:?}"
         )));
     }
     Ok(Some((image, template)))
@@ -774,9 +776,7 @@ fn render_epub_cover_page(
 fn stage_epub_files(outdir: &Path, entries: &[(String, Vec<u8>)]) -> Result<(), BuildError> {
     for (name, contents) in entries {
         let path = outdir.join(name);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        std::fs::create_dir_all(path.parent().unwrap_or(outdir))?;
         let template_path = match name.as_str() {
             "mimetype" => Some(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1127,6 +1127,8 @@ mod tests {
         ] {
             config.set(key, crate::config::ConfigVal::Str(value.into()));
         }
+        config.set("epub_version", ConfigVal::Str("3.1".into()));
+        config.set("epub_scheme", ConfigVal::Str("ISBN".into()));
         let project =
             crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
         let mut env =
@@ -1145,10 +1147,42 @@ mod tests {
         })
         .unwrap();
         assert!(
-            opf
-                .windows(b"page-progression-direction=\"ltr\"".len())
+            opf.windows(b"page-progression-direction=\"ltr\"".len())
                 .any(|window| window == b"page-progression-direction=\"ltr\"")
         );
+        assert!(
+            opf.windows(b"opf:scheme=\"ISBN\"".len())
+                .any(|window| window == b"opf:scheme=\"ISBN\"")
+        );
+    }
+
+    #[test]
+    fn build_all_adds_cover_image_missing_from_asset_directories() {
+        let src = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        std::fs::write(src.path().join("index.rst"), "Index\n=====\n\nBody.\n").unwrap();
+        std::fs::write(src.path().join("cover.png"), b"cover").unwrap();
+        let mut config = crate::config::SphinxConfig::new_defaults();
+        config.set(
+            "epub_cover",
+            ConfigVal::List(vec![ConfigVal::Str("cover.png".into()), ConfigVal::Null]),
+        );
+        let project =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(config, project, src.path(), out.path());
+        env.all_docs.insert("index".into(), 1);
+
+        EpubBuilder::new()
+            .build_all(src.path(), out.path(), &env)
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read(out.path().join("cover.png")).unwrap(),
+            b"cover"
+        );
+        let opf = std::fs::read_to_string(out.path().join("content.opf")).unwrap();
+        assert!(opf.contains("href=\"cover.png\""));
+        assert!(opf.contains("properties=\"cover-image\""));
     }
 
     #[test]
@@ -1185,10 +1219,11 @@ mod tests {
         let src = dir.path().join("src");
         let out = dir.path().join("out");
         std::fs::create_dir_all(src.join("_templates")).unwrap();
+        std::fs::create_dir_all(src.join("_static")).unwrap();
         std::fs::create_dir_all(src.join("extra")).unwrap();
         std::fs::write(src.join("index.rst"), "Home\n====\n\nBody.\n").unwrap();
         std::fs::write(src.join("extra/robot.txt"), "ok").unwrap();
-        std::fs::write(src.join("cover.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(src.join("_static/cover.png"), b"\x89PNG\r\n\x1a\n").unwrap();
         std::fs::write(
             src.join("_templates/epub-cover.html"),
             "{% block content %}<img src=\"{{ image }}\" alt=\"{{ title }}\" />{% endblock %}",
@@ -1202,13 +1237,17 @@ mod tests {
             ConfigVal::List(vec![ConfigVal::Str("extra".into())]),
         );
         cfg.set(
+            "html_static_path",
+            ConfigVal::List(vec![ConfigVal::Str("_static".into())]),
+        );
+        cfg.set(
             "templates_path",
             ConfigVal::List(vec![ConfigVal::Str("_templates".into())]),
         );
         cfg.set(
             "epub_cover",
             ConfigVal::List(vec![
-                ConfigVal::Str("cover.png".into()),
+                ConfigVal::Str("_static/cover.png".into()),
                 ConfigVal::Str("epub-cover.html".into()),
             ]),
         );
@@ -1223,8 +1262,7 @@ mod tests {
                 ConfigVal::Str("https://example.test/ext.css".into()),
             ]),
         );
-        let project =
-            crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]);
+        let project = crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]);
         let env = crate::environment::BuildEnvironment::new(cfg, project, &src, &out);
         let result = EpubBuilder::new().build_all(&src, &out, &env).unwrap();
         assert_eq!(result.written, 1);
@@ -1242,13 +1280,20 @@ mod tests {
             ]),
         );
         let proj2 = crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]);
-        assert!(EpubBuilder::new()
-            .build_all(
-                &src,
-                &out,
-                &crate::environment::BuildEnvironment::new(skipped_css, proj2.clone(), &src, &out),
-            )
-            .is_ok());
+        assert!(
+            EpubBuilder::new()
+                .build_all(
+                    &src,
+                    &out,
+                    &crate::environment::BuildEnvironment::new(
+                        skipped_css,
+                        proj2.clone(),
+                        &src,
+                        &out
+                    ),
+                )
+                .is_ok()
+        );
 
         let mut bad_cover = crate::config::SphinxConfig::new_defaults();
         bad_cover.set(
@@ -1258,12 +1303,475 @@ mod tests {
                 ConfigVal::Str("".into()),
             ]),
         );
-        assert!(EpubBuilder::new()
-            .build_all(
-                &src,
-                &out,
-                &crate::environment::BuildEnvironment::new(bad_cover, proj2, &src, &out),
-            )
-            .is_err());
+        assert!(
+            EpubBuilder::new()
+                .build_all(
+                    &src,
+                    &out,
+                    &crate::environment::BuildEnvironment::new(bad_cover, proj2, &src, &out),
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn epub_target_uris_only_rewrite_html_documents() {
+        assert_eq!(
+            epub_target_uri("https://example.test/guide.html#topic"),
+            "https://example.test/guide.html#topic"
+        );
+        assert_eq!(epub_target_uri("guide.html#topic"), "guide.xhtml#topic");
+        assert_eq!(epub_target_uri("guide.html"), "guide.xhtml");
+        assert_eq!(epub_target_uri("guide.pdf#page=2"), "guide.pdf#page=2");
+    }
+
+    #[test]
+    fn resolve_epub_links_rewrites_reference_uris() {
+        let dir = TempDir::new().unwrap();
+        let config = crate::config::SphinxConfig::new_defaults();
+        let project =
+            crate::environment::EnvProject::new(dir.path(), &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(config, project, dir.path(), dir.path());
+        let mut tree = Doctree::new_document("index");
+        let root = tree.root();
+        let internal = tree.append(
+            root,
+            docutilsrs::NodeKind::Reference {
+                name: String::new(),
+                refuri: "guide.html#topic".into(),
+                anonymous: false,
+                classes: String::new(),
+            },
+        );
+        let external = tree.append(
+            root,
+            docutilsrs::NodeKind::Reference {
+                name: String::new(),
+                refuri: "https://example.test/guide.html".into(),
+                anonymous: false,
+                classes: String::new(),
+            },
+        );
+        tree.append(root, docutilsrs::NodeKind::Paragraph);
+
+        EpubBuilder::resolve_epub_links(&env, "index", &mut tree);
+
+        let refuri = |id| match &tree.node(id).kind {
+            docutilsrs::NodeKind::Reference { refuri, .. } => refuri.as_str(),
+            _ => panic!("expected a reference node"),
+        };
+        assert_eq!(refuri(internal), "guide.xhtml#topic");
+        assert_eq!(refuri(external), "https://example.test/guide.html");
+    }
+
+    #[test]
+    fn epub_config_helpers_cover_index_version_and_order_fallbacks() {
+        let dir = TempDir::new().unwrap();
+        let mut config = crate::config::SphinxConfig::new_defaults();
+        config.set("html_use_index", ConfigVal::Bool(false));
+        let project =
+            crate::environment::EnvProject::new(dir.path(), &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(config, project, dir.path(), dir.path());
+
+        assert!(!epub_use_index(&env));
+        env.config.set("epub_use_index", ConfigVal::Bool(false));
+        assert!(!epub_use_index(&env));
+        env.config.set("epub_use_index", ConfigVal::Bool(true));
+        assert!(epub_use_index(&env));
+        env.config
+            .set("epub_use_index", ConfigVal::Str("invalid".into()));
+        assert!(epub_use_index(&env));
+
+        assert_eq!(epub_version(&env), "3.0");
+        env.config.set("epub_version", ConfigVal::Float(3.5));
+        assert_eq!(epub_version(&env), "3.5");
+        env.config.set("epub_version", ConfigVal::Str("3.1".into()));
+        assert_eq!(epub_version(&env), "3.1");
+
+        assert_eq!(
+            order_epub_documents(&env, vec!["zeta".into(), "alpha".into(), "alpha".into()]),
+            vec!["alpha", "zeta"]
+        );
+    }
+
+    #[test]
+    fn order_epub_documents_skips_missing_and_duplicate_toctree_entries() {
+        let dir = TempDir::new().unwrap();
+        let project =
+            crate::environment::EnvProject::new(dir.path(), &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(
+            crate::config::SphinxConfig::new_defaults(),
+            project,
+            dir.path(),
+            dir.path(),
+        );
+        env.toctree_includes.insert(
+            "index".into(),
+            vec!["missing".into(), "chapter".into(), "chapter".into()],
+        );
+
+        assert_eq!(
+            order_epub_documents(
+                &env,
+                vec!["orphan".into(), "chapter".into(), "index".into()]
+            ),
+            vec!["index", "chapter", "orphan"]
+        );
+        assert_eq!(
+            order_epub_documents(&env, vec!["orphan".into()]),
+            vec!["orphan"]
+        );
+    }
+
+    #[test]
+    fn epub_modified_date_handles_missing_invalid_and_valid_epochs() {
+        let missing = epub_modified_date_from_env(Err(std::env::VarError::NotPresent));
+        let invalid = epub_modified_date_from_env(Ok("not-an-epoch".into()));
+        let out_of_range = epub_modified_date_from_env(Ok(i64::MAX.to_string()));
+        for date in [missing, invalid, out_of_range] {
+            assert!(
+                chrono::DateTime::parse_from_rfc3339(&date).is_ok(),
+                "{date}"
+            );
+        }
+        assert_eq!(
+            epub_modified_date_from_env(Ok("0".into())),
+            "1970-01-01T00:00:00Z"
+        );
+    }
+
+    #[test]
+    fn epub_media_type_covers_supported_extensions() {
+        for (path, media_type) in [
+            ("style.css", Some("text/css")),
+            ("image.gif", Some("image/gif")),
+            ("image.jpeg", Some("image/jpeg")),
+            ("image.jpg", Some("image/jpeg")),
+            ("image.png", Some("image/png")),
+            ("image.svg", Some("image/svg+xml")),
+            ("image.webp", Some("image/webp")),
+            ("font.otf", Some("font/otf")),
+            ("font.ttf", Some("font/ttf")),
+            ("font.woff", Some("font/woff")),
+            ("unknown.txt", None),
+            ("no-extension", None),
+        ] {
+            assert_eq!(epub_media_type(path), media_type, "{path}");
+        }
+    }
+
+    #[test]
+    fn build_all_honors_vertical_mode_without_index_and_rejects_unknown_mode() {
+        let src = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        std::fs::write(src.path().join("index.rst"), "Index\n=====\n\nBody.\n").unwrap();
+        let project =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let mut config = crate::config::SphinxConfig::new_defaults();
+        config.set("epub_use_index", ConfigVal::Bool(false));
+        config.set("epub_writing_mode", ConfigVal::Str("vertical".into()));
+        let mut env = BuildEnvironment::new(config, project, src.path(), out.path());
+        env.all_docs.insert("index".into(), 1);
+
+        EpubBuilder::new()
+            .build_all(src.path(), out.path(), &env)
+            .unwrap();
+        assert!(!out.path().join("genindex.xhtml").exists());
+        let opf = std::fs::read_to_string(out.path().join("content.opf")).unwrap();
+        assert!(opf.contains("page-progression-direction=\"rtl\""));
+
+        let invalid_out = TempDir::new().unwrap();
+        let project =
+            crate::environment::EnvProject::new(src.path(), &[(".rst", "restructuredtext")]);
+        let mut invalid_config = crate::config::SphinxConfig::new_defaults();
+        invalid_config.set("epub_writing_mode", ConfigVal::Str("diagonal".into()));
+        let mut invalid_env =
+            BuildEnvironment::new(invalid_config, project, src.path(), invalid_out.path());
+        invalid_env.all_docs.insert("index".into(), 1);
+        assert!(
+            EpubBuilder::new()
+                .build_all(src.path(), invalid_out.path(), &invalid_env)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn epub_css_links_cover_root_paths_and_invalid_entries() {
+        let dir = TempDir::new().unwrap();
+        let mut config = crate::config::SphinxConfig::new_defaults();
+        config.set(
+            "html_css_files",
+            ConfigVal::List(vec![
+                ConfigVal::Str("/shared/root.css".into()),
+                ConfigVal::Str(String::new()),
+                ConfigVal::List(vec![ConfigVal::Str("short.css".into())]),
+                ConfigVal::List(vec![ConfigVal::Bool(true), ConfigVal::Map(vec![])]),
+                ConfigVal::Bool(true),
+                ConfigVal::List(vec![
+                    ConfigVal::Str("print.css".into()),
+                    ConfigVal::Map(vec![
+                        ("media".into(), ConfigVal::Str("print".into())),
+                        ("title".into(), ConfigVal::Str("alternate".into())),
+                        ("disabled".into(), ConfigVal::Bool(true)),
+                        ("".into(), ConfigVal::Str("empty-name".into())),
+                        ("bad attr!".into(), ConfigVal::Str("invalid-name".into())),
+                    ]),
+                ]),
+            ]),
+        );
+        let project =
+            crate::environment::EnvProject::new(dir.path(), &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(config, project, dir.path(), dir.path());
+
+        let links = epub_css_links(&env, "chapter").unwrap();
+        assert!(links.contains("href=\"/shared/root.css\""));
+        assert!(links.contains("media=\"print\""));
+        assert!(links.contains("title=\"alternate\""));
+        assert!(!links.contains("disabled="));
+        assert!(!links.contains("invalid-name"));
+
+        env.config.set("epub_css_files", ConfigVal::Bool(true));
+        assert!(epub_css_links(&env, "chapter").unwrap().is_empty());
+    }
+
+    #[test]
+    fn collect_epub_assets_recurses_and_skips_unsupported_files() {
+        let out = TempDir::new().unwrap();
+        let static_dir = out.path().join("_static/nested");
+        let image_dir = out.path().join("_images/covers");
+        std::fs::create_dir_all(&static_dir).unwrap();
+        std::fs::create_dir_all(&image_dir).unwrap();
+        std::fs::write(static_dir.join("site.css"), "body {}").unwrap();
+        std::fs::write(static_dir.join("notes.txt"), "not packaged").unwrap();
+        std::fs::write(image_dir.join("cover.png"), b"png").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("missing.png", static_dir.join("dangling.png")).unwrap();
+
+        assert_eq!(
+            collect_epub_assets(out.path()).unwrap(),
+            vec![
+                ("_images/covers/cover.png".into(), b"png".to_vec()),
+                ("_static/nested/site.css".into(), b"body {}".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stage_epub_files_skips_unchanged_static_assets() {
+        let out = TempDir::new().unwrap();
+        let entries = vec![
+            ("_static/site.css".into(), b"body {}".to_vec()),
+            ("mimetype".into(), b"non-canonical mimetype".to_vec()),
+        ];
+
+        stage_epub_files(out.path(), &entries).unwrap();
+        stage_epub_files(out.path(), &entries).unwrap();
+
+        assert_eq!(
+            std::fs::read(out.path().join("_static/site.css")).unwrap(),
+            b"body {}"
+        );
+        assert_eq!(
+            std::fs::read(out.path().join("mimetype")).unwrap(),
+            b"non-canonical mimetype"
+        );
+        stage_epub_files(
+            out.path(),
+            &[("_static/site.css".into(), b"body { color: red; }".to_vec())],
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(out.path().join("_static/site.css")).unwrap(),
+            b"body { color: red; }"
+        );
+    }
+
+    #[test]
+    fn epub_guide_entries_validate_shapes_and_respect_explicit_cover() {
+        let dir = TempDir::new().unwrap();
+        let config = crate::config::SphinxConfig::new_defaults();
+        let project =
+            crate::environment::EnvProject::new(dir.path(), &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(config, project, dir.path(), dir.path());
+
+        env.config.set("epub_guide", ConfigVal::Bool(false));
+        assert!(epub_guide_entries(&env, false, false).is_err());
+        env.config.set(
+            "epub_guide",
+            ConfigVal::List(vec![ConfigVal::Str("cover".into())]),
+        );
+        assert!(epub_guide_entries(&env, false, false).is_err());
+        env.config.set(
+            "epub_guide",
+            ConfigVal::List(vec![ConfigVal::List(vec![
+                ConfigVal::Str("cover".into()),
+                ConfigVal::Str("cover.xhtml".into()),
+            ])]),
+        );
+        assert!(epub_guide_entries(&env, false, false).is_err());
+
+        let cover = ConfigVal::List(vec![
+            ConfigVal::Str("cover".into()),
+            ConfigVal::Str("custom-cover.xhtml".into()),
+            ConfigVal::Str("Front matter".into()),
+        ]);
+        env.config
+            .set("epub_guide", ConfigVal::List(vec![cover.clone()]));
+        assert_eq!(
+            epub_guide_entries(&env, false, true).unwrap(),
+            vec![(
+                "cover".into(),
+                "custom-cover.xhtml".into(),
+                "Front matter".into(),
+            )]
+        );
+
+        env.config.set("epub_guide", ConfigVal::List(vec![]));
+        assert_eq!(
+            epub_guide_entries(&env, true, true).unwrap(),
+            vec![
+                ("cover".into(), "epub-cover.xhtml".into(), "Cover".into()),
+                (
+                    "toc".into(),
+                    "index.xhtml".into(),
+                    "Table of Contents".into(),
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn configured_epub_pages_stage_files_and_reject_invalid_entries() {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("src");
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(src.join("extra")).unwrap();
+        std::fs::write(src.join("front.xhtml"), "<h1>Front</h1>").unwrap();
+        std::fs::write(src.join("extra/back.xhtml"), "<h1>Back</h1>").unwrap();
+        let mut config = crate::config::SphinxConfig::new_defaults();
+        config.set(
+            "html_extra_path",
+            ConfigVal::List(vec![ConfigVal::Str("extra".into())]),
+        );
+        let project = crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(config, project, &src, &out);
+
+        env.config.set("epub_pre_files", ConfigVal::Bool(false));
+        assert!(
+            configured_epub_pages(&env, &src, &out, "epub_pre_files")
+                .unwrap()
+                .is_empty()
+        );
+        env.config.set(
+            "epub_pre_files",
+            ConfigVal::List(vec![ConfigVal::List(vec![
+                ConfigVal::Str("front.xhtml".into()),
+                ConfigVal::Str("Front".into()),
+            ])]),
+        );
+        assert_eq!(
+            configured_epub_pages(&env, &src, &out, "epub_pre_files").unwrap(),
+            vec![(
+                "front.xhtml".into(),
+                "<h1>Front</h1>".into(),
+                "Front".into()
+            )]
+        );
+        assert!(stage_configured_epub_file(&env, &src, &out, "front.xhtml").is_ok());
+        env.config.set(
+            "epub_post_files",
+            ConfigVal::List(vec![ConfigVal::List(vec![
+                ConfigVal::Str("back.xhtml".into()),
+                ConfigVal::Str("Back".into()),
+            ])]),
+        );
+        assert_eq!(
+            configured_epub_pages(&env, &src, &out, "epub_post_files").unwrap(),
+            vec![("back.xhtml".into(), "<h1>Back</h1>".into(), "Back".into())]
+        );
+
+        assert_eq!(
+            safe_epub_path(r"nested\page.xhtml").unwrap(),
+            "nested/page.xhtml"
+        );
+        assert!(safe_epub_path("../outside.xhtml").is_err());
+        assert!(safe_epub_path("/absolute.xhtml").is_err());
+
+        env.config.set(
+            "epub_pre_files",
+            ConfigVal::List(vec![ConfigVal::Str("not-a-pair".into())]),
+        );
+        assert!(configured_epub_pages(&env, &src, &out, "epub_pre_files").is_err());
+        env.config.set(
+            "epub_pre_files",
+            ConfigVal::List(vec![ConfigVal::List(vec![ConfigVal::Str(
+                "missing-title".into(),
+            )])]),
+        );
+        assert!(configured_epub_pages(&env, &src, &out, "epub_pre_files").is_err());
+    }
+
+    #[test]
+    fn configured_epub_cover_validates_image_and_template_values() {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("src");
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("cover.png"), b"png").unwrap();
+        std::fs::write(src.join("cover.txt"), "not an image").unwrap();
+        let config = crate::config::SphinxConfig::new_defaults();
+        let project = crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(config, project, &src, &out);
+
+        env.config.set("epub_cover", ConfigVal::Bool(true));
+        assert!(configured_epub_cover(&env, &src, &out).is_err());
+        env.config.set("epub_cover", ConfigVal::List(vec![]));
+        assert_eq!(configured_epub_cover(&env, &src, &out).unwrap(), None);
+        env.config.set(
+            "epub_cover",
+            ConfigVal::List(vec![ConfigVal::Str("cover.png".into())]),
+        );
+        assert!(configured_epub_cover(&env, &src, &out).is_err());
+        env.config.set(
+            "epub_cover",
+            ConfigVal::List(vec![ConfigVal::Str("cover.png".into()), ConfigVal::Null]),
+        );
+        assert_eq!(
+            configured_epub_cover(&env, &src, &out).unwrap(),
+            Some(("cover.png".into(), None))
+        );
+        env.config.set(
+            "epub_cover",
+            ConfigVal::List(vec![ConfigVal::Str("cover.png".into()), ConfigVal::Int(1)]),
+        );
+        assert!(configured_epub_cover(&env, &src, &out).is_err());
+        env.config.set(
+            "epub_cover",
+            ConfigVal::List(vec![ConfigVal::Str("cover.txt".into()), ConfigVal::Null]),
+        );
+        assert!(configured_epub_cover(&env, &src, &out).is_err());
+    }
+
+    #[test]
+    fn render_epub_cover_page_supports_full_html_and_reports_template_errors() {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("full.html"),
+            "<html><body>{{ image }}</body></html>",
+        )
+        .unwrap();
+        std::fs::write(src.join("unterminated.html"), "{% block content %}body").unwrap();
+        let mut config = crate::config::SphinxConfig::new_defaults();
+        config.set("templates_path", ConfigVal::Bool(true));
+        let project = crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(config, project, &src, dir.path());
+
+        let (_, full_html, _) =
+            render_epub_cover_page(&env, &src, "cover.png", "full.html", "").unwrap();
+        assert!(full_html.starts_with("<html>"));
+        assert!(render_epub_cover_page(&env, &src, "cover.png", "unterminated.html", "").is_err());
+        assert!(render_epub_cover_page(&env, &src, "cover.png", "missing.html", "").is_err());
     }
 }

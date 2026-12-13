@@ -2895,6 +2895,7 @@ mod tests {
         let source = workspace.path().join("lib.rs");
         std::fs::write(&source, "pub fn answer() {}\n").unwrap();
         let mut config = fake_server_config(workspace.path(), "environment-check");
+        config.request_timeout = Duration::from_secs(30);
         config
             .command
             .push(workspace.path().to_string_lossy().into_owned());
@@ -3195,7 +3196,8 @@ mod tests {
         timeout_config.request_timeout = Duration::from_millis(200);
         let timeout_provider = LspSnapshotProvider::new(timeout_config);
         let err = timeout_provider.analyze(&request).unwrap_err();
-        assert!(err.to_string().contains("fileProgress") || err.to_string().contains("timed out"));
+        let error_message = err.to_string();
+        assert!(error_message.contains("fileProgress") | error_message.contains("timed out"));
 
         // Verify DocumentReadinessProtocol branch selection & notification parsing.
         let immediate = DocumentReadinessProtocol::from_initialize(
@@ -3207,13 +3209,13 @@ mod tests {
             SourceLanguage::Lean,
             &json!({"serverInfo": {"name": "Lean 4"}}),
         );
-        assert!(matches!(
+        assert_eq!(
             lean_proto,
             DocumentReadinessProtocol::NotificationProgress {
                 method: "$/lean/fileProgress",
-                ..
+                initial_probe: Duration::from_millis(150),
             }
-        ));
+        );
         let other_uri_msg = RpcMessage {
             id: None,
             method: Some("$/lean/fileProgress".into()),
@@ -3675,10 +3677,14 @@ mod tests {
             request.network_policy,
             ai_sandbox::NetworkSandboxPolicy::NoAccess
         );
-        assert!(matches!(
-            request.file_system_policy,
-            ai_sandbox::FileSystemSandboxPolicy::ReadOnlyWithRoots { .. }
-        ));
+        assert_eq!(
+            std::mem::discriminant(&request.file_system_policy),
+            std::mem::discriminant(
+                &ai_sandbox::FileSystemSandboxPolicy::ReadOnlyWithRoots {
+                    read_only_roots: Vec::new(),
+                }
+            )
+        );
         assert!(
             !request
                 .command
@@ -4065,13 +4071,13 @@ mod tests {
         let lean_init = json!({"serverInfo": {"name": "Lean 4 Language Server"}});
         let rust_init = json!({"serverInfo": {"name": "rust-analyzer"}});
         let lean_proto = DocumentReadinessProtocol::from_initialize(SourceLanguage::Lean, &lean_init);
-        assert!(matches!(
+        assert_eq!(
             lean_proto,
             DocumentReadinessProtocol::NotificationProgress {
                 method: "$/lean/fileProgress",
-                ..
+                initial_probe: Duration::from_millis(150),
             }
-        ));
+        );
         let imm_proto = DocumentReadinessProtocol::from_initialize(SourceLanguage::Rust, &lean_init);
         assert_eq!(imm_proto, DocumentReadinessProtocol::Immediate);
         assert_eq!(

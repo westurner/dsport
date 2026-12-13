@@ -365,9 +365,8 @@ fn epub_cover_template_creates_a_cover_page_at_the_front_of_the_spine() {
     let src = TempDir::new().unwrap();
     let out = TempDir::new().unwrap();
     let doctrees = TempDir::new().unwrap();
-    std::fs::create_dir_all(src.path().join("static")).unwrap();
     std::fs::create_dir_all(src.path().join("templates")).unwrap();
-    std::fs::write(src.path().join("static/cover.png"), b"cover image").unwrap();
+    std::fs::write(src.path().join("cover.png"), b"cover image").unwrap();
     std::fs::write(
         src.path().join("templates/cover.html"),
         "<div class=\"cover\"><h1>{{ title }}</h1><img src=\"{{ image }}\" alt=\"Cover\" /></div>",
@@ -378,17 +377,13 @@ fn epub_cover_template_creates_a_cover_page_at_the_front_of_the_spine() {
     let mut config = SphinxConfig::new_defaults();
     config.set("project", ConfigVal::Str("Cover Book".into()));
     config.set(
-        "html_static_path",
-        ConfigVal::List(vec![ConfigVal::Str("static".into())]),
-    );
-    config.set(
         "templates_path",
         ConfigVal::List(vec![ConfigVal::Str("templates".into())]),
     );
     config.set(
         "epub_cover",
         ConfigVal::List(vec![
-            ConfigVal::Str("_static/cover.png".into()),
+            ConfigVal::Str("cover.png".into()),
             ConfigVal::Str("cover.html".into()),
         ]),
     );
@@ -408,10 +403,7 @@ fn epub_cover_template_creates_a_cover_page_at_the_front_of_the_spine() {
         .map(|(_, _, bytes)| String::from_utf8(bytes.clone()).unwrap())
         .expect("cover page should be packaged");
     assert!(cover_page.contains("<h1>Cover Book</h1>"), "{cover_page}");
-    assert!(
-        cover_page.contains("src=\"_static/cover.png\""),
-        "{cover_page}"
-    );
+    assert!(cover_page.contains("src=\"cover.png\""), "{cover_page}");
 
     let opf = entries
         .iter()

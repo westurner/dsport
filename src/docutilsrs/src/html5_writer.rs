@@ -1823,6 +1823,59 @@ mod tests {
     }
 
     #[test]
+    fn inline_variants_render_literal_plain_and_command_markup() {
+        let mut tree = Doctree::new_document("inline.rst");
+
+        let literal = tree.append(
+            tree.root(),
+            NodeKind::Inline {
+                classes: "docutils literal".into(),
+            },
+        );
+        tree.append(literal, NodeKind::Text("literal".into()));
+
+        let plain = tree.append(
+            tree.root(),
+            NodeKind::Inline {
+                classes: String::new(),
+            },
+        );
+        tree.append(plain, NodeKind::Text("plain".into()));
+
+        let command = tree.append(
+            tree.root(),
+            NodeKind::Inline {
+                classes: "command".into(),
+            },
+        );
+        tree.append(command, NodeKind::Text("command".into()));
+
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+        assert!(rendered.contains(
+            "<code class=\"docutils literal\"><span class=\"pre\">literal</span></code>"
+        ));
+        assert!(rendered.contains("<span>plain</span>"));
+        assert!(rendered.contains("<strong class=\"command\">command</strong>"));
+    }
+
+    #[test]
+    fn unknown_fixed_admonition_kind_uses_its_name_as_title() {
+        let mut tree = Doctree::new_document("admonition.rst");
+        tree.append(tree.root(), NodeKind::Admonition { kind: "custom" });
+
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+        assert!(rendered.contains("<p class=\"admonition-title\">custom</p>"));
+    }
+
+    #[test]
     fn object_description_renders_a_sphinx_permalink_to_escaped_id() {
         let mut tree = Doctree::new_document("api.rst");
         tree.append(

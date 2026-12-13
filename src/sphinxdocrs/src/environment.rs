@@ -13748,6 +13748,15 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             .collect()
     }
 
+    fn inline_classes(tree: &Doctree) -> Vec<&str> {
+        (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Inline { classes } => Some(classes.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn module_directive_preserves_explicit_section_anchor() {
         let env = make_env();
@@ -13963,12 +13972,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         env.read_one_with_source("index", ".. automodule:: demo\n")
             .unwrap();
         let tree = env.get_doctree("index").unwrap();
-        assert!((0..tree.nodes_len()).any(|id| {
-            matches!(
-                &tree.node(id).kind,
-                NodeKind::Inline { classes } if classes == "k"
-            )
-        }));
+        assert!(inline_classes(&tree).contains(&"k"));
     }
 
     #[test]
@@ -14271,12 +14275,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         )
         .unwrap();
         let tree = env.get_doctree("index").unwrap();
-        assert!((0..tree.nodes_len()).any(|id| {
-            matches!(
-                &tree.node(id).kind,
-                NodeKind::Inline { classes } if classes == "k"
-            )
-        }));
+        assert!(inline_classes(&tree).contains(&"k"));
     }
 
     #[test]
@@ -14299,11 +14298,14 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             let source = format!(".. code-block:: {language}\n\n   {code}\n");
             env.read_one_with_source(language, &source).unwrap();
             let tree = env.get_doctree(language).unwrap();
-            assert!(
-                (0..tree.nodes_len()).any(|id| matches!(
-                    &tree.node(id).kind,
-                    NodeKind::Inline { classes } if !classes.is_empty()
-                )),
+            let max_class_length = inline_classes(&tree)
+                .iter()
+                .map(|classes| classes.len())
+                .max()
+                .unwrap_or_default();
+            assert_ne!(
+                max_class_length,
+                0,
                 "no token classes produced for {language}"
             );
         }

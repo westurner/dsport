@@ -3598,11 +3598,7 @@ impl BuildEnvironment {
         if !changed {
             return Ok(None);
         }
-        let mut text = output.join("\n");
-        if source.ends_with('\n') && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        Ok(Some(text))
+        Ok(Some(output.join("\n")))
     }
 
     fn expand_sphinxgrep_directives(
@@ -17507,10 +17503,84 @@ See :!ref:`disabled`, :!py:func:`disabled_py`, :!rst:dir:`disabled_rst`, and `dl
         );
         let sg_doc = ".. sg:: find_this_token\n   :tool: grep\n   :format: table\n   :no-sandbox:\n   :exclude-build:\n   :include-downloads:\n   :exclude-drafts:\n   :include-static:\n   :args: -n\n   :limit: 5\n";
         env.read_one_with_source("sg", sg_doc).unwrap();
+        assert!(
+            env.expand_sphinxgrep_directives("sg", "Plain source.\n")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            env.expand_sphinxgrep_directives("sg", "  .. sphinxgrep:: find_this_token")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            env.expand_sphinxgrep_directives(
+                "sg",
+                "A sphinxgrep:: token in ordinary prose.",
+            )
+            .unwrap()
+            .is_none()
+        );
+        let toggles = "\
+.. sg:: find_this_token
+   :tool: grep
+   :conf: conf.py
+   :path: demo.rst
+   :doctrees: dt
+   :language: en
+   :search-index:
+   :index:
+   :include-build:
+   :exclude-build:
+   :include-downloads:
+   :exclude-downloads:
+   :include-drafts:
+   :exclude-drafts:
+   :include-static:
+   :exclude-static:
+   :format: text
+   :table:
+   :limit: invalid
+   :unknown: ignored
+
+   +---+
+   | result |
+   * - result
+
+Outside the directive.";
+        let expanded = env
+            .expand_sphinxgrep_directives("sg", toggles)
+            .unwrap()
+            .unwrap();
+        assert!(expanded.contains("find_this_token"), "{expanded}");
+        assert!(expanded.contains("Outside the directive."), "{expanded}");
+
+        let absolute_path = src.join("demo.rst");
+        let default_tool_source = format!(
+            ".. sg:: find_this_token\n   :tool:\n   :path: {}\n",
+            absolute_path.display()
+        );
+        let default_tool_output = env
+            .expand_sphinxgrep_directives("sg", &default_tool_source)
+            .unwrap()
+            .unwrap();
+        assert!(default_tool_output.contains("find_this_token"));
+
+        let no_matches = env
+            .expand_sphinxgrep_directives(
+                "sg",
+                ".. sg:: definitely_absent_coverage_token\n   :tool: grep\n",
+            )
+            .unwrap()
+            .unwrap();
+        assert!(no_matches.contains("(no matches)"), "{no_matches}");
+        assert!(no_matches.ends_with('\n'));
+
         for invalid in [
             ".. sphinxgrep:: query\n   :format: unknown\n",
             ".. sphinxgrep:: query\n   :sandbox: unknown\n",
             ".. sphinxgrep:: query\n   :tool: unknown\n",
+            ".. sphinxgrep:: [\n   :tool: grep\n",
         ] {
             assert!(env.expand_sphinxgrep_directives("sg", invalid).is_err());
         }

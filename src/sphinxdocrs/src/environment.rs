@@ -16090,13 +16090,15 @@ chapters:
             (shortened, "Widget"),
             (unchanged, "missing"),
         ] {
-            assert!(
-                matches!(&tree.node(id).kind, NodeKind::Inline { classes } if classes == "xref doc")
-            );
-            assert!(matches!(
-                &tree.node(tree.node(id).children[0]).kind,
-                NodeKind::Text(text) if text == expected_text
-            ));
+            match &tree.node(id).kind {
+                NodeKind::Inline { classes } => assert_eq!(classes, "xref doc"),
+                _ => panic!("expected an unresolved document reference placeholder"),
+            }
+            let title_id = tree.node(id).children[0];
+            match &tree.node(title_id).kind {
+                NodeKind::Text(text) => assert_eq!(text, expected_text),
+                _ => panic!("expected document reference title text"),
+            }
         }
     }
 

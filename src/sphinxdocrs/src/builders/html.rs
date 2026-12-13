@@ -3895,6 +3895,40 @@ mod tests {
     }
 
     #[test]
+    fn viewcode_page_skips_tags_beyond_highlighted_source() {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("src");
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&src).unwrap();
+        let config = SphinxConfig::new_defaults();
+        let project =
+            crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(config, project, &src, &out);
+        let module = ViewCodeModule {
+            source: "def present():\n    pass\n".into(),
+            lexer: "python",
+            tags: HashMap::from([("outside".into(), ("def".into(), 100, 101))]),
+            used: HashMap::from([
+                ("outside".into(), ("index".into(), "outside".into())),
+                ("untagged".into(), ("index".into(), "untagged".into())),
+            ]),
+        };
+
+        let page = builder().render_viewcode_page(
+            "_modules/demo",
+            "demo",
+            &module,
+            "python",
+            &env,
+            None,
+            &PageMeta::default(),
+        );
+
+        assert!(page.contains("Source code for demo"));
+        assert!(page.contains("present"));
+    }
+
+    #[test]
     fn view_source_page_resolves_workspace_and_source_paths() {
         let dir = TempDir::new().unwrap();
         let workspace = dir.path();

@@ -201,7 +201,9 @@ fn html5_image_linking_handles_figure_and_reference_contexts() {
     assert!(html.contains(
         "<img alt=\"Plain\" class=\"no-scaled-link\" src=\"plain.png\" style=\"width: 100%;\" />"
     ));
-    assert!(    html.contains("<img alt=\"thumbnail.png\" class=\"thumbnail\" src=\"thumbnail.png\" />"));
+    assert!(
+        html.contains("<img alt=\"thumbnail.png\" class=\"thumbnail\" src=\"thumbnail.png\" />")
+    );
     assert!(html.contains(
         "<a class=\"reference internal image-reference\" href=\"height.png\"><img alt=\"height.png\" src=\"height.png\" style=\"height: 2em;\" />"
     ));
@@ -281,6 +283,38 @@ fn html_lists_use_sphinx_block_spacing_by_default() {
     assert!(html.contains(
         "<ol class=\"simple\">\n<li><p>numbered one</p></li>\n<li><p>numbered two</p></li>\n</ol>\n"
     ));
+}
+
+#[test]
+fn html5_compact_list_options_disable_list_and_field_list_classes() {
+    let list_tree = docutilsrs::parse_rst("* first item\n* second item\n");
+    let list_html = html5(
+        &list_tree,
+        &Html5Options {
+            no_compact_lists: Some(String::new()),
+            ..Html5Options::default()
+        },
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(
+        list_html.contains("<ul>\n<li><p>first item</p></li>"),
+        "{list_html}"
+    );
+    assert!(!list_html.contains("<ul class=\"simple\">"), "{list_html}");
+
+    let field_tree = docutilsrs::parse_rst(":name: value\n");
+    let field_html = html5(
+        &field_tree,
+        &Html5Options {
+            no_compact_field_lists: Some(String::new()),
+            ..Html5Options::default()
+        },
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(
+        field_html.contains("<dl class=\"field-list\">"),
+        "{field_html}"
+    );
 }
 
 #[test]

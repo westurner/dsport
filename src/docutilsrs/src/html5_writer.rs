@@ -1612,6 +1612,44 @@ mod tests {
     }
 
     #[test]
+    fn signature_writer_skips_overlapping_and_out_of_bounds_references() {
+        let references = [
+            SignatureReference {
+                start: 0,
+                end: 1,
+                uri: "#valid".into(),
+                classes: "reference".into(),
+            },
+            SignatureReference {
+                start: 0,
+                end: 1,
+                uri: "#overlap".into(),
+                classes: "reference".into(),
+            },
+            SignatureReference {
+                start: 1,
+                end: 4,
+                uri: "#outside".into(),
+                classes: "reference".into(),
+            },
+            SignatureReference {
+                start: 2,
+                end: 2,
+                uri: "#empty".into(),
+                classes: "reference".into(),
+            },
+        ];
+        let mut output = String::new();
+
+        write_signature_text(&mut output, "abc", &references);
+
+        assert_eq!(
+            output,
+            "<a class=\"reference\" href=\"#valid\">a</a>bc"
+        );
+    }
+
+    #[test]
     fn object_description_renders_a_sphinx_permalink_to_escaped_id() {
         let mut tree = Doctree::new_document("api.rst");
         tree.append(

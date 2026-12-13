@@ -16872,26 +16872,30 @@ chapters:
 
         env.resolve_xref_nodes(&mut tree, "index");
 
-        assert!(
-            matches!(
-                &tree.node(builtin).kind,
-                NodeKind::Reference { refuri, classes, .. }
-                    if refuri == "https://docs.python.org/3/builtins/stdtypes.html#str"
-                        && classes == "reference external"
+        match &tree.node(builtin).kind {
+            NodeKind::Reference { refuri, classes, .. } => assert_eq!(
+                (refuri.as_str(), classes.as_str()),
+                (
+                    "https://docs.python.org/3/builtins/stdtypes.html#str",
+                    "reference external"
+                ),
+                "builtins.str resolved as {:?}",
+                tree.node(builtin).kind
             ),
-            "builtins.str resolved as {:?}",
-            tree.node(builtin).kind
-        );
-        assert!(
-            matches!(
-                &tree.node(path).kind,
-                NodeKind::Reference { refuri, classes, .. }
-                    if refuri == "https://docs.python.org/3/library/sys.html#sys.path"
-                        && classes == "reference external"
+            _ => panic!("builtins.str resolved as {:?}", tree.node(builtin).kind),
+        }
+        match &tree.node(path).kind {
+            NodeKind::Reference { refuri, classes, .. } => assert_eq!(
+                (refuri.as_str(), classes.as_str()),
+                (
+                    "https://docs.python.org/3/library/sys.html#sys.path",
+                    "reference external"
+                ),
+                "sys.path resolved as {:?}",
+                tree.node(path).kind
             ),
-            "sys.path resolved as {:?}",
-            tree.node(path).kind
-        );
+            _ => panic!("sys.path resolved as {:?}", tree.node(path).kind),
+        }
         let signature_references = match &tree.node(signature).kind {
             NodeKind::ObjectDescription {
                 signature_references,

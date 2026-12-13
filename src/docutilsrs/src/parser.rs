@@ -4641,16 +4641,16 @@ mod rich_paragraph_tests {
         );
         let paragraph = tree.node(root).children[0];
         assert!(matches!(tree.node(paragraph).kind, NodeKind::Paragraph));
-        assert_eq!(
-            tree.node(tree.node(paragraph).children[0]).kind,
-            NodeKind::Text("before ".into())
-        );
+        let NodeKind::Text(before) = &tree.node(tree.node(paragraph).children[0]).kind else {
+            panic!("paragraph text should be emitted as a text node");
+        };
+        assert_eq!(before, "before ");
         let emphasis = tree.node(paragraph).children[1];
         assert!(matches!(tree.node(emphasis).kind, NodeKind::Emphasis));
-        assert_eq!(
-            tree.node(tree.node(emphasis).children[0]).kind,
-            NodeKind::Text("inside".into())
-        );
+        let NodeKind::Text(inside) = &tree.node(tree.node(emphasis).children[0]).kind else {
+            panic!("emphasis text should be emitted as a text node");
+        };
+        assert_eq!(inside, "inside");
     }
 
     #[test]
@@ -4691,7 +4691,10 @@ mod rich_paragraph_tests {
             assert!(matches!(tree.node(node).kind, NodeKind::Emphasis));
             node = tree.node(node).children[0];
         }
-        assert_eq!(tree.node(node).kind, NodeKind::Text("deep".into()));
+        let NodeKind::Text(text) = &tree.node(node).kind else {
+            panic!("deep inline tree should end in a text node");
+        };
+        assert_eq!(text, "deep");
     }
 
     #[test]

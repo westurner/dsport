@@ -1876,6 +1876,65 @@ mod tests {
     }
 
     #[test]
+    fn wrapper_options_cover_empty_and_populated_attributes() {
+        let mut tree = Doctree::new_document("wrappers.rst");
+
+        let abbreviation = tree.append(
+            tree.root(),
+            NodeKind::Abbreviation {
+                explanation: String::new(),
+            },
+        );
+        tree.append(abbreviation, NodeKind::Text("abbr".into()));
+
+        let explained_abbreviation = tree.append(
+            tree.root(),
+            NodeKind::Abbreviation {
+                explanation: "explanation".into(),
+            },
+        );
+        tree.append(explained_abbreviation, NodeKind::Text("explained".into()));
+
+        let epigraph = tree.append(
+            tree.root(),
+            NodeKind::Epigraph {
+                classes: String::new(),
+            },
+        );
+        tree.append(epigraph, NodeKind::Text("quote".into()));
+
+        let styled_epigraph = tree.append(
+            tree.root(),
+            NodeKind::Epigraph {
+                classes: "featured".into(),
+            },
+        );
+        tree.append(styled_epigraph, NodeKind::Text("styled quote".into()));
+
+        tree.append(
+            tree.root(),
+            NodeKind::GenericAdmonition {
+                title: "Details".into(),
+                classes: String::new(),
+            },
+        );
+
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+        assert!(rendered.contains("<abbr>abbr</abbr>"));
+        assert!(rendered.contains("<abbr title=\"explanation\">explained</abbr>"));
+        assert!(rendered.contains("<blockquote class=\"epigraph\">\n<div>quote"));
+        assert!(rendered.contains("<blockquote class=\"epigraph featured\">\n<div>styled quote"));
+        assert!(
+            rendered
+                .contains("<div class=\"admonition\">\n<p class=\"admonition-title\">Details</p>")
+        );
+    }
+
+    #[test]
     fn object_description_renders_a_sphinx_permalink_to_escaped_id() {
         let mut tree = Doctree::new_document("api.rst");
         tree.append(

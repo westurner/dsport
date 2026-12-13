@@ -10,6 +10,7 @@ use sphinxdocrs::environment::{
     BuildEnvironment, CONFIG_CHANGED, CONFIG_EXTENSIONS_CHANGED, CONFIG_NEW, CONFIG_OK,
     CONFIG_UNSET, EnvProject, default_settings,
 };
+use sphinxdocrs::source_docs::model::{AnalysisSnapshot, SourceLanguage};
 use tempfile::TempDir;
 
 fn make_env() -> BuildEnvironment {
@@ -172,6 +173,60 @@ fn dynamic_domains_resolve_index_and_persist_only_passive_json_state() {
         fresh.custom_domains["fixture"].snapshot_json()["cleared"],
         serde_json::json!(["index"])
     );
+}
+
+#[test]
+fn source_snapshot_records_optional_metadata_only_when_present() {
+    let mut env = make_env();
+    let mut rust_snapshot = AnalysisSnapshot::new(
+        SourceLanguage::Rust,
+        "test-backend",
+        "1",
+        "/tmp/src",
+        "rust-hash",
+        Vec::new(),
+        Vec::new(),
+    );
+    rust_snapshot.request_identity = "request-identity".into();
+    rust_snapshot.provider_identity = "provider-identity".into();
+    rust_snapshot.toolchain = Some("rustc test".into());
+    env.note_source_snapshot("rust-api", rust_snapshot).unwrap();
+
+    let rust_metadata = &env.domaindata["rust"];
+    assert_eq!(rust_metadata["request_identity"], "request-identity");
+    assert_eq!(rust_metadata["provider_identity"], "provider-identity");
+    assert_eq!(rust_metadata["toolchain"], "rustc test");
+
+    let lean_snapshot = AnalysisSnapshot::new(
+        SourceLanguage::Lean,
+        "test-backend",
+        "1",
+        "/tmp/src",
+        "lean-hash",
+        Vec::new(),
+        Vec::new(),
+    );
+    env.note_source_snapshot("lean-api", lean_snapshot).unwrap();
+
+    let lean_metadata = &env.domaindata["lean"];
+    assert!(!lean_metadata.contains_key("request_identity"));
+    assert!(!lean_metadata.contains_key("provider_identity"));
+    assert!(!lean_metadata.contains_key("toolchain"));
+
+    let mut invalid_snapshot = AnalysisSnapshot::new(
+        SourceLanguage::Rust,
+        "test-backend",
+        "1",
+        "/tmp/src",
+        "invalid-hash",
+        Vec::new(),
+        Vec::new(),
+    );
+    invalid_snapshot.source_root.clear();
+    let error = env
+        .note_source_snapshot("invalid-api", invalid_snapshot)
+        .unwrap_err();
+    assert!(error.to_string().contains("empty source root"));
 }
 
 // ── default settings ──────────────────────────────────────────────────────────

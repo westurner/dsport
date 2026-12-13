@@ -15731,21 +15731,14 @@ chapters:
 
         assert!(env.std_domain.anonlabels.contains_key("label"));
         assert!(env.std_domain.terms.contains_key("widget"));
-        assert!(
-            env.domain_objects()
-                .iter()
-                .any(|(domain, entry)| domain == "rst" && entry.name == "toctree")
-        );
-        assert!(
-            env.domain_objects()
-                .iter()
-                .any(|(domain, entry)| domain == "py" && entry.name == "pkg.mod.greet")
-        );
-        assert!(
-            env.domain_objects()
-                .iter()
-                .any(|(domain, entry)| domain == "js" && entry.name == "widgets.render")
-        );
+        let domain_objects = env.domain_objects();
+        let object_names = domain_objects
+            .iter()
+            .map(|(domain, entry)| (domain.as_str(), entry.name.as_str()))
+            .collect::<Vec<_>>();
+        assert!(object_names.contains(&("rst", "toctree")));
+        assert!(object_names.contains(&("py", "pkg.mod.greet")));
+        assert!(object_names.contains(&("js", "widgets.render")));
         assert!(!env.indexentries.get("index").unwrap().is_empty());
         assert_eq!(env.pending_xrefs.get("index").unwrap().len(), 1);
     }

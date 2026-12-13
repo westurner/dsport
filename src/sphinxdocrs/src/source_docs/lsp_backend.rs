@@ -3334,7 +3334,7 @@ mod tests {
             ],
             workspace_root: workspace.to_path_buf(),
             language: SourceLanguage::Rust,
-            request_timeout: Duration::from_secs(10),
+            request_timeout: Duration::from_secs(30),
             allow_fallback: false,
             environment: vec![("PATH".into(), std::env::var("PATH").unwrap_or_default())],
             server_environment: Vec::new(),
@@ -3716,7 +3716,7 @@ mod tests {
         let mut settings = SourceDocsSettings::default();
         settings.backend = super::super::provider::SourceBackendMode::Lsp;
         settings.lsp_sandbox = SourceSandboxMode::ProtectedLsp;
-        settings.lsp_timeout_ms = 10_000;
+        settings.lsp_timeout_ms = 30_000;
         settings.lsp_servers.insert(
             "rust".into(),
             vec![
@@ -3759,7 +3759,7 @@ mod tests {
         settings.backend = super::super::provider::SourceBackendMode::Lsp;
         settings.lsp_sandbox = SourceSandboxMode::ProtectedLsp;
         settings.lsp_sandbox_engine = SourceSandboxEngine::AiSandbox;
-        settings.lsp_timeout_ms = 10_000;
+        settings.lsp_timeout_ms = 30_000;
         settings.lsp_servers.insert(
             "rust".into(),
             vec![

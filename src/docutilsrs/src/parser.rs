@@ -4641,12 +4641,16 @@ mod rich_paragraph_tests {
         );
         let paragraph = tree.node(root).children[0];
         assert!(matches!(tree.node(paragraph).kind, NodeKind::Paragraph));
-        assert!(matches!(tree.node(tree.node(paragraph).children[0]).kind,
-            NodeKind::Text(ref text) if text == "before "));
+        assert_eq!(
+            tree.node(tree.node(paragraph).children[0]).kind,
+            NodeKind::Text("before ".into())
+        );
         let emphasis = tree.node(paragraph).children[1];
         assert!(matches!(tree.node(emphasis).kind, NodeKind::Emphasis));
-        assert!(matches!(tree.node(tree.node(emphasis).children[0]).kind,
-            NodeKind::Text(ref text) if text == "inside"));
+        assert_eq!(
+            tree.node(tree.node(emphasis).children[0]).kind,
+            NodeKind::Text("inside".into())
+        );
     }
 
     #[test]
@@ -4687,7 +4691,7 @@ mod rich_paragraph_tests {
             assert!(matches!(tree.node(node).kind, NodeKind::Emphasis));
             node = tree.node(node).children[0];
         }
-        assert!(matches!(tree.node(node).kind, NodeKind::Text(ref text) if text == "deep"));
+        assert_eq!(tree.node(node).kind, NodeKind::Text("deep".into()));
     }
 
     #[test]

@@ -15966,14 +15966,14 @@ chapters:
     #[test]
     fn python_docfields_group_parameters_and_normalize_returns() {
         let env = make_env();
-        let source = ".. py:module:: pkg\n\n.. py:class:: Widget\n\n   :param first: First description.\n   :param second: Second description.\n   :return: Result description.\n";
+        let source = ".. py:module:: pkg\n\n.. py:class:: Widget\n\n   :param first: First description.\n   :param second: Second description.\n   :return: Result description.\n   :type result: Widget\n";
         let tree = env.parse_source("api", source).unwrap();
         let field_list = (0..tree.nodes_len())
             .find(|&id| matches!(tree.node(id).kind, NodeKind::FieldList))
             .expect("Python docfield list should remain in the doctree");
         let fields = &tree.node(field_list).children;
 
-        assert_eq!(fields.len(), 2);
+        assert_eq!(fields.len(), 3);
         let parameter_name = tree.node(fields[0]).children[0];
         assert!(matches!(
             tree.node(parameter_name).kind,
@@ -16007,6 +16007,52 @@ chapters:
             tree.node(return_text).kind,
             NodeKind::Text("Returns:".into())
         );
+
+        let type_field = fields[2];
+        let type_field_name = tree.node(type_field).children[0];
+        assert_eq!(
+            tree.node(tree.node(type_field_name).children[0]).kind,
+            NodeKind::Text("type result".into())
+        );
+        let type_field_body = tree.node(type_field).children[1];
+        let type_paragraph = tree.node(type_field_body).children[0];
+        let type_reference = tree.node(type_paragraph).children[0];
+        assert_eq!(
+            tree.node(type_reference).kind,
+            NodeKind::PendingXref {
+                reftype: "class".into(),
+                reftarget: "Widget".into(),
+                refdoc: String::new(),
+                refdomain: "py".into(),
+                refprogram: None,
+                refexplicit: false,
+                warn_missing: true,
+            }
+        );
+    }
+
+    #[test]
+    fn python_docfields_preserve_type_field_without_body() {
+        let mut tree = Doctree::new_document("api");
+        let object = tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "py class".into(),
+                ids: String::new(),
+                no_contents_entry: false,
+                sig_text: "Widget".into(),
+                signature_references: Vec::new(),
+                source_link: None,
+            },
+        );
+        let field_list = tree.append(object, NodeKind::FieldList);
+        let field = tree.append(field_list, NodeKind::Field);
+        let field_name = tree.append(field, NodeKind::FieldName);
+        tree.append(field_name, NodeKind::Text("type result".into()));
+
+        apply_python_docfield_transform(&mut tree);
+
+        assert_eq!(tree.node(field).children, vec![field_name]);
     }
 
     #[test]

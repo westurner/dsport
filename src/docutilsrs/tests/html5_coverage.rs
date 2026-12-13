@@ -71,6 +71,150 @@ fn figure_images_link_to_the_image_resource() {
 }
 
 #[test]
+fn html5_image_linking_handles_figure_and_reference_contexts() {
+    use docutilsrs::{Doctree, NodeKind};
+
+    let mut tree = Doctree::new_document("images.rst");
+
+    let figure = tree.append(
+        tree.root(),
+        NodeKind::Figure {
+            ids: "figure".into(),
+            classes: String::new(),
+        },
+    );
+    tree.append(
+        figure,
+        NodeKind::Image {
+            uri: "figure.png".into(),
+            alt: None,
+            width: Some("400".into()),
+            height: Some("200".into()),
+            classes: String::new(),
+        },
+    );
+
+    let no_link_figure = tree.append(
+        tree.root(),
+        NodeKind::Figure {
+            ids: "no-link".into(),
+            classes: String::new(),
+        },
+    );
+    tree.append(
+        no_link_figure,
+        NodeKind::Image {
+            uri: "plain.png".into(),
+            alt: Some("Plain".into()),
+            width: Some("100%".into()),
+            height: None,
+            classes: "no-scaled-link".into(),
+        },
+    );
+
+    let referenced_figure = tree.append(
+        tree.root(),
+        NodeKind::Figure {
+            ids: "referenced".into(),
+            classes: String::new(),
+        },
+    );
+    let figure_reference = tree.append(
+        referenced_figure,
+        NodeKind::Reference {
+            name: String::new(),
+            refuri: "target.html".into(),
+            anonymous: false,
+            classes: "reference internal".into(),
+        },
+    );
+    tree.append(
+        figure_reference,
+        NodeKind::Image {
+            uri: "thumbnail.png".into(),
+            alt: None,
+            width: None,
+            height: None,
+            classes: "thumbnail".into(),
+        },
+    );
+
+    tree.append(
+        tree.root(),
+        NodeKind::Image {
+            uri: "height.png".into(),
+            alt: None,
+            width: None,
+            height: Some("2em".into()),
+            classes: String::new(),
+        },
+    );
+    tree.append(
+        tree.root(),
+        NodeKind::Image {
+            uri: "unscaled.png".into(),
+            alt: None,
+            width: None,
+            height: None,
+            classes: String::new(),
+        },
+    );
+    tree.append(
+        tree.root(),
+        NodeKind::Image {
+            uri: "no-scale.png".into(),
+            alt: None,
+            width: Some("75".into()),
+            height: None,
+            classes: "no-scaled-link".into(),
+        },
+    );
+
+    let external_reference = tree.append(
+        tree.root(),
+        NodeKind::Reference {
+            name: String::new(),
+            refuri: "external.html".into(),
+            anonymous: false,
+            classes: "reference external".into(),
+        },
+    );
+    tree.append(
+        external_reference,
+        NodeKind::Image {
+            uri: "external.png".into(),
+            alt: None,
+            width: Some("50".into()),
+            height: None,
+            classes: String::new(),
+        },
+    );
+
+    let html = html5(
+        &tree,
+        &Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(html.contains(
+        "<a class=\"reference internal image-reference\" href=\"figure.png\"><img alt=\"figure.png\" src=\"figure.png\" style=\"width: 400px; height: 200px;\" />"
+    ));
+    assert!(html.contains(
+        "<img alt=\"Plain\" class=\"no-scaled-link\" src=\"plain.png\" style=\"width: 100%;\" />"
+    ));
+    assert!(    html.contains("<img alt=\"thumbnail.png\" class=\"thumbnail\" src=\"thumbnail.png\" />"));
+    assert!(html.contains(
+        "<a class=\"reference internal image-reference\" href=\"height.png\"><img alt=\"height.png\" src=\"height.png\" style=\"height: 2em;\" />"
+    ));
+    assert!(html.contains("<img alt=\"unscaled.png\" src=\"unscaled.png\" />"));
+    assert!(html.contains(
+        "<img alt=\"no-scale.png\" class=\"no-scaled-link\" src=\"no-scale.png\" style=\"width: 75px;\" />"
+    ));
+    assert!(html.contains(
+        "<a class=\"reference external\" href=\"external.html\"><img alt=\"external.png\" src=\"external.png\" style=\"width: 50px;\" />\n</a>"
+    ));
+}
+
+#[test]
 fn command_role_uses_sphinx_html_markup() {
     let tree = docutilsrs::parse_rst("Run :command:`sphinx-build`.\n");
     let html = html5(

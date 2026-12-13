@@ -13221,11 +13221,12 @@ mod tests {
 
         let error = env.note_source_snapshot("api", snapshot).unwrap_err();
 
-        assert!(matches!(
-            error,
-            AnalysisError::InvalidRequest(message)
-                if message == "source analysis snapshot has an empty source root"
-        ));
+        match error {
+            AnalysisError::InvalidRequest(message) => {
+                assert_eq!(message, "source analysis snapshot has an empty source root")
+            }
+            other => panic!("unexpected analysis error: {other:?}"),
+        }
         assert!(env.source_snapshots.is_empty());
     }
 
@@ -13237,11 +13238,13 @@ mod tests {
 
         let error = env.note_source_snapshot("api", snapshot).unwrap_err();
 
-        assert!(matches!(
-            error,
-            AnalysisError::InvalidRequest(message)
-                if message == "Python snapshots are not registered by the Rust/Lean source domains"
-        ));
+        match error {
+            AnalysisError::InvalidRequest(message) => assert_eq!(
+                message,
+                "Python snapshots are not registered by the Rust/Lean source domains"
+            ),
+            other => panic!("unexpected analysis error: {other:?}"),
+        }
         assert!(env.source_snapshots.is_empty());
     }
 

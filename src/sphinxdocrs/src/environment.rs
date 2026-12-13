@@ -14612,9 +14612,8 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
 
     fn write_stored_doctree(env: &BuildEnvironment, docname: &str) {
         let path = env.doctree_path(docname).unwrap();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
+        let parent = path.parent().expect("doctree path has a parent");
+        std::fs::create_dir_all(parent).unwrap();
         std::fs::write(path, b"persisted doctree").unwrap();
     }
 

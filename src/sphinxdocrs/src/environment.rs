@@ -15899,25 +15899,28 @@ chapters:
             ],
         );
         let resolutions = env.resolve_references("index");
-        assert!(matches!(
-            &resolutions[0],
-            crate::domains::XrefResolution::Resolved { target, .. }
-                if target.title == "Custom title"
-        ));
-        assert!(matches!(
-            &resolutions[1],
-            crate::domains::XrefResolution::Resolved { target, .. }
-                if target.title == "target"
-        ));
+        match &resolutions[0] {
+            crate::domains::XrefResolution::Resolved { target, .. } => {
+                assert_eq!(target.title, "Custom title")
+            }
+            _ => panic!("expected a resolved reference"),
+        }
+        match &resolutions[1] {
+            crate::domains::XrefResolution::Resolved { target, .. } => {
+                assert_eq!(target.title, "target")
+            }
+            _ => panic!("expected a resolved reference"),
+        }
         assert!(matches!(
             &resolutions[2],
             crate::domains::XrefResolution::Unresolved { .. }
         ));
-        assert!(matches!(
-            &resolutions[3],
-            crate::domains::XrefResolution::Unresolved { warning, .. }
-                if warning.contains("missing")
-        ));
+        match &resolutions[3] {
+            crate::domains::XrefResolution::Unresolved { warning, .. } => {
+                assert!(warning.contains("missing"))
+            }
+            _ => panic!("expected an unresolved reference with a warning"),
+        }
         assert!(env.resolve_references("absent").is_empty());
         assert_eq!(env.resolve_all_references().len(), 1);
     }

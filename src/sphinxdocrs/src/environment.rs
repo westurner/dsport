@@ -17472,6 +17472,51 @@ options:
     }
 
     #[test]
+    fn c_family_docfields_skip_malformed_fields() {
+        let mut tree = Doctree::new_document("api");
+        let object = tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "c function".into(),
+                ids: String::new(),
+                no_contents_entry: false,
+                sig_text: "f(int value)".into(),
+                signature_references: Vec::new(),
+                source_link: None,
+            },
+        );
+        let field_list = tree.append(object, NodeKind::FieldList);
+        let empty_field = tree.append(field_list, NodeKind::Field);
+
+        let invalid_name = tree.append(field_list, NodeKind::Field);
+        tree.append(invalid_name, NodeKind::Text("not a field name".into()));
+        tree.append(invalid_name, NodeKind::FieldBody);
+
+        let invalid_body = tree.append(field_list, NodeKind::Field);
+        let name = tree.append(invalid_body, NodeKind::FieldName);
+        tree.append(name, NodeKind::Text("ordinary".into()));
+        let body = tree.append(invalid_body, NodeKind::Paragraph);
+        tree.append(body, NodeKind::Text("description".into()));
+
+        let parameter = tree.append(field_list, NodeKind::Field);
+        let parameter_name = tree.append(parameter, NodeKind::FieldName);
+        tree.append(parameter_name, NodeKind::Text("param value".into()));
+        let parameter_body = tree.append(parameter, NodeKind::FieldBody);
+        let paragraph = tree.append(parameter_body, NodeKind::Paragraph);
+        tree.append(paragraph, NodeKind::Text("description".into()));
+
+        apply_c_family_docfield_transform(&mut tree);
+
+        let fields = &tree.node(field_list).children;
+        assert_eq!(&fields[..3], &[empty_field, invalid_name, invalid_body]);
+        let grouped_field_name = tree.node(fields[3]).children[0];
+        assert_eq!(
+            tree.node(tree.node(grouped_field_name).children[0]).kind,
+            NodeKind::Text("Parameters".into())
+        );
+    }
+
+    #[test]
     fn c_family_docfields_and_rust_snapshot_extraction_cover_all_groups_and_visibilities() {
         let rst = "\
 .. cpp:function:: template<typename T> void f(T x)
@@ -17486,6 +17531,17 @@ options:
 .. c:function:: int g(int a)
 
    :rtype: int
+
+.. c:function:: int h(int value)
+
+   :param value: First paragraph.
+
+      Second paragraph.
+   :param nested:
+
+      * first option
+      * second option
+   :param:
 ";
         let mut tree = docutilsrs::parse_rst_for_sphinx(
             rst,
@@ -17504,6 +17560,10 @@ options:
         assert!(html.contains("Return values"));
         assert!(html.contains("Template Parameters"));
         assert!(html.contains("Return type"));
+        assert!(html.contains("First paragraph"));
+        assert!(html.contains("Second paragraph"));
+        assert!(html.contains("first option"));
+        assert!(html.contains("second option"));
 
         // Rust source snapshot extraction: pub, pub(crate), private, static, macro_rules!, impl, test.
         let tmp = tempfile::TempDir::new().unwrap();

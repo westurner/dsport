@@ -3820,6 +3820,17 @@ mod tests {
             &PageMeta::default(),
         );
         assert!(rendered_vc2.contains("viewcode-line"));
+        vc_mod.lexer = "";
+        let rendered_vc3 = builder().render_viewcode_page(
+            "_modules/demo",
+            "demo",
+            &vc_mod,
+            "python",
+            &inh_env,
+            None,
+            &PageMeta::default(),
+        );
+        assert!(rendered_vc3.contains("viewcode-line"));
     }
 
     #[test]

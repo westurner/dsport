@@ -402,4 +402,29 @@ fn py_rst2s5() {
 fn py_rst2xetex() {
     println!("stub running");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pyo3::types::PyDict;
+
+    #[test]
+    fn py_parse_to_odt_covers_native_and_compat_settings() {
+        Python::attach(|py| {
+            let native = py_parse_to_odt(py, "Native output.", "<string>", false, None).unwrap();
+            assert!(native.as_bytes().starts_with(b"PK"));
+
+            let compatible =
+                py_parse_to_odt(py, "Compat output.", "<string>", true, None).unwrap();
+            assert!(compatible.as_bytes().starts_with(b"PK"));
+
+            let overrides = PyDict::new(py);
+            overrides.set_item("language_code", "en-US").unwrap();
+            let compatible_with_overrides =
+                py_parse_to_odt(py, "Compat output.", "<string>", true, Some(overrides)).unwrap();
+            assert!(compatible_with_overrides.as_bytes().starts_with(b"PK"));
+        });
+    }
+}
+
 pub mod cli;

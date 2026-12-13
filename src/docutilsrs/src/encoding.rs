@@ -42,7 +42,7 @@ pub fn decode_source(bytes: &[u8], encoding: &str) -> Result<String, SourceDecod
         if bytes.iter().any(|&byte| byte >= 0x80) {
             return Err(error(encoding, "non-ASCII byte"));
         }
-        return String::from_utf8(bytes.to_vec()).map_err(|_| error(encoding, "invalid ASCII"));
+        return Ok(bytes.iter().map(|&byte| char::from(byte)).collect());
     }
     if compact == "utf8sig" {
         return std::str::from_utf8(bytes)
@@ -147,7 +147,7 @@ fn detect_encoding(bytes: &[u8]) -> Option<String> {
     let mut line_start = 0;
     let mut lines_seen = 0;
     let mut index = 0;
-    while lines_seen < 2 && index <= scan.len() {
+    while lines_seen < 2 {
         let line_end = if index == scan.len() {
             scan.len()
         } else if matches!(scan[index], b'\n' | b'\r') {
@@ -181,7 +181,7 @@ fn detect_encoding(bytes: &[u8]) -> Option<String> {
             break;
         }
         index += 1;
-        if line_end < scan.len() && scan[line_end] == b'\r' && scan.get(index) == Some(&b'\n') {
+        if scan[line_end] == b'\r' && scan.get(index) == Some(&b'\n') {
             index += 1;
         }
         line_start = index;
@@ -295,5 +295,107 @@ mod tests {
         let mut bytes = vec![b'x'; 3000];
         bytes.extend_from_slice(b" coding: latin-1\rCaf\xfc");
         assert!(decode_source_auto(&bytes).is_err());
+    }
+
+    #[test]
+    fn decodes_ascii_utf8_and_encoding_rs_inputs_with_explicit_errors() {
+        assert_eq!(decode_source(b"plain", " US_ASCII ").unwrap(), "plain");
+        assert_eq!(decode_source(b"plain", "utf_8").unwrap(), "plain");
+        assert_eq!(decode_source(b"plain", "utf-8-sig").unwrap(), "plain");
+        assert_eq!(
+            decode_source(b"\x80", "ascii").unwrap_err().message,
+            "non-ASCII byte"
+        );
+        assert_eq!(
+            decode_source(b"\xff", "utf-8").unwrap_err().encoding,
+            "utf-8"
+        );
+        assert_eq!(
+            decode_source(b"\x82", "shift_jis").unwrap_err().message,
+            "invalid byte sequence"
+        );
+        let error = decode_source(b"", "not-an-encoding").unwrap_err();
+        assert_eq!(error.message, "unknown encoding");
+        assert_eq!(
+            error.to_string(),
+            "unable to decode source as not-an-encoding: unknown encoding"
+        );
+    }
+
+    #[test]
+    fn decodes_utf16_endianness_boms_and_invalid_units() {
+        assert_eq!(decode_source(b"A\0", "utf-16le").unwrap(), "A");
+        assert_eq!(decode_source(b"\0A", "utf-16be").unwrap(), "A");
+        assert_eq!(decode_source(b"A\0", "utf-16").unwrap(), "A");
+        assert_eq!(decode_source(b"\xff\xfeA\0", "utf-16").unwrap(), "A");
+        assert_eq!(decode_source(b"\0A\0B", "utf-16be").unwrap(), "AB");
+        assert_eq!(
+            decode_source(b"\x00\xd8", "utf-16le").unwrap_err().encoding,
+            "utf-16le"
+        );
+        assert_eq!(
+            decode_source(b"A", "utf-16").unwrap_err().message,
+            "odd number of bytes"
+        );
+    }
+
+    #[test]
+    fn decodes_utf32_endianness_boms_and_invalid_code_points() {
+        assert_eq!(decode_source(b"A\0\0\0", "utf-32le").unwrap(), "A");
+        assert_eq!(decode_source(b"\0\0\0A", "utf-32be").unwrap(), "A");
+        assert_eq!(decode_source(b"A\0\0\0", "utf-32").unwrap(), "A");
+        assert_eq!(
+            decode_source(b"\0\0\xfe\xff\0\0\0A", "utf-32").unwrap(),
+            "A"
+        );
+        assert_eq!(
+            decode_source(b"A\0\0\0\xff\xfe\0\0", "utf-32le").unwrap(),
+            "A\u{feff}"
+        );
+        assert_eq!(
+            decode_source(b"A", "utf-32").unwrap_err().message,
+            "length is not a multiple of four bytes"
+        );
+        assert_eq!(
+            decode_source(b"\0\x11\0\0", "utf-32be")
+                .unwrap_err()
+                .message,
+            "invalid Unicode code point"
+        );
+    }
+
+    #[test]
+    fn detects_all_unicode_boms_and_coding_declaration_forms() {
+        for (bytes, encoding) in [
+            (&b"\xef\xbb\xbf"[..], "utf-8-sig"),
+            (&b"\xff\xfe\0\0"[..], "utf-32-le"),
+            (&b"\0\0\xfe\xff"[..], "utf-32-be"),
+            (&b"\xff\xfe"[..], "utf-16-le"),
+            (&b"\xfe\xff"[..], "utf-16-be"),
+        ] {
+            assert_eq!(detect_encoding(bytes).as_deref(), Some(encoding));
+        }
+
+        assert_eq!(
+            detect_encoding(b"first line\r\n# CODING=latin-1\n").as_deref(),
+            Some("latin-1")
+        );
+        assert_eq!(
+            detect_encoding(b"# coding: utf_8\n").as_deref(),
+            Some("utf_8")
+        );
+        assert_eq!(
+            detect_encoding(b"# coding: utf.8\n").as_deref(),
+            Some("utf.8")
+        );
+        assert_eq!(
+            detect_encoding(b"# coding: latin-1").as_deref(),
+            Some("latin-1")
+        );
+        assert_eq!(detect_encoding(b"# coding:\n"), None);
+        assert_eq!(detect_encoding(b"# coding: \xff\n"), None);
+        assert_eq!(detect_encoding(b"first\rsecond\n"), None);
+        assert_eq!(detect_encoding(b"first\nsecond\n"), None);
+        assert_eq!(detect_encoding(b"first\nsecond\n# coding: latin-1\n"), None);
     }
 }

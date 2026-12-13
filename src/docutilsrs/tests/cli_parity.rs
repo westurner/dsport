@@ -176,3 +176,91 @@ generate_parity_test!(
     "rst2pseudoxml",
     env!("CARGO_BIN_EXE_rst2pseudoxml-rs")
 );
+
+#[test]
+fn legacy_rst2_wrappers_delegate_to_docutils() {
+    let binaries = [
+        ("rst2html-rs", env!("CARGO_BIN_EXE_rst2html-rs")),
+        ("rst2html4-rs", env!("CARGO_BIN_EXE_rst2html4-rs")),
+        ("rst2s5-rs", env!("CARGO_BIN_EXE_rst2s5-rs")),
+        ("rst2xetex-rs", env!("CARGO_BIN_EXE_rst2xetex-rs")),
+    ];
+
+    for (name, binary) in binaries {
+        let output = Command::new(binary)
+            .arg("--help")
+            .output()
+            .unwrap_or_else(|error| panic!("Failed to run {name} --help: {error}"));
+        assert!(
+            output.status.success(),
+            "{name} --help failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!output.stdout.is_empty(), "{name} produced no help output");
+    }
+}
+
+#[test]
+fn rst2_binaries_cover_python_and_native_paths() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let temp_root = std::env::temp_dir().join(format!(
+        "docutilsrs-cli-binaries-{}-{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&temp_root).unwrap();
+    let source = temp_root.join("source.rst");
+    std::fs::write(&source, "Coverage\n========\n\nText.\n").unwrap();
+
+    let binaries = [
+        ("rst2html5-rs", env!("CARGO_BIN_EXE_rst2html5-rs")),
+        ("rst2latex-rs", env!("CARGO_BIN_EXE_rst2latex-rs")),
+        ("rst2man-rs", env!("CARGO_BIN_EXE_rst2man-rs")),
+        ("rst2odt-rs", env!("CARGO_BIN_EXE_rst2odt-rs")),
+        ("rst2pseudoxml-rs", env!("CARGO_BIN_EXE_rst2pseudoxml-rs")),
+    ];
+    let python_args: [&[&str]; 4] = [
+        &["--py"],
+        &["--py", "--help"],
+        &["--py", "python", "--help"],
+        &["--py=python", "--help"],
+    ];
+
+    for (name, binary) in binaries {
+        for args in python_args {
+            let output = Command::new(binary)
+                .args(args)
+                .output()
+                .unwrap_or_else(|error| panic!("Failed to run {name} with {args:?}: {error}"));
+            assert!(
+                output.status.success(),
+                "{name} with {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        let completion = Command::new(binary)
+            .args(["--generate-completion", "bash"])
+            .output()
+            .unwrap_or_else(|error| panic!("Failed to generate {name} completion: {error}"));
+        assert!(completion.status.success(), "{name} completion failed");
+
+        let destination = temp_root.join(format!("{name}.out"));
+        let output = Command::new(binary)
+            .args(["--input-encoding", "utf-8"])
+            .arg(&source)
+            .arg(&destination)
+            .output()
+            .unwrap_or_else(|error| panic!("Failed to render with {name}: {error}"));
+        assert!(
+            output.status.success(),
+            "{name} rendering failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(destination.exists(), "{name} did not write output");
+    }
+
+    std::fs::remove_dir_all(temp_root).unwrap();
+}

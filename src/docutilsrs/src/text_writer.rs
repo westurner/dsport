@@ -618,14 +618,42 @@ mod tests {
     }
 
     #[test]
+    fn preserves_a_trailing_newline_in_paragraph_text() {
+        let mut tree = Doctree::new_document("trailing-newline.txt");
+        let paragraph = tree.append(tree.root(), NodeKind::Paragraph);
+        tree.append(paragraph, NodeKind::Text("already terminated\n".into()));
+        assert_eq!(text(&tree), "already terminated\n");
+    }
+
+    #[test]
+    fn blank_lines_are_not_indented() {
+        assert_eq!(
+            indent_lines("first\n\nlast", 3),
+            "   first\n\n   last"
+        );
+    }
+
+    #[test]
     fn cpp_object_description_text_uses_visible_signature() {
         let mut tree = Doctree::new_document("api.txt");
+        let root = tree.root();
         tree.append(
-            tree.root(),
+            root,
             NodeKind::ObjectDescription {
                 classes: "cpp cpp function".into(),
                 ids: "_CPPv41fv".into(),
                 sig_text: "cpp:function void f()".into(),
+                signature_references: Vec::new(),
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+        tree.append(
+            root,
+            NodeKind::ObjectDescription {
+                classes: "python function".into(),
+                ids: "python-example".into(),
+                sig_text: "python:function example()".into(),
                 signature_references: Vec::new(),
                 no_contents_entry: false,
                 source_link: None,
@@ -636,6 +664,7 @@ mod tests {
 
         assert!(rendered.contains("void f()"), "{rendered}");
         assert!(!rendered.contains("cpp:function"), "{rendered}");
+        assert!(rendered.contains("python:function example()"), "{rendered}");
     }
 
     #[test]

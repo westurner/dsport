@@ -42,6 +42,32 @@ fn inline_markup_does_not_nest() {
 }
 
 #[test]
+fn substitution_definitions_expand_inline_uses() {
+    let tree = parse_rst(".. |sub| replace:: replacement\n\nUse |sub|.");
+    let output = pseudo_xml(&tree);
+    assert!(output.contains("replacement"), "{output}");
+    assert!(!output.contains("|sub|"), "{output}");
+
+    let image = parse_rst(".. |logo| image:: logo.png\n   :alt: Logo\n");
+    assert!((0..image.nodes_len()).any(|id| matches!(
+        &image.node(id).kind,
+        NodeKind::SubstitutionDefinition { .. }
+    )));
+    assert!((0..image.nodes_len()).any(
+        |id| matches!(&image.node(id).kind, NodeKind::Image { uri, .. } if uri == "logo.png")
+    ));
+}
+
+#[test]
+fn malformed_substitution_markers_are_not_references() {
+    let tree = parse_rst("Empty || marker and multiline |name\n| marker.");
+    let references = (0..tree.nodes_len())
+        .filter(|&id| matches!(&tree.node(id).kind, NodeKind::SubstitutionReference { .. }))
+        .count();
+    assert_eq!(references, 0);
+}
+
+#[test]
 fn literal_does_not_nest() {
     // The * inside a literal must remain plain text, not become emphasis.
     let src = "``*not emphasis*``";
@@ -80,9 +106,154 @@ fn multi_line_paragraph() {
 }
 
 #[test]
+fn paragraph_double_colon_extracts_indented_literal_blocks() {
+    let examples = [
+        (
+            "Example::\n\n    code\n\nAfter.",
+            vec!["Example:", "After."],
+            vec!["code"],
+        ),
+        ("Example ::\n\n    code", vec!["Example"], vec!["code"]),
+        ("::\n\n    code", vec![], vec!["code"]),
+        ("Example::\n\nAfter.", vec!["Example:", "After."], vec![]),
+        ("Example::", vec!["Example:"], vec![]),
+    ];
+
+    for (source, expected_paragraphs, expected_literals) in examples {
+        let tree = parse_rst(source);
+        let paragraph_count = (0..tree.nodes_len())
+            .filter(|&id| matches!(&tree.node(id).kind, NodeKind::Paragraph))
+            .count();
+        let literal_count = (0..tree.nodes_len())
+            .filter(|&id| matches!(&tree.node(id).kind, NodeKind::LiteralBlock { .. }))
+            .count();
+        let output = pseudo_xml(&tree);
+        assert_eq!(paragraph_count, expected_paragraphs.len(), "{output}");
+        assert_eq!(literal_count, expected_literals.len(), "{output}");
+        for expected in expected_paragraphs.into_iter().chain(expected_literals) {
+            assert!(output.contains(expected), "{output}");
+        }
+    }
+}
+
+#[test]
+fn indented_block_quote_stops_at_outdent() {
+    let tree = parse_rst("    Quoted paragraph.\n\nAfter the quote.\n");
+    let block_quotes = (0..tree.nodes_len())
+        .filter(|&id| matches!(&tree.node(id).kind, NodeKind::BlockQuote))
+        .count();
+    let paragraphs = (0..tree.nodes_len())
+        .filter(|&id| matches!(&tree.node(id).kind, NodeKind::Paragraph))
+        .count();
+    assert_eq!(block_quotes, 1);
+    assert_eq!(paragraphs, 2);
+}
+
+#[test]
+fn transitions_separate_adjacent_paragraphs() {
+    let tree = parse_rst("Before.\n\n----\n\nAfter.");
+    let transitions = (0..tree.nodes_len())
+        .filter(|&id| matches!(&tree.node(id).kind, NodeKind::Transition))
+        .count();
+    assert_eq!(transitions, 1);
+}
+
+#[test]
+fn pending_classes_merge_into_the_following_classed_block() {
+    let section = parse_rst(".. class:: pending\n\nHeading\n=======\n");
+    let section_classes = (0..section.nodes_len()).find_map(|id| match &section.node(id).kind {
+        NodeKind::Section { classes, .. } => Some(classes.as_str()),
+        _ => None,
+    });
+    assert_eq!(section_classes, Some("pending"));
+
+    let container = parse_rst(
+        ".. class:: first\n\n.. cssclass:: second\n\n.. container:: existing\n\n   Body.\n",
+    );
+    let container_classes =
+        (0..container.nodes_len()).find_map(|id| match &container.node(id).kind {
+            NodeKind::Container { classes } => Some(classes.as_str()),
+            _ => None,
+        });
+    assert_eq!(container_classes, Some("existing first second"));
+
+    let skipped = parse_rst(
+        ".. class:: pending\n\nPlain paragraph.\n\n.. container:: existing\n\n   Body.\n",
+    );
+    let container_classes = (0..skipped.nodes_len()).find_map(|id| match &skipped.node(id).kind {
+        NodeKind::Container { classes } => Some(classes.as_str()),
+        _ => None,
+    });
+    assert_eq!(container_classes, Some("existing"));
+}
+
+#[test]
+fn paragraphs_stop_before_block_markers_without_blank_lines() {
+    let cases: [(&str, fn(&NodeKind) -> bool); 4] = [
+        ("- item", |kind| matches!(kind, NodeKind::BulletList { .. })),
+        ("1. item", |kind| {
+            matches!(kind, NodeKind::EnumeratedList { .. })
+        }),
+        (":Name: value", |kind| matches!(kind, NodeKind::FieldList)),
+        (".. _target: destination", |kind| {
+            matches!(kind, NodeKind::Target { .. })
+        }),
+    ];
+
+    for (following_block, expected_kind) in cases {
+        let source = format!("Introductory paragraph.\n{following_block}");
+        let tree = parse_rst(&source);
+        assert!((0..tree.nodes_len()).any(|id| matches!(&tree.node(id).kind, NodeKind::Paragraph)));
+        assert!((0..tree.nodes_len()).any(|id| expected_kind(&tree.node(id).kind)));
+    }
+}
+
+#[test]
+fn empty_field_names_remain_paragraph_text() {
+    let tree = parse_rst(":: value");
+    let field_lists = (0..tree.nodes_len())
+        .filter(|&id| matches!(&tree.node(id).kind, NodeKind::FieldList))
+        .count();
+    assert_eq!(field_lists, 0);
+    assert!(pseudo_xml(&tree).contains(":: value"));
+}
+
+#[test]
+fn field_lists_continue_across_blank_lines_and_stop_before_paragraphs() {
+    let tree = parse_rst(":First: one\n\n:Second: two\n\nAfter.");
+    let fields = (0..tree.nodes_len())
+        .filter(|&id| matches!(&tree.node(id).kind, NodeKind::Field))
+        .count();
+    let output = pseudo_xml(&tree);
+    assert_eq!(fields, 2, "{output}");
+    assert!(output.contains("After."), "{output}");
+}
+
+#[test]
 fn bullet_continuation_line() {
     let src = "- one\n  continued\n- two";
     insta::assert_snapshot!("bullet_continuation", pseudo_xml(&parse_rst(src)));
+}
+
+#[test]
+fn lists_keep_blank_separated_items_and_split_changed_markers() {
+    let bullets = parse_rst("- first\n\n- second\n* third");
+    let bullet_markers: Vec<_> = (0..bullets.nodes_len())
+        .filter_map(|id| match &bullets.node(id).kind {
+            NodeKind::BulletList { bullet } => Some(*bullet),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bullet_markers, ['-', '*']);
+
+    let enumerated = parse_rst("1. first\n\n2. second\nA. third");
+    let enum_types: Vec<_> = (0..enumerated.nodes_len())
+        .filter_map(|id| match &enumerated.node(id).kind {
+            NodeKind::EnumeratedList { enumtype, .. } => Some(*enumtype),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(enum_types, ["arabic", "upperalpha"]);
 }
 
 #[test]
@@ -131,12 +302,16 @@ fn escaped_angle_brackets_in_named_targets_preserve_the_external_uri() {
         "See `\\<search\\>`_.\n\n\
          .. _`\\<search\\>`: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/search",
     );
-    assert!((0..tree.nodes_len()).any(|id| matches!(
-        &tree.node(id).kind,
-        NodeKind::Reference { name, refuri, .. }
-            if name == "<search>"
-                && refuri == "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/search"
-    )), "{}", pseudo_xml(&tree));
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Reference { name, refuri, .. }
+                if name == "<search>"
+                    && refuri == "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/search"
+        )),
+        "{}",
+        pseudo_xml(&tree)
+    );
 }
 
 #[test]
@@ -169,11 +344,15 @@ fn nested_field_list_content_parses_at_its_actual_indent() {
         true,
     );
 
-    assert!((0..tree.nodes_len()).any(|id| matches!(
-        &tree.node(id).kind,
-        NodeKind::Reference { refuri, .. }
-            if refuri == "https://pypi.org/project/Janome/"
-    )), "{}", pseudo_xml(&tree));
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Reference { refuri, .. }
+                if refuri == "https://pypi.org/project/Janome/"
+        )),
+        "{}",
+        pseudo_xml(&tree)
+    );
 }
 
 #[test]
@@ -221,24 +400,32 @@ fn explicit_title_phrase_references_resolve_indirect_named_targets() {
          .. _docutils-target: https://example.test/docutils",
     );
 
-    assert!((0..tree.nodes_len()).any(|id| matches!(
-        &tree.node(id).kind,
-        NodeKind::Reference {
-            name,
-            refuri,
-            anonymous: false,
-            ..
-        } if name == "info-field-lists" && refuri == "#info-field-lists"
-    )), "{}", pseudo_xml(&tree));
-    assert!((0..tree.nodes_len()).any(|id| matches!(
-        &tree.node(id).kind,
-        NodeKind::Reference {
-            name,
-            refuri,
-            anonymous: false,
-            ..
-        } if name == "docutils-target" && refuri == "https://example.test/docutils"
-    )), "{}", pseudo_xml(&tree));
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Reference {
+                name,
+                refuri,
+                anonymous: false,
+                ..
+            } if name == "info-field-lists" && refuri == "#info-field-lists"
+        )),
+        "{}",
+        pseudo_xml(&tree)
+    );
+    assert!(
+        (0..tree.nodes_len()).any(|id| matches!(
+            &tree.node(id).kind,
+            NodeKind::Reference {
+                name,
+                refuri,
+                anonymous: false,
+                ..
+            } if name == "docutils-target" && refuri == "https://example.test/docutils"
+        )),
+        "{}",
+        pseudo_xml(&tree)
+    );
 }
 
 #[test]
@@ -252,6 +439,149 @@ fn list_table_cell_target_resolves_sibling_phrase_reference() {
                 && refuri == "https://example.test/websupport"
     )));
     assert!(!pseudo_xml(&tree).contains("Unknown target name"));
+}
+
+#[test]
+fn grid_tables_parse_headers_bodies_and_colspans() {
+    let tree = parse_rst(
+        "+----------+----------+\n| Header 1 | Header 2 |\n+==========+==========+\n| Body 1   | Body 2   |\n+----------+----------+\n",
+    );
+    let entry_spans = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Entry {
+                morecols, morerows, ..
+            } => Some((*morecols, *morerows)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(entry_spans, vec![(0, 0); 4]);
+    assert!((0..tree.nodes_len()).any(|id| tree.node(id).kind == NodeKind::Thead));
+    assert!((0..tree.nodes_len()).any(|id| tree.node(id).kind == NodeKind::Tbody));
+    let output = pseudo_xml(&tree);
+    assert!(output.contains("Header 1"), "{output}");
+    assert!(output.contains("Body 2"), "{output}");
+
+    let spanning = parse_rst(
+        "+----------+----------+\n| Header 1 | Header 2 |\n+==========+==========+\n| Merged across both  |\n+----------+----------+\n",
+    );
+    let spans = (0..spanning.nodes_len())
+        .filter_map(|id| match &spanning.node(id).kind {
+            NodeKind::Entry { morecols, .. } => Some(*morecols),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(spans.iter().filter(|&&morecols| morecols == 1).count(), 1);
+    assert!(pseudo_xml(&spanning).contains("Merged across both"));
+
+    let unpadded = parse_rst("+---+---+\n|A  |B  |\n+---+---+\n");
+    let unpadded_entries = (0..unpadded.nodes_len())
+        .filter_map(|id| match &unpadded.node(id).kind {
+            NodeKind::Entry { morecols, .. } => Some(*morecols),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(unpadded_entries, vec![0, 0]);
+
+    let blank_cell_lines =
+        parse_rst("+----------+\n|          |\n| Text     |\n|          |\n+----------+\n");
+    assert!(pseudo_xml(&blank_cell_lines).contains("Text"));
+
+    let rows_without_header = parse_rst("+---+---+\n| A | B |\n+---+---+\n| C | D |\n+---+---+\n");
+    assert!(pseudo_xml(&rows_without_header).contains("D"));
+
+    let table_followed_by_blank = parse_rst("+---+\n| A |\n+---+\n\nAfter the table.\n");
+    assert!(pseudo_xml(&table_followed_by_blank).contains("After the table."));
+}
+
+#[test]
+fn grid_and_simple_table_parsers_reject_incomplete_tables() {
+    for source in [
+        "+---+\n",
+        "+---\n| x |\n+---+\n",
+        "+---+\n| x |\n+--x\n",
+        "+---+\n| x |\n+--x+\n",
+        "+---+\n| x |\nnot a grid row\n",
+        "|---+\n| x |\n+---+\n",
+        "+---+\n| x |\n|---+\n",
+        "+x-+\n| x |\n+--+\n",
+        "=x==\n",
+        "=====  =====\nTable data without a closing separator\n",
+    ] {
+        let tree = parse_rst(source);
+        assert!(
+            !(0..tree.nodes_len()).any(|id| tree.node(id).kind == NodeKind::Table),
+            "{source}"
+        );
+    }
+
+    let pipe_left_separator = parse_rst("+---+---+\n| a | b |\n|---+---+\n+---+---+\n");
+    let pipe_left_xml = pseudo_xml(&pipe_left_separator);
+    assert!(pipe_left_xml.contains("a"), "{pipe_left_xml}");
+    assert!(pipe_left_xml.contains("b"), "{pipe_left_xml}");
+
+    let simple =
+        parse_rst("=====  =====\nHead   Value\n=====  =====\nItem   A\n       B\n=====  =====\n");
+    let entries = (0..simple.nodes_len())
+        .filter(|&id| matches!(&simple.node(id).kind, NodeKind::Entry { .. }))
+        .count();
+    assert_eq!(entries, 6);
+    let simple_xml = pseudo_xml(&simple);
+    assert!(simple_xml.contains("Head"), "{simple_xml}");
+    assert!(simple_xml.contains("Value"), "{simple_xml}");
+
+    let invalid_separator = parse_rst("=====  =====\nHead   Value\n===x  ====\n=====  =====\n");
+    assert!(pseudo_xml(&invalid_separator).contains("===x"));
+
+    let no_header = parse_rst("=====  =====\nonly   row\n=====  =====\n");
+    let entries = (0..no_header.nodes_len())
+        .filter(|&id| matches!(&no_header.node(id).kind, NodeKind::Entry { .. }))
+        .count();
+    assert_eq!(entries, 2);
+}
+
+#[test]
+fn definition_lists_support_classifiers_synonyms_and_missing_definitions() {
+    let tree = parse_rst(
+        "Term : classifier\nAlias\n    First definition.\n\nAnother term\n    Second definition.\n\nUnpaired term",
+    );
+    let counts = (0..tree.nodes_len()).fold((0, 0, 0, 0), |mut counts, id| {
+        match &tree.node(id).kind {
+            NodeKind::DefinitionList => counts.0 += 1,
+            NodeKind::DefinitionListItem => counts.1 += 1,
+            NodeKind::Term => counts.2 += 1,
+            NodeKind::Classifier => counts.3 += 1,
+            _ => {}
+        }
+        counts
+    });
+    assert_eq!(counts, (1, 2, 3, 1));
+    let output = pseudo_xml(&tree);
+    assert!(output.contains("First definition."), "{output}");
+    assert!(output.contains("Second definition."), "{output}");
+    assert!(output.contains("Unpaired term"), "{output}");
+}
+
+#[test]
+fn definition_lists_stop_before_other_block_constructs() {
+    let cases: [(&str, fn(&NodeKind) -> bool); 4] = [
+        ("- item", |kind| matches!(kind, NodeKind::BulletList { .. })),
+        ("1. item", |kind| {
+            matches!(kind, NodeKind::EnumeratedList { .. })
+        }),
+        (":field: value", |kind| matches!(kind, NodeKind::FieldList)),
+        (".. _target: destination", |kind| {
+            matches!(kind, NodeKind::Target { .. })
+        }),
+    ];
+
+    for (following_block, expected_kind) in cases {
+        let source = format!("Term\n    Definition.\n\n{following_block}");
+        let tree = parse_rst(&source);
+        assert!(
+            (0..tree.nodes_len()).any(|id| matches!(&tree.node(id).kind, NodeKind::DefinitionList))
+        );
+        assert!((0..tree.nodes_len()).any(|id| expected_kind(&tree.node(id).kind)));
+    }
 }
 
 #[test]
@@ -886,7 +1216,7 @@ fn rst_parser_enforces_file_insertion_raw_and_source_root_options() {
         source_root: Some(root.clone()),
         ..Default::default()
     };
-    let confined_src = ".. include:: child.rst\n\n.. literalinclude:: ../secret.txt\n\n.. raw:: html\n\n   <p>ok</p>\n";
+    let confined_src = ".. include:: child.rst\n\n.. include:: ../secret.txt\n\n.. literalinclude:: ../secret.txt\n\n.. raw:: html\n\n   <p>ok</p>\n";
     let confined_tree = docutilsrs::parse_rst_with_security_options(
         confined_src,
         main_path.to_str().unwrap(),
@@ -898,7 +1228,14 @@ fn rst_parser_enforces_file_insertion_raw_and_source_root_options() {
     let confined_xml = pseudo_xml(&confined_tree);
     assert!(confined_xml.contains("Inside child."), "{confined_xml}");
     assert!(!confined_xml.contains("TOP_SECRET_VALUE"), "{confined_xml}");
-    assert!(confined_xml.contains("escapes source root"), "{confined_xml}");
+    assert!(
+        confined_xml.contains("escapes source root"),
+        "{confined_xml}"
+    );
+    assert!(
+        confined_xml.contains("\"include\" directive: path \"../secret.txt\" escapes source root"),
+        "{confined_xml}"
+    );
     assert!(
         confined_xml.contains("<raw format=\"html\""),
         "{confined_xml}"
@@ -1146,6 +1483,35 @@ fn sphinx_named_external_targets_reserve_section_ids() {
 }
 
 #[test]
+fn sphinx_target_matching_section_id_gets_a_distinct_anchor() {
+    let tree = docutilsrs::parse_rst_for_sphinx(
+        ".. _same-section:\n\nSame section\n------------\n",
+        "index",
+        TitlePromotion::Preserve,
+        true,
+    );
+    let section_ids = (0..tree.nodes_len())
+        .filter_map(|id| match &tree.node(id).kind {
+            NodeKind::Section { ids, .. } => Some(ids.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let target_id = (0..tree.nodes_len())
+        .find_map(|id| match &tree.node(id).kind {
+            NodeKind::Target {
+                ids,
+                anonymous: false,
+                ..
+            } => Some(ids.as_str()),
+            _ => None,
+        })
+        .expect("local target should be present");
+
+    assert_eq!(section_ids, ["same-section"]);
+    assert_eq!(target_id, "id1");
+}
+
+#[test]
 fn sphinx_duplicate_section_preserves_explicit_label_anchor() {
     let source = "\
 Root
@@ -1177,10 +1543,7 @@ See second-options_ and Options_.
         })
         .collect::<Vec<_>>();
 
-    assert_eq!(
-        section_ids,
-        ["root", "options", "second-options"]
-    );
+    assert_eq!(section_ids, ["root", "options", "second-options"]);
     assert_eq!(target_ids, [("options".to_string(), "id1".to_string())]);
     assert!((0..tree.nodes_len()).any(|id| matches!(
         &tree.node(id).kind,
@@ -1203,7 +1566,12 @@ fn sphinx_configuration_label_remains_section_anchor() {
         "{}\n\nSee cpp-config_.\n",
         include_str!("../../sphinx/doc/usage/configuration.rst")
     );
-    let tree = parse_rst_for_sphinx(&source, "usage/configuration", TitlePromotion::Preserve, true);
+    let tree = parse_rst_for_sphinx(
+        &source,
+        "usage/configuration",
+        TitlePromotion::Preserve,
+        true,
+    );
     let sections = (0..tree.nodes_len())
         .filter_map(|id| match &tree.node(id).kind {
             NodeKind::Section { ids, names, .. } => Some((id, ids.clone(), names.clone())),

@@ -63,24 +63,14 @@ pub fn preflight_tex_for_ratex(tex_path: &Path) -> Result<RatexPreflightReport, 
 }
 
 pub trait TexProcessRunner {
-    fn run(
-        &self,
-        program: &str,
-        args: &[String],
-        cwd: Option<&Path>,
-    ) -> Result<String, PdfError>;
+    fn run(&self, program: &str, args: &[String], cwd: Option<&Path>) -> Result<String, PdfError>;
 }
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemTexRunner;
 
 impl TexProcessRunner for SystemTexRunner {
-    fn run(
-        &self,
-        program: &str,
-        args: &[String],
-        cwd: Option<&Path>,
-    ) -> Result<String, PdfError> {
+    fn run(&self, program: &str, args: &[String], cwd: Option<&Path>) -> Result<String, PdfError> {
         let mut cmd = Command::new(program);
         cmd.args(args);
         if let Some(dir) = cwd {
@@ -187,25 +177,45 @@ fn run_tectonic_pdf(
         Err(first_err) => {
             #[cfg(feature = "tectonic")]
             {
-                let manifest = in_tree_tectonic_manifest();
-                if manifest.is_file() {
-                    let mut cargo_args = vec![
-                        "run".into(),
-                        "--manifest-path".into(),
-                        manifest.to_string_lossy().into_owned(),
-                        "--".into(),
-                    ];
-                    cargo_args.extend(args);
-                    runner.run("cargo", &cargo_args, None)?;
-                    return Ok(format!(
-                        "built PDF with src/tectonic in {}",
-                        outdir.display()
-                    ));
-                }
+                return run_tectonic_fallback(
+                    outdir,
+                    args,
+                    runner,
+                    first_err,
+                    &in_tree_tectonic_manifest(),
+                );
             }
-            Err(first_err)
+            #[cfg(not(feature = "tectonic"))]
+            {
+                Err(first_err)
+            }
         }
     }
+}
+
+#[cfg(feature = "tectonic")]
+fn run_tectonic_fallback(
+    outdir: &Path,
+    args: Vec<String>,
+    runner: &dyn TexProcessRunner,
+    first_err: PdfError,
+    manifest: &Path,
+) -> Result<String, PdfError> {
+    if manifest.is_file() {
+        let mut cargo_args = vec![
+            "run".into(),
+            "--manifest-path".into(),
+            manifest.to_string_lossy().into_owned(),
+            "--".into(),
+        ];
+        cargo_args.extend(args);
+        runner.run("cargo", &cargo_args, None)?;
+        return Ok(format!(
+            "built PDF with src/tectonic in {}",
+            outdir.display()
+        ));
+    }
+    Err(first_err)
 }
 
 #[cfg(not(any(feature = "tectonic", feature = "tectonic_cli")))]
@@ -273,7 +283,11 @@ mod tests {
 
         let macros_tex = tmp.join("macros_only.tex");
         std::fs::write(&macros_tex, "% uses macros/common.tex\n").unwrap();
-        assert!(preflight_tex_for_ratex(&macros_tex).unwrap().has_local_macros);
+        assert!(
+            preflight_tex_for_ratex(&macros_tex)
+                .unwrap()
+                .has_local_macros
+        );
 
         assert!(preflight_tex_for_ratex(&tmp.join("missing.tex")).is_err());
 
@@ -298,8 +312,13 @@ mod tests {
             compile_tex_to_pdf_with_runner(&unsafe_tex, &tmp, PdfBackend::Ratex, &runner).is_err()
         );
         assert!(
-            compile_tex_to_pdf_with_runner(&tmp.join("missing.tex"), &tmp, PdfBackend::Ratex, &runner)
-                .is_err()
+            compile_tex_to_pdf_with_runner(
+                &tmp.join("missing.tex"),
+                &tmp,
+                PdfBackend::Ratex,
+                &runner
+            )
+            .is_err()
         );
 
         let tectonic_res =
@@ -308,7 +327,9 @@ mod tests {
         {
             assert!(tectonic_res.unwrap().contains("tectonic"));
 
+            #[cfg(feature = "tectonic")]
             struct FallbackRunner;
+            #[cfg(feature = "tectonic")]
             impl TexProcessRunner for FallbackRunner {
                 fn run(
                     &self,
@@ -326,12 +347,52 @@ mod tests {
                     }
                 }
             }
+            #[cfg(feature = "tectonic")]
             let fallback_res =
                 compile_tex_to_pdf_with_runner(&tex, &tmp, PdfBackend::Tectonic, &FallbackRunner);
             #[cfg(feature = "tectonic")]
             assert!(fallback_res.unwrap().contains("src/tectonic"));
+            #[cfg(feature = "tectonic")]
+            {
+                let first_err = PdfError {
+                    path: "tectonic".into(),
+                    message: "missing binary".into(),
+                };
+                let missing_manifest = tmp.join("missing/Cargo.toml");
+                let fallback_err = run_tectonic_fallback(
+                    &tmp,
+                    Vec::new(),
+                    &runner,
+                    first_err.clone(),
+                    &missing_manifest,
+                )
+                .unwrap_err();
+                assert_eq!(fallback_err, first_err);
+            }
             #[cfg(all(feature = "tectonic_cli", not(feature = "tectonic")))]
-            assert!(fallback_res.is_err());
+            {
+                struct FailingRunner;
+                impl TexProcessRunner for FailingRunner {
+                    fn run(
+                        &self,
+                        _program: &str,
+                        _args: &[String],
+                        _cwd: Option<&Path>,
+                    ) -> Result<String, PdfError> {
+                        Err(PdfError {
+                            path: "tectonic".into(),
+                            message: "missing binary".into(),
+                        })
+                    }
+                }
+                let fallback_res = compile_tex_to_pdf_with_runner(
+                    &tex,
+                    &tmp,
+                    PdfBackend::Tectonic,
+                    &FailingRunner,
+                );
+                assert!(fallback_res.is_err());
+            }
         }
         #[cfg(not(any(feature = "tectonic", feature = "tectonic_cli")))]
         {

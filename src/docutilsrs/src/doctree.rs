@@ -50,9 +50,7 @@ impl<'de> serde::Deserialize<'de> for NodeAttributeValue {
                         Ok(NodeAttributeValue::Signed(value))
                     } else if let Some(value) = value.as_u64() {
                         Ok(NodeAttributeValue::Unsigned(value))
-                    } else if let Some(value) = value.as_f64()
-                        && value.is_finite()
-                    {
+                    } else if let Some(value) = value.as_f64() {
                         Ok(NodeAttributeValue::Float(value))
                     } else {
                         Err("non-finite numeric attribute".to_string())
@@ -94,11 +92,7 @@ impl<'de> serde::Deserialize<'de> for NodeAttributeValue {
                             let value = value
                                 .as_f64()
                                 .ok_or_else(|| "Float attribute is not a number".to_string())?;
-                            return if value.is_finite() {
-                                Ok(NodeAttributeValue::Float(value))
-                            } else {
-                                Err("non-finite numeric attribute".to_string())
-                            };
+                            return Ok(NodeAttributeValue::Float(value));
                         }
                         if let Some(value) = values.remove("List") {
                             return convert(serde_json::Value::Array(
@@ -1461,10 +1455,15 @@ mod doctree_serde_tests {
         );
 
         let restored = Doctree::from_bytes(&tree.to_bytes()).unwrap();
-        let NodeKind::LiteralBlock { source, .. } = &restored.node(literal).kind else {
-            panic!("expected literal block");
-        };
-        assert_eq!(source.as_deref(), Some("docs/example.md"));
+        assert_eq!(
+            &restored.node(literal).kind,
+            &NodeKind::LiteralBlock {
+                ids: None,
+                classes: String::new(),
+                caption: None,
+                source: Some("docs/example.md".into()),
+            }
+        );
 
         let mut old_data: serde_json::Value = serde_json::from_slice(&tree.to_bytes()).unwrap();
         old_data["nodes"][literal]["kind"]["LiteralBlock"]
@@ -1472,10 +1471,15 @@ mod doctree_serde_tests {
             .unwrap()
             .remove("source");
         let restored_old = Doctree::from_bytes(&serde_json::to_vec(&old_data).unwrap()).unwrap();
-        let NodeKind::LiteralBlock { source, .. } = &restored_old.node(literal).kind else {
-            panic!("expected literal block");
-        };
-        assert_eq!(*source, None);
+        assert_eq!(
+            &restored_old.node(literal).kind,
+            &NodeKind::LiteralBlock {
+                ids: None,
+                classes: String::new(),
+                caption: None,
+                source: None,
+            }
+        );
     }
 
     #[test]
@@ -1505,6 +1509,137 @@ mod doctree_serde_tests {
     }
 
     #[test]
+    fn node_attribute_values_deserialize_supported_shapes() {
+        let cases = [
+            ("null", NodeAttributeValue::None),
+            ("true", NodeAttributeValue::Bool(true)),
+            (r#""text""#, NodeAttributeValue::String("text".into())),
+            ("-3", NodeAttributeValue::Signed(-3)),
+            (
+                "18446744073709551615",
+                NodeAttributeValue::Unsigned(u64::MAX),
+            ),
+            ("1.5", NodeAttributeValue::Float(1.5)),
+            (
+                r#"{"String":"text"}"#,
+                NodeAttributeValue::String("text".into()),
+            ),
+            (r#"{"Bool":false}"#, NodeAttributeValue::Bool(false)),
+            (r#"{"Signed":-2}"#, NodeAttributeValue::Signed(-2)),
+            (r#"{"Unsigned":2}"#, NodeAttributeValue::Unsigned(2)),
+            (r#"{"Float":2.5}"#, NodeAttributeValue::Float(2.5)),
+            (
+                r#"{"List":[null,"item"]}"#,
+                NodeAttributeValue::List(vec![
+                    NodeAttributeValue::None,
+                    NodeAttributeValue::String("item".into()),
+                ]),
+            ),
+            (
+                r#"{"Map":{"item":1}}"#,
+                NodeAttributeValue::Map(BTreeMap::from([(
+                    "item".into(),
+                    NodeAttributeValue::Signed(1),
+                )])),
+            ),
+            (r#"{"None":false}"#, NodeAttributeValue::None),
+            (
+                r#"{"Opaque":{"type_name":"Thing","repr":"<thing>"}}"#,
+                NodeAttributeValue::Opaque {
+                    type_name: "Thing".into(),
+                    repr: "<thing>".into(),
+                },
+            ),
+            (
+                r#"{"first":true,"second":2}"#,
+                NodeAttributeValue::Map(BTreeMap::from([
+                    ("first".into(), NodeAttributeValue::Bool(true)),
+                    ("second".into(), NodeAttributeValue::Signed(2)),
+                ])),
+            ),
+        ];
+
+        for (json, expected) in cases {
+            assert_eq!(
+                serde_json::from_str::<NodeAttributeValue>(json).unwrap(),
+                expected,
+                "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn node_attribute_values_reject_invalid_tagged_values() {
+        for (json, expected) in [
+            (r#"{"String":1}"#, "String attribute is not a string"),
+            (r#"{"Bool":1}"#, "Bool attribute is not a bool"),
+            (r#"{"Signed":true}"#, "Signed attribute is not an integer"),
+            (r#"{"Unsigned":-1}"#, "Unsigned attribute is not an integer"),
+            (
+                r#"{"Float":"not a number"}"#,
+                "Float attribute is not a number",
+            ),
+            (r#"{"List":1}"#, "List attribute is not an array"),
+            (r#"{"Opaque":1}"#, "Opaque attribute is not an object"),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<NodeAttributeValue>(json)
+                    .unwrap_err()
+                    .to_string(),
+                expected,
+                "{json}"
+            );
+        }
+        assert_eq!(
+            serde_json::from_str::<NodeAttributeValue>("1e400")
+                .unwrap_err()
+                .to_string(),
+            "non-finite numeric attribute"
+        );
+        assert_eq!(
+            serde_json::from_str::<NodeAttributeValue>(r#"{"Opaque":{}}"#).unwrap(),
+            NodeAttributeValue::Opaque {
+                type_name: String::new(),
+                repr: String::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn set_source_only_updates_a_document_root() {
+        let mut tree = Doctree::new_document("before.rst");
+        tree.set_source("after.rst");
+        assert_eq!(
+            tree.node(tree.root()).kind,
+            NodeKind::Document {
+                source: "after.rst".into(),
+                ids: String::new(),
+                names: String::new(),
+                title: String::new(),
+            }
+        );
+
+        tree.set_kind(tree.root(), NodeKind::Text("not a document".into()));
+        tree.set_source("ignored.rst");
+        assert_eq!(
+            tree.node(tree.root()).kind,
+            NodeKind::Text("not a document".into())
+        );
+    }
+
+    #[test]
+    fn detach_unlinks_children_and_is_a_noop_without_a_parent() {
+        let mut tree = Doctree::new_document("test.rst");
+        let child = tree.append(tree.root(), NodeKind::Paragraph);
+        tree.detach(child);
+        assert_eq!(tree.node(child).parent, None);
+        assert!(tree.node(tree.root()).children.is_empty());
+
+        tree.detach(child);
+        assert_eq!(tree.node(child).parent, None);
+    }
+
+    #[test]
     fn empty_document_round_trips() {
         let tree = Doctree::new_document("empty.rst");
         let bytes = tree.to_bytes();
@@ -1527,14 +1662,20 @@ mod doctree_serde_tests {
 
         let events: Vec<_> = tree.depth_first(tree.root()).collect();
         assert_eq!(events.len(), 20_002);
-        assert!(matches!(
+        assert_eq!(
             events.first(),
-            Some(VisitEvent::Enter { depth: 0, .. })
-        ));
-        assert!(matches!(
+            Some(&VisitEvent::Enter {
+                id: tree.root(),
+                depth: 0
+            })
+        );
+        assert_eq!(
             events.last(),
-            Some(VisitEvent::Exit { depth: 0, .. })
-        ));
+            Some(&VisitEvent::Exit {
+                id: tree.root(),
+                depth: 0
+            })
+        );
         assert!(events.iter().enumerate().all(|(index, event)| match event {
             VisitEvent::Enter { depth, .. } => *depth == index,
             VisitEvent::Exit { depth, .. } => *depth == 20_001 - index,

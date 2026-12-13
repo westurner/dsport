@@ -124,8 +124,7 @@ fn replace_cpp_anonymous_names(sig_text: &str, display: &mut SignatureDisplay) {
         }
         let start = index;
         index += 1;
-        while index < bytes.len()
-            && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+        while index < bytes.len() && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
         {
             index += 1;
         }
@@ -133,16 +132,12 @@ fn replace_cpp_anonymous_names(sig_text: &str, display: &mut SignatureDisplay) {
             continue;
         }
 
-        let Some(display_start) = start.checked_sub(display.removed_prefix) else {
-            continue;
-        };
-        let display_start = display_start
-            + usize::from(start >= display.insertion_point) * display.inserted_len;
-        let Some(display_end) = index.checked_sub(display.removed_prefix) else {
-            continue;
-        };
-        let display_end = display_end
-            + usize::from(index > display.insertion_point) * display.inserted_len;
+        let display_start = start - display.removed_prefix;
+        let display_start =
+            display_start + usize::from(start >= display.insertion_point) * display.inserted_len;
+        let display_end = index - display.removed_prefix;
+        let display_end =
+            display_end + usize::from(index > display.insertion_point) * display.inserted_len;
         if display.text.get(display_start..display_end) != sig_text.get(start..index) {
             continue;
         }
@@ -154,10 +149,9 @@ fn replace_cpp_anonymous_names(sig_text: &str, display: &mut SignatureDisplay) {
     }
 
     for replacement in replacements.iter().rev() {
-        display.text.replace_range(
-            replacement.start..replacement.end,
-            "[anonymous]",
-        );
+        display
+            .text
+            .replace_range(replacement.start..replacement.end, "[anonymous]");
     }
     display.replacements = replacements;
 }
@@ -366,6 +360,7 @@ fn normalize_c_pointer_attribute_qualifiers(source: &str) -> String {
     let mut cursor = attributes_start;
     let mut attribute_count = 0;
     loop {
+        let whitespace_start = cursor;
         while source[cursor..].starts_with(char::is_whitespace) {
             cursor += source[cursor..]
                 .chars()
@@ -374,6 +369,7 @@ fn normalize_c_pointer_attribute_qualifiers(source: &str) -> String {
                 .len_utf8();
         }
         if !source[cursor..].starts_with("[[") {
+            cursor = whitespace_start;
             break;
         }
         let Some(end) = matching_signature_delimiter(source, cursor, '[', ']') else {
@@ -522,4 +518,239 @@ fn template_parameters_end(signature: &str) -> Option<usize> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrites_supported_domain_prefixes_and_preserves_unknown_signatures() {
+        for (signature, expected) in [
+            ("cpp:class Widget", "class Widget"),
+            ("cpp:enum-class Color", "enum class Color"),
+            ("cpp:enum-struct Color", "enum struct Color"),
+            ("cpp:namespace ns", "namespace ns"),
+            ("cpp:union Value", "union Value"),
+            ("c:enum Color", "enum Color"),
+            ("c:struct Node", "struct Node"),
+            ("c:union Value", "union Value"),
+            ("c:function f()", "f()"),
+            ("cpp:unknown Thing", "cpp:unknown Thing"),
+            ("c:unknown Thing", "c:unknown Thing"),
+            ("cpp:class", "cpp:class"),
+        ] {
+            assert_eq!(
+                domain_signature_text(signature).text,
+                expected,
+                "{signature}"
+            );
+        }
+    }
+
+    #[test]
+    fn inserts_cpp_template_and_concept_keywords() {
+        for (signature, expected) in [
+            ("cpp:class template<T> Thing", "template<T> class Thing"),
+            ("cpp:class template<T>Thing", "template<T> class Thing"),
+            ("cpp:class template<T>", "template<T> class"),
+            ("cpp:struct template<T> Thing", "template<T> struct Thing"),
+            ("cpp:concept template<T> C", "template<T> concept C"),
+            ("cpp:concept C", "concept C"),
+        ] {
+            assert_eq!(
+                domain_signature_text(signature).text,
+                expected,
+                "{signature}"
+            );
+        }
+    }
+
+    #[test]
+    fn infers_cpp_type_declaration_keywords() {
+        for (signature, expected) in [
+            ("cpp:type Alias", "type Alias"),
+            ("cpp:type unsigned long", "typedef unsigned long"),
+            ("cpp:type Alias = int", "using Alias = int"),
+            ("cpp:type using Alias = int", "using Alias = int"),
+            (
+                "cpp:type template<T> Alias = int",
+                "template<T> using Alias = int",
+            ),
+            ("cpp:type template<T>Alias", "template<T> type Alias"),
+            ("cpp:type template<T>", "template<T> type"),
+            (
+                "cpp:type template<T> typedef Alias",
+                "template<T> typedef Alias",
+            ),
+        ] {
+            assert_eq!(
+                domain_signature_text(signature).text,
+                expected,
+                "{signature}"
+            );
+        }
+    }
+
+    #[test]
+    fn replaces_cpp_and_c_anonymous_names() {
+        for (signature, expected) in [
+            ("cpp:class @123::Widget", "class [anonymous]::Widget"),
+            ("cpp:function f(@123)", "f([anonymous])"),
+            ("cpp:class @some_name", "class [anonymous]"),
+            ("cpp:class @::Widget", "class @::Widget"),
+            ("c:struct @123.field", "struct [anonymous].field"),
+            ("c:enum @456", "enum [anonymous]"),
+        ] {
+            assert_eq!(
+                domain_signature_text(signature).text,
+                expected,
+                "{signature}"
+            );
+        }
+
+        let mut mismatched_display = SignatureDisplay {
+            text: "cpp:class @other".to_string(),
+            removed_prefix: 0,
+            insertion_point: 0,
+            inserted_len: 0,
+            replacements: Vec::new(),
+        };
+        replace_cpp_anonymous_names("cpp:class @name", &mut mismatched_display);
+        assert!(mismatched_display.replacements.is_empty());
+    }
+
+    #[test]
+    fn normalizes_c_attributes_and_function_specifiers() {
+        assert_eq!(
+            domain_signature_text(r#"c:member int *const [[nodiscard]] volatile ptr"#).text,
+            "int *[[nodiscard]] volatile const ptr"
+        );
+        assert_eq!(
+            domain_signature_text("c:member int *const const ptr").text,
+            "int *const const ptr"
+        );
+        assert_eq!(
+            domain_signature_text("c:member int *const [[nodiscard] ptr").text,
+            "int *const [[nodiscard] ptr"
+        );
+        assert_eq!(
+            domain_signature_text("c:function static __attribute__((noreturn)) void f()").text,
+            "__attribute__((noreturn)) static void f()"
+        );
+        assert_eq!(
+            domain_signature_text("c:function static __attribute__((noreturn))").text,
+            "static __attribute__((noreturn))"
+        );
+    }
+
+    #[test]
+    fn respects_quotes_when_finding_and_replacing_attributes() {
+        assert_eq!(
+            find_outside_quoted(r#"const char *s = "__attribute__";"#, "__attribute__"),
+            None
+        );
+        assert_eq!(
+            find_outside_quoted(
+                r#"const char *s = "escaped \" quote"; __attribute__"#,
+                "__attribute__"
+            ),
+            Some(36)
+        );
+        assert_eq!(
+            replace_outside_quoted(r#"[ [ ] ] and "[ [ ] ]""#, "[ [ ] ]", "[[ ]]"),
+            r#"[[ ]] and "[ [ ] ]""#
+        );
+        assert_eq!(
+            replace_outside_quoted(r#""a\"b [ [ ] ]" [ [ ] ]"#, "[ [ ] ]", "[[ ]]"),
+            r#""a\"b [ [ ] ]" [[ ]]"#
+        );
+    }
+
+    #[test]
+    fn moves_gnu_attributes_only_for_supported_declarations() {
+        for source in [
+            "int f()",
+            "__attribute__((noreturn)) void f()",
+            "typedef __attribute__((noreturn)) int f()",
+            "static __attribute__",
+            "static __attribute__((noreturn) void f()",
+            "static __attribute__((noreturn))",
+        ] {
+            assert_eq!(move_gnu_attribute_before_specifiers(source), source);
+        }
+        assert_eq!(
+            move_gnu_attribute_before_specifiers("static __attribute__((noreturn)) void f()"),
+            "__attribute__((noreturn)) static void f()"
+        );
+    }
+
+    #[test]
+    fn normalizes_pointer_attributes_with_and_without_qualifiers() {
+        assert_eq!(
+            normalize_c_pointer_attribute_qualifiers("int *const [[a]] [[b]] ptr"),
+            "int *[[a]] [[b]] const ptr"
+        );
+        assert_eq!(
+            normalize_c_pointer_attribute_qualifiers("int *const [[a]] volatile ptr"),
+            "int *[[a]] volatile const ptr"
+        );
+        assert_eq!(
+            normalize_c_pointer_attribute_qualifiers("int *const [[a]] const ptr"),
+            "int *[[a]] const ptr"
+        );
+        assert_eq!(
+            normalize_c_pointer_attribute_qualifiers("int *const ptr"),
+            "int *const ptr"
+        );
+        assert_eq!(
+            normalize_c_pointer_attribute_qualifiers("int *const [[a] ptr"),
+            "int *const [[a] ptr"
+        );
+        assert_eq!(
+            normalize_c_pointer_attribute_qualifiers("int ptr"),
+            "int ptr"
+        );
+    }
+
+    #[test]
+    fn matches_nested_signature_delimiters_and_quoted_text() {
+        assert_eq!(matching_signature_delimiter("()", 0, '(', ')'), Some(1));
+        let escaped_quote = r#"("a\"(b)")"#;
+        assert_eq!(
+            matching_signature_delimiter(escaped_quote, 0, '(', ')'),
+            Some(escaped_quote.len() - 1)
+        );
+        assert_eq!(matching_signature_delimiter(")", 0, '(', ')'), None);
+        assert_eq!(matching_signature_delimiter("(unclosed", 0, '(', ')'), None);
+        assert_eq!(
+            matching_signature_delimiter(r#"("unclosed)"#, 0, '(', ')'),
+            None
+        );
+    }
+
+    #[test]
+    fn recognizes_only_top_level_type_separators() {
+        assert_eq!(contains_top_level_equal("Alias = int"), true);
+        assert_eq!(contains_top_level_equal("Pair<A = B>"), false);
+        assert_eq!(contains_top_level_equal("f(a = b)"), false);
+        assert_eq!(contains_top_level_equal("x[0 = 1]"), false);
+        assert_eq!(contains_top_level_equal("x{a = b}"), false);
+        assert_eq!(contains_top_level_equal(">>="), true);
+
+        assert_eq!(has_top_level_whitespace("unsigned long"), true);
+        assert_eq!(has_top_level_whitespace("Pair<A B>"), false);
+        assert_eq!(has_top_level_whitespace("f(a b)"), false);
+        assert_eq!(has_top_level_whitespace("x[a b]"), false);
+        assert_eq!(has_top_level_whitespace("x{a b}"), false);
+    }
+
+    #[test]
+    fn finds_balanced_template_parameter_lists() {
+        assert_eq!(template_parameters_end("name"), None);
+        assert_eq!(template_parameters_end("other<T>"), None);
+        assert_eq!(template_parameters_end("template<>"), Some(9));
+        assert_eq!(template_parameters_end("template<T, Pair<U>>"), Some(19));
+        assert_eq!(template_parameters_end("template<<T>"), None);
+    }
 }

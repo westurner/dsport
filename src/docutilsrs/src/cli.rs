@@ -858,6 +858,14 @@ mod tests {
             vec!["../README.md".to_string()]
         );
 
+        let invalid_flags = CommonOptions {
+            file_insertion_enabled: Some("unknown".into()),
+            raw_enabled: Some("unknown".into()),
+            ..CommonOptions::default()
+        };
+        assert!(invalid_flags.file_insertion_is_enabled());
+        assert!(invalid_flags.raw_is_enabled());
+
         use clap::Parser as _;
         #[derive(clap::Parser)]
         struct TestCli {
@@ -896,6 +904,8 @@ mod tests {
         assert!(glob_match("../**/README.md", "../README.md"));
         assert!(glob_match("**/README.md", "README.md"));
         assert!(glob_match("../**", "../a/b.txt"));
+        assert!(!glob_match("../README.md", "README.md"));
+        assert!(!glob_match("**/file", ""));
         assert!(!glob_match("/abs/path", "abs/path"));
         assert!(!glob_match("../README.md", "../"));
         assert!(glob_match("../doc?.md", "../doc1.md"));
@@ -906,7 +916,42 @@ mod tests {
         assert!(!glob_match("../doc[!0-9].md", "../doc5.md"));
         assert!(!glob_match("../doc[!a].md", "../doc/"));
         assert!(glob_match("../[]a].md", "../].md"));
+        assert!(glob_match("[", "["));
+        assert!(!glob_match("[", "x"));
+        assert!(glob_match("[abc]", "b"));
+        assert!(!glob_match("[c-e]", "a"));
         assert!(glob_match("../unterminated[a.md", "../unterminated[a.md"));
+    }
+
+    #[test]
+    fn relative_path_helpers_handle_leading_parents_and_root_mismatches() {
+        assert_eq!(
+            lexical_normalize(Path::new("../outside.md")),
+            PathBuf::from("../outside.md")
+        );
+        assert_eq!(
+            relative_posix_path(Path::new("/docs"), Path::new("../README.md")),
+            None
+        );
+        assert_eq!(
+            relative_posix_path(Path::new("../docs"), Path::new("../../README.md")),
+            Some("../../README.md".into())
+        );
+
+        let id = std::process::id();
+        let missing_root =
+            PathBuf::from(format!("../docutilsrs_missing_root_{id}/docs"));
+        let missing_child = missing_root.join("child.rst");
+        assert!(check_include_source_root(&missing_child, &missing_root, &[]).is_ok());
+
+        let absolute_root = std::env::temp_dir().join(format!("docutilsrs_missing_cli_root_{id}"));
+        let relative_target = PathBuf::from(format!(
+            "../docutilsrs_missing_cli_target_{id}.rst"
+        ));
+        let patterns = vec!["../*.rst".to_string()];
+        assert!(
+            check_include_source_root(&relative_target, &absolute_root, &patterns).is_err()
+        );
     }
 
     #[test]
@@ -950,6 +995,8 @@ mod tests {
         // Absolute glob pattern matches canonical absolute path.
         let abs_pat = format!("{}/README.md", tmp.canonicalize().unwrap().display());
         assert!(check_include_source_root(&readme, &root, &[abs_pat]).is_ok());
+        let abs_miss = format!("{}/missing.md", tmp.canonicalize().unwrap().display());
+        assert!(check_include_source_root(&readme, &root, &[abs_miss]).is_err());
 
         // Symlink inside docs/ pointing to secret outside docs/ must canonicalize before matching.
         #[cfg(unix)]

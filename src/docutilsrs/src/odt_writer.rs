@@ -522,4 +522,166 @@ mod tests {
         );
         assert!(bytes.windows(4).any(|w| w == 0x04034b50u32.to_le_bytes()));
     }
+
+    #[test]
+    fn content_xml_handles_titles_extensions_raw_nodes_and_rowspans() {
+        use std::collections::BTreeMap;
+
+        use pyo3::prelude::*;
+        use pyo3::types::PyDict;
+
+        let visit_only_class = "OdtVisitWithoutDepartCoverage";
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            let visit = py
+                .eval(c"lambda attrs: 'open'", Some(&globals), None)
+                .unwrap()
+                .unbind();
+            crate::plugins::register_node_visitor(
+                visit_only_class.to_string(),
+                "odt".to_string(),
+                visit,
+                None,
+            );
+        });
+
+        let mut tree = Doctree::new_document("branches.odt");
+        let root = tree.root();
+        tree.set_kind(
+            root,
+            NodeKind::Document {
+                source: "branches.odt".into(),
+                ids: String::new(),
+                names: String::new(),
+                title: "ODT title".into(),
+            },
+        );
+
+        let quote = tree.append(root, NodeKind::BlockQuote);
+        let quoted_paragraph = tree.append(quote, NodeKind::Paragraph);
+        tree.append(quoted_paragraph, NodeKind::Text("quoted paragraph".into()));
+        tree.append(quote, NodeKind::Text("flattened quote child".into()));
+
+        let rows = tree.append(
+            root,
+            NodeKind::Entry {
+                morecols: 0,
+                morerows: 1,
+                classes: String::new(),
+            },
+        );
+        tree.append(rows, NodeKind::Text("rowspan".into()));
+
+        let columns = tree.append(
+            root,
+            NodeKind::Entry {
+                morecols: 1,
+                morerows: 0,
+                classes: String::new(),
+            },
+        );
+        tree.append(columns, NodeKind::Text("colspan".into()));
+
+        tree.append(
+            root,
+            NodeKind::Image {
+                uri: "with-alt.png".into(),
+                alt: Some("image description".into()),
+                width: None,
+                height: None,
+                classes: String::new(),
+            },
+        );
+        tree.append(
+            root,
+            NodeKind::Image {
+                uri: "without-alt.png".into(),
+                alt: None,
+                width: None,
+                height: None,
+                classes: String::new(),
+            },
+        );
+
+        let literal_block = tree.append(
+            root,
+            NodeKind::LiteralBlock {
+                ids: None,
+                classes: String::new(),
+                caption: None,
+                source: None,
+            },
+        );
+        tree.append(literal_block, NodeKind::Text("first line\nsecond line".into()));
+        let ignored_literal_child = tree.append(literal_block, NodeKind::Paragraph);
+        tree.append(
+            ignored_literal_child,
+            NodeKind::Text("ignored literal child".into()),
+        );
+
+        let odt_raw = tree.append(
+            root,
+            NodeKind::Raw {
+                format: "odt".into(),
+            },
+        );
+        tree.append(odt_raw, NodeKind::Text("ODT raw".into()));
+        let raw_paragraph = tree.append(odt_raw, NodeKind::Paragraph);
+        tree.append(raw_paragraph, NodeKind::Text("ignored ODT child".into()));
+
+        let other_raw = tree.append(
+            root,
+            NodeKind::Raw {
+                format: "html".into(),
+            },
+        );
+        tree.append(other_raw, NodeKind::Text("ignored HTML raw".into()));
+
+        let unknown_extension = tree.append(
+            root,
+            NodeKind::Extension {
+                class_name: "OdtNoVisitorCoverage".into(),
+                attrs: BTreeMap::new(),
+            },
+        );
+        tree.append(
+            unknown_extension,
+            NodeKind::Text("fallback extension".into()),
+        );
+
+        let visit_only_extension = tree.append(
+            root,
+            NodeKind::Extension {
+                class_name: visit_only_class.into(),
+                attrs: BTreeMap::new(),
+            },
+        );
+        tree.append(
+            visit_only_extension,
+            NodeKind::Text("visit-only child".into()),
+        );
+
+        let xml = build_content_xml(&tree);
+        assert!(xml.contains("ODT title"));
+        assert!(xml.contains("table:number-rows-spanned=\"2\""));
+        assert!(xml.contains("table:number-columns-spanned=\"2\""));
+        assert!(xml.contains("<text:line-break/>"));
+        assert!(xml.contains("<svg:desc"));
+        assert!(xml.contains("first line</text:p>\n<text:p"));
+        assert!(xml.contains("second line"));
+        assert!(!xml.contains("ignored literal child"));
+        assert!(xml.contains("ODT raw"));
+        assert!(!xml.contains("ignored ODT child"));
+        assert!(!xml.contains("ignored HTML raw"));
+        assert!(xml.contains("fallback extension"));
+        assert!(xml.contains("openvisit-only child"));
+
+        let mut non_document = Doctree::new_document("non-document.odt");
+        non_document.set_kind(
+            non_document.root(),
+            NodeKind::Text("not a document".into()),
+        );
+        let xml = build_content_xml(&non_document);
+        assert!(!xml.contains("<text:p text:style-name=\"Title\">"));
+    }
 }

@@ -218,7 +218,7 @@ fn node_text(tree: &Doctree, id: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{notebook, notebook_from_doctree, notebook_with_format};
-    use crate::{ParserOptions, parse_rst};
+    use crate::{Doctree, NodeKind, ParserOptions, parse_rst};
     use nbformat::{Notebook, parse_notebook};
 
     #[test]
@@ -231,13 +231,12 @@ mod tests {
             _ => panic!("expected v4 notebook"),
         };
         assert!(notebook.cells.len() >= 3);
-        assert!(matches!(
-            notebook
-                .cells
-                .iter()
-                .find(|cell| matches!(cell, nbformat::v4::Cell::Code { .. })),
-            Some(nbformat::v4::Cell::Code { .. })
-        ));
+        let code_cells = notebook
+            .cells
+            .iter()
+            .filter(|cell| matches!(cell, nbformat::v4::Cell::Code { .. }))
+            .count();
+        assert_eq!(code_cells, 1);
         let markdown = notebook_with_format(&tree, "myst").unwrap();
         assert!(markdown.contains("# Guide"));
         assert!(markdown.contains("Paragraph."));
@@ -265,5 +264,152 @@ mod tests {
         )
         .unwrap();
         assert!(notebook.cells.is_empty());
+    }
+
+    #[test]
+    fn writes_supported_nodes_and_empty_content_without_losing_cells() {
+        let mut tree = Doctree::new_document("coverage.rst");
+        let root = tree.root();
+
+        let empty_section = tree.append(
+            root,
+            NodeKind::Section {
+                ids: String::new(),
+                names: String::new(),
+                classes: String::new(),
+            },
+        );
+        tree.append(empty_section, NodeKind::Title);
+
+        let section = tree.append(
+            root,
+            NodeKind::Section {
+                ids: String::new(),
+                names: String::new(),
+                classes: String::new(),
+            },
+        );
+        let heading = tree.append(section, NodeKind::Title);
+        tree.append(heading, NodeKind::Text("Heading".into()));
+        let section_paragraph = tree.append(section, NodeKind::Paragraph);
+        tree.append(section_paragraph, NodeKind::Text("Section content".into()));
+
+        tree.append(root, NodeKind::Paragraph);
+        let paragraph = tree.append(root, NodeKind::Paragraph);
+        tree.append(paragraph, NodeKind::Text("Paragraph".into()));
+
+        let code_without_language = tree.append(
+            root,
+            NodeKind::LiteralBlock {
+                ids: None,
+                classes: "code !!!".into(),
+                caption: None,
+                source: None,
+            },
+        );
+        tree.append(code_without_language, NodeKind::Text("print(1)".into()));
+        tree.append(
+            root,
+            NodeKind::LiteralBlock {
+                ids: None,
+                classes: "code".into(),
+                caption: None,
+                source: Some(String::new()),
+            },
+        );
+        tree.append(
+            root,
+            NodeKind::LiteralBlock {
+                ids: None,
+                classes: "code rust".into(),
+                caption: None,
+                source: Some("fn main() {}".into()),
+            },
+        );
+        let literal = tree.append(
+            root,
+            NodeKind::LiteralBlock {
+                ids: None,
+                classes: "literal".into(),
+                caption: None,
+                source: None,
+            },
+        );
+        tree.append(literal, NodeKind::Text("literal text".into()));
+
+        let raw = tree.append(
+            root,
+            NodeKind::Raw {
+                format: "html".into(),
+            },
+        );
+        tree.append(raw, NodeKind::Text("<p>raw</p>".into()));
+
+        let bullets = tree.append(root, NodeKind::BulletList { bullet: '-' });
+        let bullet = tree.append(bullets, NodeKind::ListItem);
+        tree.append(bullet, NodeKind::Text("bullet".into()));
+
+        let enumerated = tree.append(
+            root,
+            NodeKind::EnumeratedList {
+                enumtype: "arabic",
+                prefix: String::new(),
+                suffix: ".".into(),
+                start: None,
+            },
+        );
+        let item = tree.append(enumerated, NodeKind::ListItem);
+        tree.append(item, NodeKind::Text("numbered".into()));
+
+        let quote = tree.append(root, NodeKind::BlockQuote);
+        tree.append(quote, NodeKind::Text("quoted".into()));
+        let admonition = tree.append(root, NodeKind::Admonition { kind: "note" });
+        tree.append(admonition, NodeKind::Text("note".into()));
+        let generic = tree.append(
+            root,
+            NodeKind::GenericAdmonition {
+                title: "Custom".into(),
+                classes: String::new(),
+            },
+        );
+        tree.append(generic, NodeKind::Text("custom".into()));
+
+        tree.append(root, NodeKind::Title);
+        let container = tree.append(
+            root,
+            NodeKind::Container {
+                classes: String::new(),
+            },
+        );
+        tree.append(container, NodeKind::Text("fallback".into()));
+        tree.append(
+            root,
+            NodeKind::Container {
+                classes: String::new(),
+            },
+        );
+        tree.append(root, NodeKind::Text("plain text".into()));
+
+        let notebook = notebook_from_doctree(
+            &tree,
+            &ParserOptions {
+                raw_enabled: true,
+                ..ParserOptions::default()
+            },
+        )
+        .unwrap();
+        let code_cells = notebook
+            .cells
+            .iter()
+            .filter(|cell| matches!(cell, nbformat::v4::Cell::Code { .. }))
+            .count();
+        let raw_cells = notebook
+            .cells
+            .iter()
+            .filter(|cell| matches!(cell, nbformat::v4::Cell::Raw { .. }))
+            .count();
+        assert_eq!(notebook.cells.len(), 16);
+        assert_eq!(code_cells, 3);
+        assert_eq!(raw_cells, 1);
     }
 }

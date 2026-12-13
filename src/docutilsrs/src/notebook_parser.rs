@@ -73,54 +73,58 @@ pub fn parse_notebook_to_doctree_with_options(
     let mut tree = Doctree::new_document(source_path);
     let root = tree.root();
     for cell in notebook.cells {
-        match cell {
-            Cell::Markdown { source, .. } => {
-                let markdown = source.concat();
-                match options.markdown_mode {
-                    NotebookMarkdownMode::Myst => {
-                        parse_myst_markdown(&mut tree, root, &markdown);
-                    }
-                    NotebookMarkdownMode::Text => {
-                        parse_text(&mut tree, root, &markdown);
-                    }
-                }
-            }
-            Cell::Code {
-                metadata, source, ..
-            } => {
-                let language = metadata
-                    .additional
-                    .get("language")
-                    .and_then(serde_json::Value::as_str)
-                    .map(safe_language)
-                    .unwrap_or_else(|| "text".into());
-                let code = source.concat();
-                let block = tree.append(
-                    tree.root(),
-                    NodeKind::LiteralBlock {
-                        ids: None,
-                        classes: format!("code {language}"),
-                        caption: None,
-                        source: Some(code.clone()),
-                    },
-                );
-                tree.append(block, NodeKind::Text(code));
-            }
-            Cell::Raw {
-                metadata, source, ..
-            } if options.parser_options.raw_enabled => {
-                let raw = tree.append(
-                    root,
-                    NodeKind::Raw {
-                        format: metadata.format.unwrap_or_else(|| "html".into()),
-                    },
-                );
-                tree.append(raw, NodeKind::Text(source.concat()));
-            }
-            Cell::Raw { .. } => {}
-        }
+        append_cell(&mut tree, root, cell, options);
     }
     Ok(tree)
+}
+
+fn append_cell(tree: &mut Doctree, root: usize, cell: Cell, options: &NotebookParseOptions) {
+    match cell {
+        Cell::Code {
+            metadata, source, ..
+        } => {
+            let language = metadata
+                .additional
+                .get("language")
+                .and_then(serde_json::Value::as_str)
+                .map(safe_language)
+                .unwrap_or_else(|| "text".into());
+            let code = source.concat();
+            let block = tree.append(
+                root,
+                NodeKind::LiteralBlock {
+                    ids: None,
+                    classes: format!("code {language}"),
+                    caption: None,
+                    source: Some(code.clone()),
+                },
+            );
+            tree.append(block, NodeKind::Text(code));
+        }
+        Cell::Markdown { source, .. } => {
+            let markdown = source.concat();
+            match options.markdown_mode {
+                NotebookMarkdownMode::Myst => {
+                    parse_myst_markdown(tree, root, &markdown);
+                }
+                NotebookMarkdownMode::Text => {
+                    parse_text(tree, root, &markdown);
+                }
+            }
+        }
+        Cell::Raw {
+            metadata, source, ..
+        } if options.parser_options.raw_enabled => {
+            let raw = tree.append(
+                root,
+                NodeKind::Raw {
+                    format: metadata.format.unwrap_or_else(|| "html".into()),
+                },
+            );
+            tree.append(raw, NodeKind::Text(source.concat()));
+        }
+        Cell::Raw { .. } => {}
+    }
 }
 
 /// Native parser adapter registered for notebook and script file types.
@@ -134,6 +138,7 @@ impl NativeSourceParser for NotebookSourceParser {
 
     fn supported_filetypes(&self) -> &[&str] {
         &[
+            "notebook",
             "ipynb",
             "jl:light",
             "jl:percent",
@@ -147,7 +152,6 @@ impl NativeSourceParser for NotebookSourceParser {
             "md",
             "myst",
             "nbconvertrs",
-            "notebook",
             "pandoc",
             "py:light",
             "py:percent",
@@ -321,10 +325,12 @@ fn safe_language(language: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        NotebookMarkdownMode, NotebookParseOptions, parse_notebook_to_doctree,
-        parse_notebook_to_doctree_with_options, register_notebook_parser,
+        NotebookMarkdownMode, NotebookParseOptions, append_cell, parse_myst_markdown,
+        parse_notebook_to_doctree, parse_notebook_to_doctree_with_options,
+        register_notebook_parser,
     };
-    use crate::{DocumentFormat, NodeKind, ParserOptions};
+    use crate::{Doctree, DocumentFormat, NodeKind, ParserOptions};
+    use nbformat::v4::{Cell, CellMetadata};
     use std::path::Path;
 
     #[test]
@@ -378,9 +384,14 @@ mod tests {
             !(0..tree.nodes_len())
                 .any(|id| matches!(tree.node(id).kind, NodeKind::LiteralBlock { .. }))
         );
-        assert!((0..tree.nodes_len()).any(|id| {
-            matches!(&tree.node(id).kind, NodeKind::Text(text) if text.contains(".. raw:: html"))
-        }));
+        let text = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Text(value) => Some(value.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains(".. raw:: html"));
     }
 
     #[test]
@@ -398,6 +409,83 @@ mod tests {
             (0..tree.nodes_len())
                 .any(|id| matches!(tree.node(id).kind, NodeKind::LiteralBlock { .. }))
         );
+    }
+
+    #[test]
+    fn markdown_parser_handles_nested_headings_and_fence_edges() {
+        let mut tree = Doctree::new_document("guide.md");
+        let root = tree.root();
+        parse_myst_markdown(
+            &mut tree,
+            root,
+            "\n# Top\n## Child\n### Nested\n# Next\n####### Too deep\n#No space\nParagraph\n\n```rust\nfn main() {}\n```\n```\n```\n```!!!\ncode\n```\n```python\nunfinished",
+        );
+
+        let sections = (0..tree.nodes_len())
+            .filter(|&id| matches!(&tree.node(id).kind, NodeKind::Section { .. }))
+            .count();
+        let literal_blocks = (0..tree.nodes_len())
+            .filter(|&id| matches!(&tree.node(id).kind, NodeKind::LiteralBlock { .. }))
+            .count();
+        assert_eq!(sections, 4);
+        assert_eq!(literal_blocks, 4);
+    }
+
+    #[test]
+    fn empty_input_format_falls_back_and_raw_cells_are_preserved_when_enabled() {
+        let source = r#"{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"code","id":"code-0","metadata":{},"execution_count":null,"source":"print(1)","outputs":[]},{"cell_type":"raw","id":"raw-0","metadata":{},"source":"<p>raw</p>"}]}"#;
+        let tree = parse_notebook_to_doctree_with_options(
+            source,
+            "guide.ipynb",
+            &NotebookParseOptions {
+                input_format: Some("  ".into()),
+                parser_options: ParserOptions {
+                    raw_enabled: true,
+                    ..ParserOptions::default()
+                },
+                ..NotebookParseOptions::default()
+            },
+        )
+        .unwrap();
+
+        let literal_classes = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::LiteralBlock { classes, .. } => Some(classes.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let raw_formats = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Raw { format } => Some(format.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(literal_classes, vec!["code text"]);
+        assert_eq!(raw_formats, vec!["html"]);
+    }
+
+    #[test]
+    fn raw_cells_are_ignored_when_raw_is_disabled() {
+        let mut tree = Doctree::new_document("guide.ipynb");
+        let root = tree.root();
+        let original_node_count = tree.nodes_len();
+        append_cell(
+            &mut tree,
+            root,
+            Cell::Raw {
+                id: nbformat::v4::CellId::new("raw-0").unwrap(),
+                metadata: CellMetadata::default(),
+                source: vec!["<p>raw</p>".into()],
+            },
+            &NotebookParseOptions {
+                parser_options: ParserOptions {
+                    raw_enabled: false,
+                    ..ParserOptions::default()
+                },
+                ..NotebookParseOptions::default()
+            },
+        );
+        assert_eq!(tree.nodes_len(), original_node_count);
     }
 
     #[test]

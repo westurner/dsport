@@ -1,6 +1,6 @@
 mod common;
 
-use docutilsrs::{cli::LatexOptions, latex};
+use docutilsrs::{cli::LatexOptions, latex, latex_body};
 
 #[test]
 fn test_latex_coverage() {
@@ -155,4 +155,107 @@ fn test_latex_covers_empty_refid_citation_title_and_raw_variants() {
     assert!(tex.contains(r"\footnote{Citation body}"));
     assert!(tex.contains(r"\footnotemark{}"));
     assert!(!tex.contains("<b>ignored</b>"));
+}
+
+#[test]
+fn test_latex_covers_sparse_nodes_and_optional_extension_hooks() {
+    use std::collections::BTreeMap;
+
+    use docutilsrs::doctree::{Doctree, NodeKind};
+    use docutilsrs::plugins::register_node_visitor;
+    use pyo3::prelude::*;
+    use pyo3::types::PyDict;
+
+    let visit_only_class = "LatexVisitWithoutDepartCoverage";
+    Python::attach(|py| {
+        let globals = PyDict::new(py);
+        let visit = py
+            .eval(c"lambda attrs: 'open'", Some(&globals), None)
+            .unwrap()
+            .unbind();
+        register_node_visitor(
+            visit_only_class.to_string(),
+            "latex".to_string(),
+            visit,
+            None,
+        );
+    });
+
+    let mut tree = Doctree::new_document("sparse-nodes.rst");
+    let root = tree.root();
+
+    let comment = tree.append(root, NodeKind::Comment);
+    tree.append(comment, NodeKind::Text("comment".into()));
+    tree.append(comment, NodeKind::Paragraph);
+
+    let entry = tree.append(
+        root,
+        NodeKind::Entry {
+            morecols: 0,
+            morerows: 0,
+            classes: String::new(),
+        },
+    );
+    tree.append(entry, NodeKind::Text("entry fallback".into()));
+
+    let raw = tree.append(
+        root,
+        NodeKind::Raw {
+            format: "latex".into(),
+        },
+    );
+    tree.append(raw, NodeKind::Text("raw text".into()));
+    let raw_paragraph = tree.append(raw, NodeKind::Paragraph);
+    tree.append(raw_paragraph, NodeKind::Text("ignored raw child".into()));
+
+    let unknown_extension = tree.append(
+        root,
+        NodeKind::Extension {
+            class_name: "LatexNoVisitorCoverage".into(),
+            attrs: BTreeMap::new(),
+        },
+    );
+    tree.append(
+        unknown_extension,
+        NodeKind::Text("fallback extension".into()),
+    );
+
+    let visit_only_extension = tree.append(
+        root,
+        NodeKind::Extension {
+            class_name: visit_only_class.into(),
+            attrs: BTreeMap::new(),
+        },
+    );
+    tree.append(
+        visit_only_extension,
+        NodeKind::Text("visit-only child".into()),
+    );
+
+    let body = latex_body(
+        &tree,
+        &LatexOptions::default(),
+        &common::coverage_common_options(),
+    );
+    assert!(body.contains("% comment"));
+    assert!(body.contains("entry fallback"));
+    assert!(body.contains("raw text"));
+    assert!(!body.contains("ignored raw child"));
+    assert!(body.contains("fallback extension"));
+    assert!(body.contains("openvisit-only child"));
+}
+
+#[test]
+fn test_latex_handles_a_non_document_root_without_a_title() {
+    use docutilsrs::doctree::{Doctree, NodeKind};
+
+    let mut tree = Doctree::new_document("non-document-root.rst");
+    tree.set_kind(tree.root(), NodeKind::Text("not a document".into()));
+    let output = latex(
+        &tree,
+        &LatexOptions::default(),
+        &common::coverage_common_options(),
+    );
+    assert!(output.starts_with("\\documentclass{article}"));
+    assert!(!output.contains("\\title{"));
 }

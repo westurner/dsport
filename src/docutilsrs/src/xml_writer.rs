@@ -634,12 +634,24 @@ mod tests {
                 let name = rest.trim_end_matches('>').to_string();
                 assert_eq!(stack.pop(), Some(name), "mismatched closing tag");
             } else if let Some(rest) = trimmed.strip_prefix('<') {
-                if let Some(name_end) = rest.find([' ', '>']) {
-                    stack.push(rest[..name_end].to_string());
-                }
+                let name_end = rest
+                    .find([' ', '>'])
+                    .expect("generated opening tags must have names");
+                stack.push(rest[..name_end].to_string());
             }
         }
         assert!(stack.is_empty(), "unclosed tags remain: {stack:?}");
+    }
+
+    #[test]
+    fn empty_text_nodes_emit_nothing() {
+        let mut tree = Doctree::new_document("empty.rst");
+        let id = tree.append(tree.root(), NodeKind::Text(String::new()));
+        let mut output = String::new();
+
+        write_node_enter(&tree, id, 0, &mut output);
+
+        assert!(output.is_empty());
     }
 
     #[test]

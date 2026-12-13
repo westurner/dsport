@@ -292,4 +292,62 @@ mod tests {
         assert_eq!(normalize_language("default", ">>> answer()"), "pycon");
         assert_eq!(normalize_language("pycon3", ">>> answer()"), "pycon");
     }
+
+    #[test]
+    fn guess_language_uses_python_lexer_without_losing_source_text() {
+        let code = "def answer():\n    return 42";
+        let reconstruct = |spans: Vec<Span>| {
+            spans
+                .iter()
+                .map(|(_, value)| value.as_str())
+                .collect::<String>()
+        };
+        let python = Python::attach(|_| tokenize("python", code))
+            .expect("Python lexer should tokenize source");
+        assert_eq!(reconstruct(python), code);
+
+        let guessed = Python::attach(|_| tokenize("guess", code))
+            .expect("Pygments should guess Python source");
+        assert_eq!(reconstruct(guessed), code);
+    }
+
+    #[test]
+    fn bridge_preserves_unstyled_python_whitespace() {
+        let spans = Python::attach(|_| tokenize_bridge("python", " # comment\n"))
+            .expect("Python bridge should tokenize source");
+        assert_eq!(
+            spans,
+            vec![
+                (None, " ".to_string()),
+                (Some("comment single".to_string()), "# comment".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn bridge_respects_disabled_pygments() {
+        let spans = Python::attach(|py| {
+            let analyzer = py.import("docutils.utils.code_analyzer").unwrap();
+            let original = analyzer
+                .getattr("with_pygments")
+                .unwrap()
+                .extract::<bool>()
+                .unwrap();
+            analyzer.setattr("with_pygments", false).unwrap();
+            let spans = tokenize_bridge("python", "print(42)");
+            analyzer.setattr("with_pygments", original).unwrap();
+            spans
+        });
+        assert_eq!(spans, None);
+    }
+
+    #[test]
+    fn trailing_newline_cleanup_handles_empty_spans() {
+        let empty: Vec<Span> = std::hint::black_box(Vec::new());
+        assert_eq!(strip_trailing_newline(empty), Vec::new());
+        assert_eq!(
+            strip_trailing_newline(vec![(None, "\n".into())]),
+            Vec::new()
+        );
+    }
 }

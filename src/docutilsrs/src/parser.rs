@@ -979,20 +979,6 @@ fn parse_blocks_with_opts(
             let mut items: Vec<Vec<Block>> = Vec::new();
             while i < lines.len() {
                 let l = lines[i];
-                if l.trim().is_empty() {
-                    let mut j = i + 1;
-                    while j < lines.len() && lines[j].trim().is_empty() {
-                        j += 1;
-                    }
-                    if j < lines.len()
-                        && at_indent(lines[j], base_indent)
-                        && bullet_marker(&lines[j][base_indent..]).map(|(b, _)| b) == Some(bullet)
-                    {
-                        i = j;
-                        continue;
-                    }
-                    break;
-                }
                 if !at_indent(l, base_indent) {
                     break;
                 }
@@ -1022,10 +1008,6 @@ fn parse_blocks_with_opts(
                             // Trim trailing blanks we added.
                             break;
                         }
-                        if at_indent(cl, base_indent) && bullet_marker(&cl[base_indent..]).is_some()
-                        {
-                            break;
-                        }
                         item_lines.push(cl.to_string());
                         i += 1;
                     }
@@ -1050,24 +1032,6 @@ fn parse_blocks_with_opts(
             let mut items: Vec<Vec<Block>> = Vec::new();
             while i < lines.len() {
                 let l = lines[i];
-                if l.trim().is_empty() {
-                    let mut j = i + 1;
-                    while j < lines.len() && lines[j].trim().is_empty() {
-                        j += 1;
-                    }
-                    let cont = j < lines.len()
-                        && at_indent(lines[j], base_indent)
-                        && enum_marker(&lines[j][base_indent..])
-                            .map(|m| {
-                                m.1 == prefix && m.2 == suffix && value_matches(enumtype, &m.3)
-                            })
-                            .unwrap_or(false);
-                    if cont {
-                        i = j;
-                        continue;
-                    }
-                    break;
-                }
                 if !at_indent(l, base_indent) {
                     break;
                 }
@@ -1091,9 +1055,6 @@ fn parse_blocks_with_opts(
                         continue;
                     }
                     if !at_indent(cl, item_indent) {
-                        break;
-                    }
-                    if at_indent(cl, base_indent) && enum_marker(&cl[base_indent..]).is_some() {
                         break;
                     }
                     item_lines.push(cl.to_string());
@@ -1696,7 +1657,7 @@ fn field_marker(line: &str) -> Option<(String, &str)> {
     // (no embedded backslashes / inline markup in name).
     let colon = rest.find(':')?;
     let name = &rest[..colon];
-    if name.is_empty() || name.contains('\n') {
+    if name.is_empty() {
         return None;
     }
     let body = &rest[colon + 1..];
@@ -1718,31 +1679,12 @@ fn parse_field_list(
 ) -> Option<Block> {
     let mut i = *i_ref;
     let l = lines[i];
-    if !at_indent(l, base_indent) {
-        return None;
-    }
     let after = &l[base_indent..];
     field_marker(after)?;
 
     let mut items: Vec<FieldItem> = Vec::new();
     while i < lines.len() {
         let l = lines[i];
-        if l.trim().is_empty() {
-            // Field-list ends on blank line unless next non-blank is another
-            // field at the same indent.
-            let mut j = i + 1;
-            while j < lines.len() && lines[j].trim().is_empty() {
-                j += 1;
-            }
-            if j < lines.len()
-                && at_indent(lines[j], base_indent)
-                && field_marker(&lines[j][base_indent..]).is_some()
-            {
-                i = j;
-                continue;
-            }
-            break;
-        }
         if !at_indent(l, base_indent) {
             break;
         }
@@ -1806,14 +1748,6 @@ fn parse_def_list(
     let i_start = *i_ref;
     // Definition-list items may have multiple consecutive terms sharing a
     // single indented definition, as in glossary entries with synonyms.
-    let term_line = lines[i_start];
-    if !at_indent(term_line, base_indent) {
-        return None;
-    }
-    let term_text = &term_line[base_indent..];
-    if term_text.trim().is_empty() {
-        return None;
-    }
     if i_start + 1 >= lines.len() {
         return None;
     }
@@ -1824,36 +1758,12 @@ fn parse_def_list(
     if leading_spaces(next).unwrap_or(0) < base_indent {
         return None;
     }
-    // Term must not match any other construct.
-    if bullet_marker(term_text).is_some()
-        || enum_marker(term_text).is_some()
-        || field_marker(term_text).is_some()
-        || is_explicit_start(term_text)
-    {
-        return None;
-    }
 
     let mut i = i_start;
     let mut items: Vec<DefItem> = Vec::new();
     'items: while i < lines.len() {
         let item_start = i;
         let l = lines[i];
-        if l.trim().is_empty() {
-            // Lookahead: another term + indented def?
-            let mut j = i + 1;
-            while j < lines.len() && lines[j].trim().is_empty() {
-                j += 1;
-            }
-            if j + 1 < lines.len()
-                && at_indent(lines[j], base_indent)
-                && !lines[j][base_indent..].trim().is_empty()
-                && leading_spaces(lines[j + 1]).unwrap_or(0) > base_indent
-            {
-                i = j;
-                continue;
-            }
-            break;
-        }
         if !at_indent(l, base_indent) {
             break;
         }
@@ -1867,8 +1777,7 @@ fn parse_def_list(
                 ),
                 None => (raw_term, None),
             };
-            if term.0.is_empty()
-                || bullet_marker(&term.0).is_some()
+            if bullet_marker(&term.0).is_some()
                 || enum_marker(&term.0).is_some()
                 || field_marker(&term.0).is_some()
                 || is_explicit_start(&term.0)
@@ -1894,10 +1803,6 @@ fn parse_def_list(
                 break;
             }
             if indent < base_indent {
-                if items.is_empty() {
-                    *i_ref = i_start;
-                    return None;
-                }
                 i = item_start;
                 break 'items;
             }
@@ -1923,10 +1828,6 @@ fn parse_def_list(
         let refs: Vec<&str> = def_lines.iter().map(|s| s.as_str()).collect();
         let definition = parse_blocks_with_opts(&refs, def_indent, 0, opts);
         items.push(DefItem { terms, definition });
-    }
-    if items.is_empty() {
-        *i_ref = i_start;
-        return None;
     }
     *i_ref = i;
     Some(Block::DefinitionList { items })
@@ -2370,9 +2271,7 @@ fn parse_directive(
                 break;
             }
             let signature = args.trim_end();
-            let Some(signature) = signature.strip_suffix('\\') else {
-                break;
-            };
+            let signature = &signature[..signature.len() - 1];
             args = format!("{} {}", signature.trim_end(), continuation.trim());
             *i_ref = continuation_index;
         }
@@ -2466,8 +2365,8 @@ fn parse_directive(
                 children,
             }
         }
-        "attention" | "caution" | "danger" | "error" | "hint" 
-        | "important" | "note" | "seealso" | "tip" | "warning" => {
+        "attention" | "caution" | "danger" | "error" | "hint" | "important" | "note"
+        | "seealso" | "tip" | "warning" => {
             let kind: &'static str = match name.as_str() {
                 "note" => "note",
                 "warning" => "warning",
@@ -2698,7 +2597,7 @@ fn parse_directive(
                 }
             }
         }
-        "attribute" | "autoattribute" | "autoclass" | "autodata" | "autoexception" 
+        "attribute" | "autoattribute" | "autoclass" | "autodata" | "autoexception"
         | "autofunction" | "automethod" | "autosummary" => {
             let title = args.trim().to_string();
             *i_ref += 1;
@@ -2784,8 +2683,8 @@ fn parse_directive(
                         match key.as_str() {
                             "caption" => caption = Some(value.trim().to_string()),
                             "linenos" | "number-lines" => line_numbers = true,
-                            "emphasize-lines" | "lineno-start" | "dedent" | "force"
-                            | "name" | "class" => {}
+                            "emphasize-lines" | "lineno-start" | "dedent" | "force" | "name"
+                            | "class" => {}
                             _ => break,
                         }
                         j += 1;
@@ -2950,9 +2849,9 @@ fn parse_directive(
             let name = args.trim();
             Block::DefaultRole((!name.is_empty()).then(|| name.to_owned()))
         }
-        "deprecated" 
-        | "versionadded" | "versionchanged" | "versiondeprecated" | "versionremoved"
-        | "version-added" | "version-changed" | "version-deprecated" | "version-removed" => {
+        "deprecated" | "versionadded" | "versionchanged" | "versiondeprecated"
+        | "versionremoved" | "version-added" | "version-changed" | "version-deprecated"
+        | "version-removed" => {
             let kind = match name.as_str() {
                 "versionadded" | "version-added" => "added",
                 "versionchanged" | "version-changed" => "changed",
@@ -3029,9 +2928,8 @@ fn parse_directive(
             }
             let mut body_indent = None;
             if j < lines.len() {
-                if let Some(ind) = leading_spaces(lines[j])
-                    && ind > base_indent
-                {
+                let ind = leading_spaces(lines[j]).expect("blank image option lines were skipped");
+                if ind > base_indent {
                     body_indent = Some(ind);
                     while j < lines.len() {
                         let l = lines[j];
@@ -3553,7 +3451,10 @@ fn parse_directive(
                     message: "\"raw\" directive disabled.".to_string(),
                 };
             }
-            let body_text = inner[option_lines..].join("\n").trim_start_matches('\n').to_string();
+            let body_text = inner[option_lines..]
+                .join("\n")
+                .trim_start_matches('\n')
+                .to_string();
             if let Some(file_path) = file_opt {
                 if !body_text.trim().is_empty() {
                     return Block::SystemMessage {
@@ -3566,7 +3467,9 @@ fn parse_directive(
                         Ok(text) => Block::Raw { format, text },
                         Err(err) => Block::SystemMessage {
                             line: source_line,
-                            message: format!("Problems with \"raw\" directive path {file_path:?}: {err}"),
+                            message: format!(
+                                "Problems with \"raw\" directive path {file_path:?}: {err}"
+                            ),
                         },
                     },
                     Err(msg) => Block::Warning {
@@ -3748,8 +3651,7 @@ fn parse_directive(
                 let base = rest.trim_matches(|c| c == '(' || c == ')').trim();
                 let r = r.trim();
                 if !r.is_empty() && !base.is_empty() {
-                    let canonical =
-                        crate::roles::role(base).unwrap_or_else(|| base.to_lowercase());
+                    let canonical = crate::roles::role(base).unwrap_or_else(|| base.to_lowercase());
                     crate::roles::register_local_role(r, &canonical);
                 }
             } else if !spec.is_empty() {
@@ -3870,8 +3772,7 @@ fn parse_directive(
                 opts.security,
                 opts.base_dir,
                 opts.include_depth,
-            )
-            {
+            ) {
                 return Block::PluginResult(blocks);
             }
             let body_text = inner.join("\n");
@@ -4146,9 +4047,6 @@ fn parse_grid_table(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Op
         if top == bottom_row || left == right_col || (top as i64) <= done[left] {
             continue;
         }
-        if block[top][left] != b'+' {
-            continue;
-        }
         let result = scan_right(top, left, &block, bottom_row, right_col);
         let Some((bottom, right, rs, cs)) = result else {
             continue;
@@ -4175,7 +4073,7 @@ fn parse_grid_table(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> Op
 
     let rowseps_v: Vec<usize> = rowseps.into_iter().collect();
     let colseps_v: Vec<usize> = colseps.into_iter().collect();
-    if rowseps_v.len() < 2 || colseps_v.len() < 2 {
+    if rowseps_v.len() < 2 {
         return None;
     }
     let rowindex: std::collections::HashMap<usize, usize> =
@@ -4271,9 +4169,6 @@ fn parse_simple_table(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> 
             k += 1;
         }
     }
-    if cols.is_empty() {
-        return None;
-    }
     let col_widths: Vec<usize> = cols.iter().map(|(s, e)| e - s).collect();
     // Find next `===` line: that ends the header (if there's more before bottom)
     // or the table bottom.
@@ -4324,17 +4219,11 @@ fn parse_simple_table(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> 
             let mut head_rows = Vec::new();
             for k in start + 1..head_end {
                 let l = lines[k];
-                if l.trim().is_empty() {
-                    continue;
-                }
                 head_rows.push(split_row(&l[base_indent..]));
             }
             let mut body_rows = Vec::new();
             for k in head_end + 1..end_line {
                 let l = lines[k];
-                if l.trim().is_empty() {
-                    continue;
-                }
                 body_rows.push(split_row(&l[base_indent..]));
             }
             (head_rows, body_rows)
@@ -4342,9 +4231,6 @@ fn parse_simple_table(lines: &[&str], i_ref: &mut usize, base_indent: usize) -> 
             let mut body_rows = Vec::new();
             for k in start + 1..end_line {
                 let l = lines[k];
-                if l.trim().is_empty() {
-                    continue;
-                }
                 body_rows.push(split_row(&l[base_indent..]));
             }
             (Vec::new(), body_rows)
@@ -4440,6 +4326,288 @@ mod rich_paragraph_tests {
     use super::*;
 
     #[test]
+    fn indentation_helpers_handle_blank_and_short_lines() {
+        assert_eq!(at_indent("", 2), true);
+        assert_eq!(at_indent("x", 2), false);
+        assert_eq!(at_indent("x", 1), false);
+        assert_eq!(at_indent(" x", 1), true);
+
+        let security = crate::cli::ParserOptions::default();
+        let opts = BlockParseOpts {
+            security: &security,
+            base_dir: std::path::Path::new("."),
+            include_depth: 0,
+        };
+        assert!(parse_blocks_with_opts(&["outdented"], 2, 0, opts).is_empty());
+    }
+
+    #[test]
+    fn expand_tabs_uses_eight_column_stops_and_resets_after_newlines() {
+        assert_eq!(expand_tabs("plain text").as_ref(), "plain text");
+        assert_eq!(
+            expand_tabs("a\tb\n12345678\tend").as_ref(),
+            "a       b\n12345678        end"
+        );
+    }
+
+    #[test]
+    fn normalize_target_placement_handles_section_boundaries() {
+        fn append_section(tree: &mut Doctree, parent: NodeId, id: &str) -> NodeId {
+            tree.append(
+                parent,
+                NodeKind::Section {
+                    ids: id.into(),
+                    names: String::new(),
+                    classes: String::new(),
+                },
+            )
+        }
+
+        fn append_container(tree: &mut Doctree, parent: NodeId) -> NodeId {
+            tree.append(
+                parent,
+                NodeKind::Container {
+                    classes: String::new(),
+                },
+            )
+        }
+
+        let mut tree = Doctree::new_document("targets.rst");
+        let root = tree.root();
+
+        let movable_parent = append_container(&mut tree, root);
+        let first = append_section(&mut tree, movable_parent, "first");
+        tree.append(first, NodeKind::Title);
+        let target = tree.append(
+            first,
+            NodeKind::Target {
+                ids: "target".into(),
+                names: "target".into(),
+                refuri: String::new(),
+                anonymous: false,
+            },
+        );
+        let second = append_section(&mut tree, movable_parent, "second");
+        tree.append(second, NodeKind::Title);
+
+        let empty_parent = append_container(&mut tree, root);
+        let empty_first = append_section(&mut tree, empty_parent, "empty-first");
+        let empty_second = append_section(&mut tree, empty_parent, "empty-second");
+        tree.append(empty_second, NodeKind::Title);
+
+        let external_parent = append_container(&mut tree, root);
+        let external_target = tree.append(
+            external_parent,
+            NodeKind::Target {
+                ids: "external".into(),
+                names: "external".into(),
+                refuri: "https://example.test".into(),
+                anonymous: false,
+            },
+        );
+        let external_section = append_section(&mut tree, external_parent, "external-section");
+        tree.append(external_section, NodeKind::Title);
+
+        let nested_external_parent = append_container(&mut tree, root);
+        let nested_external_section =
+            append_section(&mut tree, nested_external_parent, "nested-external");
+        tree.append(nested_external_section, NodeKind::Title);
+        let nested_external_target = tree.append(
+            nested_external_section,
+            NodeKind::Target {
+                ids: "nested-external".into(),
+                names: "nested-external".into(),
+                refuri: "https://example.test/section".into(),
+                anonymous: false,
+            },
+        );
+        let nested_next_section =
+            append_section(&mut tree, nested_external_parent, "nested-next");
+        tree.append(nested_next_section, NodeKind::Title);
+
+        let non_section_parent = append_container(&mut tree, root);
+        let section = append_section(&mut tree, non_section_parent, "followed-by-paragraph");
+        tree.append(section, NodeKind::Title);
+        tree.append(non_section_parent, NodeKind::Paragraph);
+
+        normalize_target_placement(&mut tree);
+
+        assert_eq!(tree.node(first).children.len(), 1);
+        assert_eq!(tree.node(second).children[0], target);
+        assert!(tree.node(empty_first).children.is_empty());
+        assert_eq!(tree.node(empty_parent).children[0], empty_first);
+        assert_eq!(tree.node(external_parent).children[0], external_target);
+        assert_eq!(tree.node(external_parent).children[1], external_section);
+        assert_eq!(
+            tree.node(nested_external_section).children[1],
+            nested_external_target
+        );
+    }
+
+    #[test]
+    fn reference_heads_accept_valid_labels_and_reject_malformed_forms() {
+        assert_eq!(
+            parse_footnote_head("[note] body"),
+            Some(("note".into(), "body"))
+        );
+        assert_eq!(parse_footnote_head("[note]"), Some(("note".into(), "")));
+        assert_eq!(parse_footnote_head("[] body"), None);
+        assert_eq!(parse_footnote_head("[note]body"), None);
+        assert_eq!(parse_footnote_head("[note"), None);
+        assert_eq!(parse_footnote_head(" [note] body"), None);
+
+        assert!(!is_citation_label(""));
+        assert!(!is_citation_label("#"));
+        assert!(!is_citation_label("*"));
+        assert!(!is_citation_label("#named"));
+        assert!(!is_citation_label("123"));
+        assert!(is_citation_label("Knuth1986"));
+        assert!(is_citation_label("١"));
+
+        assert_eq!(
+            parse_target_inline("__ https://example.test"),
+            Some((String::new(), "https://example.test".into(), true))
+        );
+        assert_eq!(
+            parse_target_inline("__: https://example.test"),
+            Some((String::new(), "https://example.test".into(), true))
+        );
+        assert_eq!(parse_target_inline("__"), None);
+        assert_eq!(
+            parse_target_inline("_name: target"),
+            Some(("name".into(), "target".into(), false))
+        );
+        assert_eq!(
+            parse_target_inline("_`name`: target"),
+            Some(("name".into(), "target".into(), false))
+        );
+        assert_eq!(parse_target_inline("_`name: target"), None);
+        assert_eq!(parse_target_inline("_bad<name>: target"), None);
+        assert_eq!(parse_target_inline("_: target"), None);
+        assert_eq!(parse_target_inline("_name"), None);
+
+        assert_eq!(
+            parse_substitution_head("|name| tail"),
+            Some(("name".into(), "tail"))
+        );
+        assert_eq!(parse_substitution_head("|| tail"), None);
+        assert_eq!(parse_substitution_head("|name"), None);
+        assert_eq!(parse_substitution_head("name"), None);
+    }
+
+    #[test]
+    fn generated_ids_reidentify_a_local_target_matching_its_sibling_section() {
+        let mut tree = Doctree::new_document("target.rst");
+        let root = tree.root();
+        let target = tree.append(
+            root,
+            NodeKind::Target {
+                ids: "same-section".into(),
+                names: "same-section".into(),
+                refuri: String::new(),
+                anonymous: false,
+            },
+        );
+        let section = tree.append(
+            root,
+            NodeKind::Section {
+                ids: "same-section".into(),
+                names: "same-section".into(),
+                classes: String::new(),
+            },
+        );
+
+        assign_generated_ids(&mut tree, false);
+
+        let target_id = match &tree.node(target).kind {
+            NodeKind::Target { ids, .. } => ids.as_str(),
+            _ => panic!("target node must remain a target"),
+        };
+        let section_id = match &tree.node(section).kind {
+            NodeKind::Section { ids, .. } => ids.as_str(),
+            _ => panic!("section node must remain a section"),
+        };
+        assert_eq!(target_id, "id1");
+        assert_eq!(section_id, "same-section");
+    }
+
+    #[test]
+    fn generated_ids_replace_duplicate_sections_with_external_first_children() {
+        let mut tree = Doctree::new_document("target.rst");
+        let root = tree.root();
+        let first = tree.append(
+            root,
+            NodeKind::Section {
+                ids: "same-section".into(),
+                names: "same-section".into(),
+                classes: String::new(),
+            },
+        );
+        let second = tree.append(
+            root,
+            NodeKind::Section {
+                ids: "same-section".into(),
+                names: "same-section".into(),
+                classes: String::new(),
+            },
+        );
+        let target = tree.append(
+            second,
+            NodeKind::Target {
+                ids: "external".into(),
+                names: "external".into(),
+                refuri: "https://example.test/".into(),
+                anonymous: false,
+            },
+        );
+
+        assign_generated_ids(&mut tree, true);
+
+        let first_id = match &tree.node(first).kind {
+            NodeKind::Section { ids, .. } => ids.as_str(),
+            _ => panic!("section node must remain a section"),
+        };
+        let second_id = match &tree.node(second).kind {
+            NodeKind::Section { ids, .. } => ids.as_str(),
+            _ => panic!("section node must remain a section"),
+        };
+        let target_id = match &tree.node(target).kind {
+            NodeKind::Target { ids, .. } => ids.as_str(),
+            _ => panic!("target node must remain a target"),
+        };
+        assert_eq!(first_id, "same-section");
+        assert_eq!(second_id, "id1");
+        assert_eq!(target_id, "external");
+    }
+
+    #[test]
+    fn definition_lists_stop_before_outdented_siblings() {
+        let security = crate::cli::ParserOptions::default();
+        let opts = BlockParseOpts {
+            security: &security,
+            base_dir: std::path::Path::new("."),
+            include_depth: 0,
+        };
+        let lines = ["  First", "      definition", "  Second", "outdent"];
+        let mut i = 0;
+        let parsed = parse_def_list(&lines, &mut i, 2, opts);
+        assert!(parsed.is_some());
+        assert_eq!(i, 2);
+
+        let lines = ["  Term", "outdent"];
+        let mut i = 0;
+        let parsed = parse_def_list(&lines, &mut i, 2, opts);
+        assert!(parsed.is_none());
+        assert_eq!(i, 0);
+
+        let lines = ["  :Field: value", "outdent"];
+        let mut i = 0;
+        let parsed = parse_field_list(&lines, &mut i, 2, opts);
+        assert!(parsed.is_some());
+        assert_eq!(i, 1);
+    }
+
+    #[test]
     fn rich_paragraph_emits_nested_inline_nodes() {
         let mut tree = Doctree::new_document("<test>");
         let root = tree.root();
@@ -4520,6 +4688,19 @@ mod rich_paragraph_tests {
             node = tree.node(node).children[0];
         }
         assert!(matches!(tree.node(node).kind, NodeKind::Text(ref text) if text == "deep"));
+    }
+
+    #[test]
+    fn grid_table_parser_rejects_missing_corner_pluses() {
+        let top_border = ["|---+", "| x |", "+---+"];
+        let mut i = 0;
+        assert!(parse_grid_table(&top_border, &mut i, 0).is_none());
+        assert_eq!(i, 0);
+
+        let bottom_border = ["+---+", "| x |", "|---+"];
+        let mut i = 0;
+        assert!(parse_grid_table(&bottom_border, &mut i, 0).is_none());
+        assert_eq!(i, 0);
     }
 }
 
@@ -5043,10 +5224,7 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                             alias.clone(),
                         )
                     } else if classes == "std event" {
-                        (
-                            format!("event-{}", normalize_id(&alias)),
-                            alias.clone(),
-                        )
+                        (format!("event-{}", normalize_id(&alias)), alias.clone())
                     } else if classes == "rst directive:option" {
                         let (name, description) = alias.split_once(':').map_or(
                             (alias.as_str(), ""),
@@ -5729,10 +5907,7 @@ pub(crate) fn emit_unresolved_system_messages(tree: &mut Doctree, ctx: &ParseCtx
         let paragraph = tree.append(sm, NodeKind::Paragraph);
         tree.append(
             paragraph,
-            NodeKind::Text(format!(
-                "Unknown interpreted text role \"{}\".",
-                role.name
-            )),
+            NodeKind::Text(format!("Unknown interpreted text role \"{}\".", role.name)),
         );
     }
 }
@@ -6530,9 +6705,7 @@ fn parse_inline(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, raw: &st
                 .and_then(|uri| uri.strip_suffix('_'))
                 .filter(|target| !target.is_empty())
                 .map(str::to_string);
-            let reference_name = indirect_target
-                .clone()
-                .unwrap_or_else(|| name.clone());
+            let reference_name = indirect_target.clone().unwrap_or_else(|| name.clone());
             let reference_anonymous = anonymous && indirect_target.is_none();
             let refuri = if indirect_target.is_some() {
                 String::new()
@@ -6859,18 +7032,74 @@ fn emit_role(
             );
             push_text(tree, n, &display_name);
         }
-        "ref" | "doc" | "download" | "source" | "envvar" | "event" | "option" | "term"
-        | "py:attr" | "py:class" | "py:data" | "py:deco" | "py:func" | "py:meth" | "py:mod"
-        | "attr" | "class" | "data" | "exc" | "func" | "meth" | "mod" | "c:data" | "c:enum"
-        | "c:enumerator" | "c:expr" | "c:func" | "c:function" | "c:macro" | "c:member"
-        | "c:struct" | "c:texpr" | "c:type" | "c:union" | "c:var" | "cpp:any" | "cpp:class"
-        | "cpp:concept" | "cpp:enum" | "cpp:enumerator" | "cpp:expr" | "cpp:func"
-        | "cpp:function" | "cpp:member" | "cpp:struct" | "cpp:templateparam" | "cpp:texpr"
-        | "cpp:type" | "cpp:union" | "cpp:var" | "rst:dir" | "rst:role"
-        | "rust:associatedconst" | "rust:associatedtype" | "rust:const" | "rust:enum"
-        | "rust:field" | "rust:func" | "rust:impl" | "rust:macro" | "rust:meth"
-        | "rust:mod" | "rust:static" | "rust:struct" | "rust:trait" | "rust:type"
-        | "rust:union" | "rust:variant" => {
+        "ref"
+        | "doc"
+        | "download"
+        | "source"
+        | "envvar"
+        | "event"
+        | "option"
+        | "term"
+        | "py:attr"
+        | "py:class"
+        | "py:data"
+        | "py:deco"
+        | "py:func"
+        | "py:meth"
+        | "py:mod"
+        | "attr"
+        | "class"
+        | "data"
+        | "exc"
+        | "func"
+        | "meth"
+        | "mod"
+        | "c:data"
+        | "c:enum"
+        | "c:enumerator"
+        | "c:expr"
+        | "c:func"
+        | "c:function"
+        | "c:macro"
+        | "c:member"
+        | "c:struct"
+        | "c:texpr"
+        | "c:type"
+        | "c:union"
+        | "c:var"
+        | "cpp:any"
+        | "cpp:class"
+        | "cpp:concept"
+        | "cpp:enum"
+        | "cpp:enumerator"
+        | "cpp:expr"
+        | "cpp:func"
+        | "cpp:function"
+        | "cpp:member"
+        | "cpp:struct"
+        | "cpp:templateparam"
+        | "cpp:texpr"
+        | "cpp:type"
+        | "cpp:union"
+        | "cpp:var"
+        | "rst:dir"
+        | "rst:role"
+        | "rust:associatedconst"
+        | "rust:associatedtype"
+        | "rust:const"
+        | "rust:enum"
+        | "rust:field"
+        | "rust:func"
+        | "rust:impl"
+        | "rust:macro"
+        | "rust:meth"
+        | "rust:mod"
+        | "rust:static"
+        | "rust:struct"
+        | "rust:trait"
+        | "rust:type"
+        | "rust:union"
+        | "rust:variant" => {
             let explicit_title_index = content.char_indices().find_map(|(index, character)| {
                 (character == '<'
                     && content[..index]
@@ -6939,12 +7168,7 @@ fn emit_role(
         }
     }
 
-    fn emit_disabled_raw_role(
-        tree: &mut Doctree,
-        parent: NodeId,
-        raw_markup: &str,
-        line: u32,
-    ) {
+    fn emit_disabled_raw_role(tree: &mut Doctree, parent: NodeId, raw_markup: &str, line: u32) {
         let node = tree.append(
             parent,
             NodeKind::Problematic {
@@ -7071,9 +7295,7 @@ fn try_match_role(text: &str, escaped: &[bool], start: usize) -> Option<(String,
     if text.as_bytes().get(start)? != &b':' {
         return None;
     }
-    if !valid_start_context(text, start)
-        && text[..start].chars().next_back() != Some('-')
-    {
+    if !valid_start_context(text, start) && text[..start].chars().next_back() != Some('-') {
         return None;
     }
     let after = &text[start + 1..];
@@ -7264,10 +7486,7 @@ fn try_match_phrase_reference(
                 .chars()
                 .next_back()
                 .is_some_and(char::is_whitespace)
-            && !escaped
-                .get(inner_start + lt)
-                .copied()
-                .unwrap_or(false)
+            && !escaped.get(inner_start + lt).copied().unwrap_or(false)
             && !escaped.get(abs_close - 1).copied().unwrap_or(false)
         {
             let name = inner[..lt].trim().to_string();

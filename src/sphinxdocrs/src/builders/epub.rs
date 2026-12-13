@@ -473,11 +473,11 @@ fn epub_media_type(path: &str) -> Option<&'static str> {
         "css" => Some("text/css"),
         "gif" => Some("image/gif"),
         "jpeg" | "jpg" => Some("image/jpeg"),
+        "otf" => Some("font/otf"),
         "png" => Some("image/png"),
         "svg" => Some("image/svg+xml"),
-        "webp" => Some("image/webp"),
-        "otf" => Some("font/otf"),
         "ttf" => Some("font/ttf"),
+        "webp" => Some("image/webp"),
         "woff" => Some("font/woff"),
         _ => None,
     }

@@ -1684,6 +1684,112 @@ mod tests {
     }
 
     #[test]
+    fn compact_list_options_disable_compaction() {
+        let tree = Doctree::new_document("compact.rst");
+        let mut options = crate::cli::Html5Options::default();
+
+        options.no_compact_lists = Some(String::new());
+        assert!(!is_compactable(&tree, tree.root(), &options, false));
+
+        options.no_compact_lists = None;
+        options.no_compact_field_lists = Some(String::new());
+        assert!(!is_compactable(&tree, tree.root(), &options, true));
+
+        options.no_compact_field_lists = None;
+        assert!(is_compactable(&tree, tree.root(), &options, true));
+    }
+
+    #[test]
+    fn compactability_handles_field_definition_and_nested_list_contents() {
+        let mut field_tree = Doctree::new_document("field.rst");
+        field_tree.append(field_tree.root(), NodeKind::Field);
+        assert!(is_compactable(
+            &field_tree,
+            field_tree.root(),
+            &crate::cli::Html5Options::default(),
+            true
+        ));
+
+        let mut field_tree = Doctree::new_document("field.rst");
+        let field = field_tree.append(field_tree.root(), NodeKind::Field);
+        field_tree.append(field, NodeKind::FieldName);
+        let body = field_tree.append(field, NodeKind::FieldBody);
+        field_tree.append(body, NodeKind::Text("one".into()));
+        field_tree.append(body, NodeKind::Text("two".into()));
+        assert!(!is_compactable(
+            &field_tree,
+            field_tree.root(),
+            &crate::cli::Html5Options::default(),
+            true
+        ));
+
+        let mut definition_tree = Doctree::new_document("definition.rst");
+        let item = definition_tree.append(definition_tree.root(), NodeKind::DefinitionListItem);
+        let definition = definition_tree.append(item, NodeKind::Definition);
+        definition_tree.append(definition, NodeKind::Text("definition".into()));
+        assert!(is_compactable(
+            &definition_tree,
+            definition_tree.root(),
+            &crate::cli::Html5Options::default(),
+            false
+        ));
+
+        let mut empty_item_tree = Doctree::new_document("definition.rst");
+        empty_item_tree.append(empty_item_tree.root(), NodeKind::DefinitionListItem);
+        assert!(is_compactable(
+            &empty_item_tree,
+            empty_item_tree.root(),
+            &crate::cli::Html5Options::default(),
+            false
+        ));
+
+        let mut non_definition_tree = Doctree::new_document("definition.rst");
+        let item =
+            non_definition_tree.append(non_definition_tree.root(), NodeKind::DefinitionListItem);
+        non_definition_tree.append(item, NodeKind::Paragraph);
+        assert!(is_compactable(
+            &non_definition_tree,
+            non_definition_tree.root(),
+            &crate::cli::Html5Options::default(),
+            false
+        ));
+
+        let mut paragraph_tree = Doctree::new_document("paragraph.rst");
+        let paragraph = paragraph_tree.append(paragraph_tree.root(), NodeKind::Paragraph);
+        paragraph_tree.append(paragraph, NodeKind::Text("one".into()));
+        paragraph_tree.append(paragraph, NodeKind::Text("two".into()));
+        assert!(!is_compactable(
+            &paragraph_tree,
+            paragraph_tree.root(),
+            &crate::cli::Html5Options::default(),
+            false
+        ));
+
+        for nested_list in [
+            NodeKind::BulletList { bullet: '*' },
+            NodeKind::EnumeratedList {
+                enumtype: "arabic",
+                prefix: String::new(),
+                suffix: ".".into(),
+                start: None,
+            },
+            NodeKind::FieldList,
+        ] {
+            let mut definition_tree = Doctree::new_document("definition.rst");
+            let item = definition_tree.append(definition_tree.root(), NodeKind::DefinitionListItem);
+            let definition = definition_tree.append(item, NodeKind::Definition);
+            definition_tree.append(definition, NodeKind::Text("definition".into()));
+            definition_tree.append(definition, nested_list);
+            assert!(is_compactable(
+                &definition_tree,
+                definition_tree.root(),
+                &crate::cli::Html5Options::default(),
+                false
+            ));
+        }
+    }
+
+    #[test]
     fn object_description_renders_a_sphinx_permalink_to_escaped_id() {
         let mut tree = Doctree::new_document("api.rst");
         tree.append(

@@ -15973,17 +15973,23 @@ chapters:
         tree.append(unknown_rst, NodeKind::Text("directive".into()));
 
         env.resolve_xref_nodes(&mut tree, "index");
-        assert!(
-            matches!(&tree.node(ref_id).kind, NodeKind::Reference { refuri, .. } if refuri == "#target-id")
-        );
+        match &tree.node(ref_id).kind {
+            NodeKind::Reference { refuri, .. } => assert_eq!(refuri, "#target-id"),
+            _ => panic!("expected a local reference"),
+        }
         let span_id = tree.node(ref_id).children[0];
-        assert!(
-            matches!(&tree.node(span_id).kind, NodeKind::Inline { classes } if classes == "std std-ref")
-        );
+        match &tree.node(span_id).kind {
+            NodeKind::Inline { classes } => assert_eq!(classes, "std std-ref"),
+            _ => panic!("expected an inline reference label"),
+        }
         assert!(matches!(tree.node(disabled).kind, NodeKind::Inline { .. }));
-        assert!(
-            matches!(&tree.node(external).kind, NodeKind::Reference { refuri, classes, .. } if refuri == "https://tracker.test/42" && classes.contains("extlink-issue"))
-        );
+        match &tree.node(external).kind {
+            NodeKind::Reference { refuri, classes, .. } => {
+                assert_eq!(refuri, "https://tracker.test/42");
+                assert!(classes.contains("extlink-issue"));
+            }
+            _ => panic!("expected an external issue reference"),
+        }
         assert!(matches!(tree.node(unknown).kind, NodeKind::Inline { .. }));
         assert!(matches!(
             tree.node(unknown_rst).kind,

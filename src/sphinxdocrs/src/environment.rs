@@ -17169,21 +17169,21 @@ chapters:
             .filter(|&id| matches!(tree.node(id).kind, NodeKind::Reference { .. }))
             .collect::<Vec<_>>();
         assert_eq!(references.len(), 2);
-        assert!(matches!(
-            &tree.node(references[0]).kind,
-            NodeKind::Reference { refuri, .. } if refuri == "#section"
-        ));
-        assert!(matches!(
-            &tree.node(references[1]).kind,
-            NodeKind::Reference { refuri, .. } if refuri == "guide.html#details"
-        ));
+        match &tree.node(references[0]).kind {
+            NodeKind::Reference { refuri, .. } => assert_eq!(refuri, "#section"),
+            _ => panic!("expected the section reference"),
+        }
+        match &tree.node(references[1]).kind {
+            NodeKind::Reference { refuri, .. } => assert_eq!(refuri, "guide.html#details"),
+            _ => panic!("expected the guide reference"),
+        }
 
         let literal = tree.node(references[0]).children[1];
         assert!(matches!(tree.node(literal).kind, NodeKind::Literal));
-        assert!(matches!(
-            &tree.node(tree.node(literal).children[0]).kind,
-            NodeKind::Text(text) if text == "important"
-        ));
+        match &tree.node(tree.node(literal).children[0]).kind {
+            NodeKind::Text(text) => assert_eq!(text, "important"),
+            _ => panic!("expected emphasized title text"),
+        }
         let malformed_title = tree
             .node(references[1])
             .children

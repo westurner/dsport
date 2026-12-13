@@ -13706,10 +13706,28 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             .find(|&&id| matches!(tree.node(id).kind, NodeKind::Section { .. }))
             .copied()
             .expect("section node");
-        assert!(matches!(
-            tree.node(section).kind,
-            NodeKind::Section { ref ids, .. } if ids == "module-jinja2.seccomp"
-        ));
+        assert!(match &tree.node(section).kind {
+            NodeKind::Section { ids, .. } => ids == "module-jinja2.seccomp",
+            _ => false,
+        });
+    }
+
+    fn section_ids(tree: &Doctree) -> Vec<&str> {
+        (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Section { ids, .. } => Some(ids.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn target_ids(tree: &Doctree) -> Vec<&str> {
+        (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Target { ids, .. } => Some(ids.as_str()),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -13722,14 +13740,8 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             )
             .unwrap();
 
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::Section { ids, .. } if ids == "builders"
-        )));
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::Target { ids, .. } if ids == "module-sphinx.builders"
-        )));
+        assert!(section_ids(&tree).contains(&"builders"));
+        assert!(target_ids(&tree).contains(&"module-sphinx.builders"));
     }
 
     #[test]
@@ -13743,13 +13755,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         );
         apply_module_section_ids(&mut tree, source);
 
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::Section {
-                ids,
-                ..
-            } if ids == "depend-on-another-extension"
-        )));
+        assert!(section_ids(&tree).contains(&"depend-on-another-extension"));
     }
 
     #[test]
@@ -13763,10 +13769,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         );
         apply_module_section_ids(&mut tree, source);
 
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::Section { ids, .. } if ids == "module-sphinx.ext.imgconverter"
-        )));
+        assert!(section_ids(&tree).contains(&"module-sphinx.ext.imgconverter"));
     }
 
     #[test]

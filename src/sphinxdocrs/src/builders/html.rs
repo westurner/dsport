@@ -3786,6 +3786,13 @@ mod tests {
         inh_env
             .py_domain
             .note_object("class", "Exception", "inh", "Exception", "");
+        inh_env.py_domain.note_object(
+            "class",
+            "sphinx.errors.SphinxError",
+            "inh_bad_format",
+            "sphinx.errors.SphinxError",
+            "",
+        );
         render_inheritance_nodes(
             &mut inh_tree,
             &src,
@@ -3808,7 +3815,7 @@ mod tests {
                 attrs: std::collections::BTreeMap::from([(
                     "classes".into(),
                     NodeAttributeValue::List(vec![NodeAttributeValue::String(
-                        "sphinx.errors.SphinxError".into(),
+                        "sphinx.errors.ExtensionError".into(),
                     )]),
                 )]),
             },
@@ -3827,6 +3834,58 @@ mod tests {
             )
             .is_err()
         );
+
+        inh_cfg.set("graphviz_output_format", ConfigVal::Str("png".into()));
+        let inheritance_tree = || {
+            let mut tree = Doctree::new_document("inheritance");
+            tree.append(
+                tree.root(),
+                NodeKind::Extension {
+                    class_name: "sphinxdocrs.inheritance-diagram".into(),
+                    attrs: std::collections::BTreeMap::from([(
+                        "classes".into(),
+                        NodeAttributeValue::List(vec![NodeAttributeValue::String(
+                            "sphinx.errors.ExtensionError".into(),
+                        )]),
+                    )]),
+                },
+            );
+            tree
+        };
+        let mut inh_cross_doc = inheritance_tree();
+        render_inheritance_nodes(
+            &mut inh_cross_doc,
+            &src,
+            &src.join("inh_cross_doc.rst"),
+            &out,
+            "inh_cross_doc",
+            "_images",
+            &inh_cfg,
+            &inh_env,
+            &builder(),
+        )
+        .unwrap();
+
+        inh_env.py_domain.note_object(
+            "class",
+            "sphinx.errors.SphinxError",
+            "inh_empty_anchor",
+            "",
+            "",
+        );
+        let mut inh_empty_anchor = inheritance_tree();
+        render_inheritance_nodes(
+            &mut inh_empty_anchor,
+            &src,
+            &src.join("inh_empty_anchor.rst"),
+            &out,
+            "inh_empty_anchor",
+            "_images",
+            &inh_cfg,
+            &inh_env,
+            &builder(),
+        )
+        .unwrap();
 
         // Viewcode with highlight_language = "none" and non-py ObjectDescription skipped.
         let mut vc_mod = ViewCodeModule {

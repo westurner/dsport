@@ -2943,11 +2943,7 @@ impl BuildEnvironment {
         if !changed {
             return None;
         }
-        let mut rewritten = output.join("\n");
-        if source.ends_with('\n') && !rewritten.ends_with('\n') {
-            rewritten.push('\n');
-        }
-        Some(rewritten)
+        Some(output.join("\n"))
     }
 
     fn expand_lean_module_directives(
@@ -13431,6 +13427,36 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
     }
 
     #[test]
+    fn expand_lean_module_preserves_trailing_newline_after_prose() {
+        let (_tmp, env) = make_env_with_tempdir();
+        write_src_file(&env, "Demo.lean", "def answer : Nat := 42\n");
+        let source = ".. lean:module:: Demo\n   :source: Demo.lean\n\nFollowing text.\n";
+
+        let (rewritten, _) = env
+            .expand_lean_module_directives("index", source)
+            .unwrap();
+        let rewritten = rewritten.unwrap();
+
+        assert!(rewritten.ends_with('\n'));
+        assert!(rewritten.contains("Following text.\n"));
+    }
+
+    #[test]
+    fn expand_lean_module_respects_file_insertion_setting() {
+        let (_tmp, mut env) = make_env_with_tempdir();
+        env.config
+            .set("file_insertion_enabled", ConfigVal::Bool(false));
+        let source = ".. lean:module:: Demo\n   :source: module.lean\n";
+
+        let (rewritten, snapshots) = env
+            .expand_lean_module_directives("index", source)
+            .unwrap();
+
+        assert!(rewritten.unwrap().contains("file insertion disabled."));
+        assert!(snapshots.is_empty());
+    }
+
+    #[test]
     fn source_snapshot_persists_provider_and_toolchain_metadata() {
         let mut env = make_env();
         let mut snapshot = source_snapshot();
@@ -17918,13 +17944,15 @@ See :!ref:`disabled`, :!py:func:`disabled_py`, :!rst:dir:`disabled_rst`, and `dl
    | result |
    * - result
 
-Outside the directive.";
+Outside the directive.
+";
         let expanded = env
             .expand_sphinxgrep_directives("sg", toggles)
             .unwrap()
             .unwrap();
         assert!(expanded.contains("find_this_token"), "{expanded}");
         assert!(expanded.contains("Outside the directive."), "{expanded}");
+        assert!(expanded.ends_with('\n'));
 
         let absolute_path = src.join("demo.rst");
         let default_tool_source = format!(

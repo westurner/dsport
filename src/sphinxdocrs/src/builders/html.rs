@@ -3548,6 +3548,13 @@ mod tests {
                 attrs: Default::default(),
             },
         );
+        empty_inh.append(
+            empty_inh.root(),
+            NodeKind::Extension {
+                class_name: "sphinxdocrs.unrelated".into(),
+                attrs: Default::default(),
+            },
+        );
         let env = crate::environment::BuildEnvironment::new(
             inh_cfg.clone(),
             crate::environment::EnvProject::new(dir.path(), &[(".rst", "restructuredtext")]),
@@ -3791,6 +3798,35 @@ mod tests {
             &builder(),
         )
         .unwrap();
+
+        inh_cfg.set("graphviz_output_format", ConfigVal::Str("pdf".into()));
+        let mut inh_bad_format = Doctree::new_document("inh_bad_format");
+        inh_bad_format.append(
+            inh_bad_format.root(),
+            NodeKind::Extension {
+                class_name: "sphinxdocrs.inheritance-diagram".into(),
+                attrs: std::collections::BTreeMap::from([(
+                    "classes".into(),
+                    NodeAttributeValue::List(vec![NodeAttributeValue::String(
+                        "sphinx.errors.SphinxError".into(),
+                    )]),
+                )]),
+            },
+        );
+        assert!(
+            render_inheritance_nodes(
+                &mut inh_bad_format,
+                &src,
+                &src.join("inh_bad_format.rst"),
+                &out,
+                "inh_bad_format",
+                "_images",
+                &inh_cfg,
+                &inh_env,
+                &builder(),
+            )
+            .is_err()
+        );
 
         // Viewcode with highlight_language = "none" and non-py ObjectDescription skipped.
         let mut vc_mod = ViewCodeModule {

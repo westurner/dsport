@@ -14712,10 +14712,12 @@ chapters:
   - file: https://example.invalid/remote.ipynb
   - file: missing.ipynb
   - file: non-notebook.ipynb
+  - file: directory.ipynb
   - file: outside.ipynb
 "#,
         );
         write_src_file(&env, "valid.ipynb", "valid");
+        std::fs::create_dir(env.srcdir.join("directory.ipynb")).unwrap();
         symlink(
             env.srcdir.join("target.txt"),
             env.srcdir.join("non-notebook.ipynb"),
@@ -14750,6 +14752,40 @@ chapters:
 
         assert!(env.found_docs().contains("notebook"));
         assert!(env.toctree_includes.is_empty());
+    }
+
+    #[cfg(all(unix, feature = "notebooks"))]
+    #[test]
+    fn register_yaml_notebooks_sphinx_compat_skips_out_of_root_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let (tmp, mut env) = make_env_with_tempdir();
+        enable_notebook_suffix(&mut env);
+        env.config.set("sphinx_compat", ConfigVal::Bool(true));
+
+        let outside = tmp.path().join("outside.ipynb");
+        std::fs::write(&outside, "outside").unwrap();
+        write_src_file(&env, "inside.ipynb", "inside");
+        write_src_file(&env, "index.rst", "");
+        env.project.docnames.insert("index".into());
+        env.project
+            .docname_to_path
+            .insert("index".into(), "index.rst".into());
+        symlink(&outside, env.srcdir.join("outside.ipynb")).unwrap();
+        write_toc(
+            &env,
+            r#"root: index
+chapters:
+  - file: inside.ipynb
+  - file: outside.ipynb
+"#,
+        );
+
+        assert_eq!(env.config.sphinx_compat(), true);
+        env.register_yaml_notebooks().unwrap();
+
+        assert!(env.found_docs().contains("inside"));
+        assert!(!env.found_docs().contains("outside"));
     }
 
     #[cfg(feature = "notebooks")]
@@ -14789,6 +14825,16 @@ chapters:
         std::fs::create_dir(env.srcdir.join("_toc.yml")).unwrap();
         let error = env.register_yaml_notebooks().unwrap_err().to_string();
         assert!(error.contains("failed to read"));
+    }
+
+    #[test]
+    fn register_yaml_notebooks_reports_missing_source_directory() {
+        let (_tmp, mut env) = make_env_with_tempdir();
+        std::fs::remove_dir_all(&env.srcdir).unwrap();
+
+        let error = env.register_yaml_notebooks().unwrap_err().to_string();
+
+        assert!(error.contains("failed to resolve source directory"));
     }
 
     #[test]

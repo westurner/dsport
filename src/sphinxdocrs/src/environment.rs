@@ -14596,6 +14596,17 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         );
     }
 
+    #[test]
+    fn path2doc_resolves_relative_paths_and_rejects_unknown_suffixes() {
+        let (_tmp, env) = make_env_with_tempdir();
+
+        assert_eq!(
+            env.path2doc(Path::new("guide.rst")).as_deref(),
+            Some("guide")
+        );
+        assert_eq!(env.path2doc(Path::new("guide.md")), None);
+    }
+
     #[cfg(feature = "notebooks")]
     #[test]
     fn register_yaml_notebooks_adds_targets_titles_and_root_toctree() {

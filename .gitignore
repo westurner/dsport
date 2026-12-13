@@ -30,6 +30,7 @@ docs/_build
 
 
 /tmp
+.tmp/
 
 /reports
 otherdocs-sphinx-py-rs*.diff*

@@ -17530,6 +17530,7 @@ See :!ref:`disabled`, :!py:func:`disabled_py`, :!rst:dir:`disabled_rst`, and `dl
    :language: en
    :search-index:
    :index:
+   :no-sandbox:
    :include-build:
    :exclude-build:
    :include-downloads:
@@ -17557,7 +17558,7 @@ Outside the directive.";
 
         let absolute_path = src.join("demo.rst");
         let default_tool_source = format!(
-            ".. sg:: find_this_token\n   :tool:\n   :path: {}\n",
+            ".. sg:: find_this_token\n   :tool:\n   :path: {}\n   :no-sandbox:\n",
             absolute_path.display()
         );
         let default_tool_output = env

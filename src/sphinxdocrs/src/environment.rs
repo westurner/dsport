@@ -14615,6 +14615,57 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
     }
 
     #[test]
+    fn source_link_workspace_root_uses_git_ancestor_and_resolves_absolute_targets() {
+        let (tmp, env) = make_env_with_tempdir();
+        std::fs::create_dir(tmp.path().join(".git")).unwrap();
+        let source = env.srcdir.join("guide/source.rs");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, "pub fn answer() {}\n").unwrap();
+
+        assert_eq!(env.workspace_root_for_source_links(), tmp.path());
+        let (_, uri, fragment) = env
+            .resolve_source_target("guide/page", &source.to_string_lossy())
+            .unwrap();
+        assert_eq!(uri, "_sources/src/guide/source.rs.html");
+        assert_eq!(fragment, None);
+    }
+
+    #[test]
+    fn source_link_workspace_root_skips_non_workspace_cargo_manifest() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let project_root = tmp.path().join("project");
+        let srcdir = project_root.join("src");
+        let doctreedir = project_root.join(".doctrees");
+        std::fs::create_dir_all(&srcdir).unwrap();
+        std::fs::create_dir_all(&doctreedir).unwrap();
+        std::fs::write(
+            project_root.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(
+            SphinxConfig::new_defaults(),
+            project,
+            &srcdir,
+            &doctreedir,
+        );
+
+        assert_eq!(env.workspace_root_for_source_links(), srcdir);
+    }
+
+    #[test]
+    fn source_link_resolver_rejects_empty_and_remote_targets() {
+        let (_tmp, env) = make_env_with_tempdir();
+
+        assert_eq!(env.resolve_source_target("index", ""), None);
+        assert_eq!(
+            env.resolve_source_target("index", "https://example.invalid/page"),
+            None
+        );
+    }
+
+    #[test]
     fn configured_bibliography_dependencies_skip_empty_and_non_string_values() {
         let mut env = make_env();
         env.config.set(

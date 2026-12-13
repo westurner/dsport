@@ -1650,6 +1650,40 @@ mod tests {
     }
 
     #[test]
+    fn signature_positions_follow_replacement_boundaries() {
+        let replacements = [SignatureReplacement {
+            start: 2,
+            end: 5,
+            replacement_len: 4,
+        }];
+
+        assert_eq!(
+            signature_position_after_replacements(1, false, &replacements),
+            1
+        );
+        assert_eq!(
+            signature_position_after_replacements(2, true, &replacements),
+            2
+        );
+        assert_eq!(
+            signature_position_after_replacements(3, false, &replacements),
+            2
+        );
+        assert_eq!(
+            signature_position_after_replacements(3, true, &replacements),
+            6
+        );
+        assert_eq!(
+            signature_position_after_replacements(5, true, &replacements),
+            6
+        );
+        assert_eq!(
+            signature_position_after_replacements(7, false, &replacements),
+            8
+        );
+    }
+
+    #[test]
     fn object_description_renders_a_sphinx_permalink_to_escaped_id() {
         let mut tree = Doctree::new_document("api.rst");
         tree.append(

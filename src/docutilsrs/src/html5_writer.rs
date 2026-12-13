@@ -1790,6 +1790,39 @@ mod tests {
     }
 
     #[test]
+    fn math_backend_options_accept_aliases_and_fallbacks() {
+        let mut options = crate::cli::Html5Options::default();
+        assert_eq!(
+            get_math_backend(&options),
+            mathrenderrs::MathBackend::default()
+        );
+
+        options.math_output = Some("MathJax options".into());
+        assert_eq!(
+            get_math_backend(&options),
+            mathrenderrs::MathBackend::MathJax
+        );
+
+        options.math_output = Some("html".into());
+        assert_eq!(get_math_backend(&options), mathrenderrs::MathBackend::Ratex);
+
+        options.math_output = Some("mathml".into());
+        assert_eq!(get_math_backend(&options), mathrenderrs::MathBackend::Ratex);
+
+        options.math_output = Some("unknown".into());
+        assert_eq!(
+            get_math_backend(&options),
+            mathrenderrs::MathBackend::default()
+        );
+
+        options.math_output = Some("  ".into());
+        assert_eq!(
+            get_math_backend(&options),
+            mathrenderrs::MathBackend::default()
+        );
+    }
+
+    #[test]
     fn object_description_renders_a_sphinx_permalink_to_escaped_id() {
         let mut tree = Doctree::new_document("api.rst");
         tree.append(

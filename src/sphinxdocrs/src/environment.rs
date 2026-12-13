@@ -13739,6 +13739,15 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             .collect()
     }
 
+    fn object_ids(tree: &Doctree) -> Vec<&str> {
+        (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::ObjectDescription { ids, .. } => Some(ids.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn module_directive_preserves_explicit_section_anchor() {
         let env = make_env();
@@ -13874,10 +13883,10 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
 
             apply_module_section_ids(&mut tree, ".. module:: pkg.mod\n");
 
-            assert!(matches!(
-                &tree.node(section).kind,
-                NodeKind::Section { ids, .. } if ids == "module-pkg.mod"
-            ));
+            match &tree.node(section).kind {
+                NodeKind::Section { ids, .. } => assert_eq!(ids, "module-pkg.mod"),
+                _ => panic!("expected the module section"),
+            }
             assert!(
                 !tree
                     .node(section)
@@ -13895,10 +13904,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             .parse_source("api", "API\n===\n\n.. py:module:: pkg.mod\n")
             .unwrap();
 
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::Section { ids, .. } if ids == "module-pkg.mod"
-        )));
+        assert!(section_ids(&tree).contains(&"module-pkg.mod"));
     }
 
     #[test]
@@ -13910,16 +13916,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
                 ".. py:module:: package.mod\n\n.. py:class:: Widget\n\n   .. py:method:: render(self)\n\n   .. py:attribute:: state\n                      state_machine\n",
             )
             .unwrap();
-        let ids = (0..tree.nodes_len())
-            .filter_map(|id| match &tree.node(id).kind {
-                NodeKind::ObjectDescription { classes, ids, .. }
-                    if classes.split_whitespace().any(|class| class == "py") =>
-                {
-                    Some(ids.as_str())
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        let ids = object_ids(&tree);
 
         assert_eq!(
             ids,
@@ -13943,11 +13940,8 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             )
             .unwrap();
 
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::ObjectDescription { ids, .. }
-                if ids == "sphinx.ext.inheritance_diagram.sphinx.ext.inheritance_diagram.InheritanceDiagram"
-        )));
+        assert!(object_ids(&tree)
+            .contains(&"sphinx.ext.inheritance_diagram.sphinx.ext.inheritance_diagram.InheritanceDiagram"));
     }
 
     #[test]

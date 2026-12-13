@@ -13757,6 +13757,15 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             .collect()
     }
 
+    fn text_content(tree: &Doctree) -> String {
+        (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn module_directive_preserves_explicit_section_anchor() {
         let env = make_env();
@@ -15505,13 +15514,7 @@ chapters:
         let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
 
         let tree = env.parse_source("guide", "one--two").unwrap();
-        let mut node_ids = Vec::new();
-        collect_ids(&tree, tree.root(), &mut node_ids);
-
-        assert!(node_ids.into_iter().any(|node_id| matches!(
-            &tree.node(node_id).kind,
-            NodeKind::Text(text) if text.contains("one--two")
-        )));
+        assert!(text_content(&tree).contains("one--two"));
     }
 
     #[cfg(feature = "notebooks")]
@@ -15558,12 +15561,7 @@ chapters:
         let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
         let source = r##"{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"markdown","id":"md-0","metadata":{},"source":"# Notebook title\n\nNotebook body.\n"}]}"##;
         let tree = env.parse_source("guide", source).unwrap();
-        let text = (0..tree.nodes_len())
-            .filter_map(|id| match &tree.node(id).kind {
-                NodeKind::Text(value) => Some(value.as_str()),
-                _ => None,
-            })
-            .collect::<String>();
+        let text = text_content(&tree);
         assert!(text.contains("Notebook title"));
         assert!(text.contains("Notebook body."));
     }
@@ -15589,9 +15587,7 @@ chapters:
             !(0..tree.nodes_len())
                 .any(|id| matches!(tree.node(id).kind, NodeKind::LiteralBlock { .. }))
         );
-        assert!((0..tree.nodes_len()).any(|id| {
-            matches!(&tree.node(id).kind, NodeKind::Text(text) if text.contains(".. raw:: html"))
-        }));
+        assert!(text_content(&tree).contains(".. raw:: html"));
     }
 
     #[cfg(feature = "notebooks")]

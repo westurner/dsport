@@ -2789,6 +2789,10 @@ mod tests {
             assert_eq!(layout.content_root_depth("index"), 0);
         }
         assert_eq!(
+            HtmlOutputLayout::Dir.content_root_depth("guide/index"),
+            1
+        );
+        assert_eq!(
             HtmlOutputLayout::Flat.target_uri("index", ".html"),
             "index.html"
         );

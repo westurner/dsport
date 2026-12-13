@@ -16692,7 +16692,7 @@ chapters:
                     sig_text,
                     signature_references,
                     ..
-                } if sig_text.contains("StrPattern") => Some((sig_text, signature_references)),
+                } => Some((sig_text, signature_references)),
                 _ => None,
             })
             .expect("canonical Python type alias should be an object description");
@@ -16790,12 +16790,20 @@ chapters:
                     sig_text,
                     signature_references,
                     ..
-                } if sig_text.contains("PyType_GenericAlloc") => {
-                    Some((sig_text, signature_references))
-                }
+                } => Some((sig_text, signature_references)),
                 _ => None,
             })
             .expect("C function signature should be registered");
+        assert!(c_signature.contains("PyType_GenericAlloc"));
+        let resolved_types = c_references
+            .iter()
+            .map(|reference| {
+                (
+                    &c_signature[reference.start..reference.end],
+                    reference.uri.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
         for (type_name, uri) in [
             (
                 "PyObject",
@@ -16810,9 +16818,7 @@ chapters:
                 "https://docs.python.org/3/c-api/intro.html#c.Py_ssize_t",
             ),
         ] {
-            assert!(c_references.iter().any(|reference| {
-                &c_signature[reference.start..reference.end] == type_name && reference.uri == uri
-            }));
+            assert!(resolved_types.contains(&(type_name, uri)));
         }
 
         let mut tree = Doctree::new_document("index");

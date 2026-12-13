@@ -3352,21 +3352,14 @@ impl BuildEnvironment {
                             );
 
                         let pad = " ".repeat(indent);
-                        if !rendered.is_empty() {
-                            for rline in rendered.lines() {
-                                if rline.is_empty() {
-                                    output.push(String::new());
-                                } else {
-                                    output.push(format!("{pad}{rline}"));
-                                }
-                            }
-                            output.push(String::new());
-                        } else {
-                            output.push(line.to_string());
-                            for opt in &lines[(index + 1)..next] {
-                                output.push((*opt).to_string());
+                        for rline in rendered.lines() {
+                            if rline.is_empty() {
+                                output.push(String::new());
+                            } else {
+                                output.push(format!("{pad}{rline}"));
                             }
                         }
+                        output.push(String::new());
                         if !source_deps.contains(&resolved) {
                             source_deps.push(resolved);
                         }
@@ -17965,6 +17958,22 @@ Outside the directive.";
             .contains("\"rust:module\" :source: file insertion disabled."));
         assert!(snapshots.is_empty());
         assert!(dependencies.is_empty());
+    }
+
+    #[test]
+    fn rust_module_directives_without_resolvable_sources_remain_unchanged() {
+        let (_tmp, env) = make_rust_module_test_env();
+        for source in [
+            ".. rust:module:: missing\n   :source: missing.rs\n",
+            ".. rust:module:: empty\n   :source:\n",
+            ".. rust:module:: unknown\n   :other: ignored\n   following text\n",
+        ] {
+            let (rewritten, snapshots, dependencies) =
+                env.expand_rust_module_directives("index", source).unwrap();
+            assert_eq!(rewritten, None);
+            assert!(snapshots.is_empty());
+            assert!(dependencies.is_empty());
+        }
     }
 
     #[test]

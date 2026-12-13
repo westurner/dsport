@@ -14630,7 +14630,15 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             env.path2doc(Path::new("guide.rst")).as_deref(),
             Some("guide")
         );
+        assert_eq!(
+            env.path2doc(&env.srcdir.join("guide.rst")).as_deref(),
+            Some("guide")
+        );
         assert_eq!(env.path2doc(Path::new("guide.md")), None);
+
+        let outside_source = _tmp.path().join("outside.rst");
+        std::fs::write(&outside_source, "").unwrap();
+        assert_eq!(env.path2doc(&outside_source), None);
     }
 
     #[test]

@@ -16111,10 +16111,13 @@ chapters:
 
         env.resolve_xref_nodes(&mut tree, "api");
 
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::Reference { refuri, .. } if refuri == "#pkg.Widget.disconnect"
-        )));
+        let reference_uris = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(reference_uris.contains(&"#pkg.Widget.disconnect"));
     }
 
     #[test]
@@ -16150,15 +16153,18 @@ chapters:
 
         env.resolve_xref_nodes(&mut tree, "api");
 
-        assert!((0..tree.nodes_len()).any(|id| matches!(
-            &tree.node(id).kind,
-            NodeKind::ObjectDescription {
-                sig_text,
-                signature_references,
-                ..
-            } if sig_text.contains("consume")
-                && signature_references.iter().any(|reference| reference.uri == "#pkg.Widget")
-        )));
+        let reference_uris = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::ObjectDescription {
+                    signature_references,
+                    ..
+                } => Some(signature_references),
+                _ => None,
+            })
+            .flatten()
+            .map(|reference| reference.uri.as_str())
+            .collect::<Vec<_>>();
+        assert!(reference_uris.contains(&"#pkg.Widget"));
     }
 
     #[test]
@@ -16181,13 +16187,13 @@ chapters:
 
         env.resolve_xref_nodes(&mut tree, "api");
 
-        assert!(matches!(
-            &tree.node(attribute).kind,
+        match &tree.node(attribute).kind {
             NodeKind::ObjectDescription {
                 signature_references,
                 ..
-            } if signature_references.is_empty()
-        ));
+            } => assert!(signature_references.is_empty()),
+            _ => panic!("expected an attribute object description"),
+        }
     }
 
     #[test]

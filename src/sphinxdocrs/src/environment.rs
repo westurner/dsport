@@ -15966,14 +15966,14 @@ chapters:
     #[test]
     fn python_docfields_group_parameters_and_normalize_returns() {
         let env = make_env();
-        let source = ".. py:module:: pkg\n\n.. py:class:: Widget\n\n   :param first: First description.\n   :param second: Second description.\n   :return: Result description.\n   :type result: Widget\n";
+        let source = ".. py:module:: pkg\n\n.. py:class:: Widget\n\n   :param first: First description.\n   :param second: Second description.\n   :return: Result description.\n   :type result: pkg.Widget\n   :type leading_underscore: _Widget\n   :type dotted_underscore: pkg._Widget\n   :type underscore_member: Widget_Name\n   :type hyphenated: Widget-type\n   :type invalid_separator: pkg. Widget\n   :type trailing_dot: pkg.\n";
         let tree = env.parse_source("api", source).unwrap();
         let field_list = (0..tree.nodes_len())
             .find(|&id| matches!(tree.node(id).kind, NodeKind::FieldList))
             .expect("Python docfield list should remain in the doctree");
         let fields = &tree.node(field_list).children;
 
-        assert_eq!(fields.len(), 3);
+        assert_eq!(fields.len(), 9);
         let parameter_name = tree.node(fields[0]).children[0];
         assert!(matches!(
             tree.node(parameter_name).kind,
@@ -16017,17 +16017,70 @@ chapters:
         let type_field_body = tree.node(type_field).children[1];
         let type_paragraph = tree.node(type_field_body).children[0];
         let type_reference = tree.node(type_paragraph).children[0];
+        let expected_xref = |target: &str| NodeKind::PendingXref {
+            reftype: "class".into(),
+            reftarget: target.into(),
+            refdoc: String::new(),
+            refdomain: "py".into(),
+            refprogram: None,
+            refexplicit: false,
+            warn_missing: true,
+        };
+        assert_eq!(tree.node(type_reference).kind, expected_xref("pkg.Widget"));
+
+        for (field_index, target) in [
+            (3, "_Widget"),
+            (4, "pkg._Widget"),
+            (5, "Widget_Name"),
+        ] {
+            let body = tree.node(fields[field_index]).children[1];
+            let paragraph = tree.node(body).children[0];
+            let reference = tree.node(paragraph).children[0];
+            assert_eq!(tree.node(reference).kind, expected_xref(target));
+        }
+
+        let hyphenated = tree.node(fields[6]).children[1];
+        let hyphenated_paragraph = tree.node(hyphenated).children[0];
+        let hyphenated_children = &tree.node(hyphenated_paragraph).children;
         assert_eq!(
-            tree.node(type_reference).kind,
-            NodeKind::PendingXref {
-                reftype: "class".into(),
-                reftarget: "Widget".into(),
-                refdoc: String::new(),
-                refdomain: "py".into(),
-                refprogram: None,
-                refexplicit: false,
-                warn_missing: true,
-            }
+            tree.node(hyphenated_children[0]).kind,
+            expected_xref("Widget")
+        );
+        assert_eq!(
+            tree.node(hyphenated_children[1]).kind,
+            NodeKind::Text("-".into())
+        );
+        assert_eq!(
+            tree.node(hyphenated_children[2]).kind,
+            expected_xref("type")
+        );
+
+        let invalid_separator = tree.node(fields[7]).children[1];
+        let invalid_separator_paragraph = tree.node(invalid_separator).children[0];
+        let invalid_separator_children = &tree.node(invalid_separator_paragraph).children;
+        assert_eq!(
+            tree.node(invalid_separator_children[0]).kind,
+            expected_xref("pkg")
+        );
+        assert_eq!(
+            tree.node(invalid_separator_children[1]).kind,
+            NodeKind::Text(".".into())
+        );
+        assert_eq!(
+            tree.node(invalid_separator_children[2]).kind,
+            NodeKind::Text(" ".into())
+        );
+
+        let trailing_dot = tree.node(fields[8]).children[1];
+        let trailing_dot_paragraph = tree.node(trailing_dot).children[0];
+        let trailing_dot_children = &tree.node(trailing_dot_paragraph).children;
+        assert_eq!(
+            tree.node(trailing_dot_children[0]).kind,
+            expected_xref("pkg")
+        );
+        assert_eq!(
+            tree.node(trailing_dot_children[1]).kind,
+            NodeKind::Text(".".into())
         );
     }
 

@@ -15433,6 +15433,19 @@ chapters:
 
     #[cfg(feature = "notebooks")]
     #[test]
+    fn recognizes_nbconvertrs_parser_format_ids() {
+        assert!(is_nbconvertrs_parser("notebook"));
+        assert!(is_nbconvertrs_parser("nbconvertrs"));
+        assert!(is_nbconvertrs_parser("ipynb"));
+        assert!(is_nbconvertrs_parser("py:percent"));
+        assert!(is_nbconvertrs_parser("py:light"));
+        assert!(!is_nbconvertrs_parser("rst"));
+        assert!(!is_nbconvertrs_parser("py:unknown"));
+        assert!(!is_nbconvertrs_parser("unknown:percent"));
+    }
+
+    #[cfg(feature = "notebooks")]
+    #[test]
     fn parse_source_rejects_invalid_notebook_json() {
         docutilsrs::notebook_parser::register_notebook_parser().unwrap();
         let mut config = SphinxConfig::new_defaults();

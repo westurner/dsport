@@ -17977,6 +17977,38 @@ Outside the directive.";
     }
 
     #[test]
+    fn rust_module_directives_preserve_missing_trailing_newline() {
+        let (_tmp, env) = make_rust_module_test_env();
+        std::fs::write(env.srcdir.join("module.rs"), "pub fn visible() {}\n").unwrap();
+        let source = ".. rust:module:: demo\n   :source: module.rs\nFollowing text.";
+
+        let (rewritten, _, _) = env
+            .expand_rust_module_directives("index", source)
+            .unwrap();
+
+        assert!(!rewritten.unwrap().ends_with('\n'));
+    }
+
+    #[test]
+    fn rust_module_directives_report_source_decode_errors() {
+        let (_tmp, mut env) = make_rust_module_test_env();
+        env.config.set(
+            "source_encoding",
+            crate::config::ConfigVal::Str("unknown-encoding".into()),
+        );
+        std::fs::write(env.srcdir.join("module.rs"), "pub fn visible() {}\n").unwrap();
+        let source = ".. rust:module:: demo\n   :source: module.rs\n";
+
+        let error = env
+            .expand_rust_module_directives("index", source)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("failed to read"));
+        assert!(error.contains("module.rs"));
+    }
+
+    #[test]
     fn outline_expansion_handles_plain_source_and_invalid_options() {
         let (_tmp, env) = make_rust_module_test_env();
         assert!(

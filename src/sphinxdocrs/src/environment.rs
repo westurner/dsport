@@ -14624,7 +14624,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
 
     #[test]
     fn path2doc_resolves_relative_paths_and_rejects_unknown_suffixes() {
-        let (_tmp, env) = make_env_with_tempdir();
+        let (_tmp, mut env) = make_env_with_tempdir();
 
         assert_eq!(
             env.path2doc(Path::new("guide.rst")).as_deref(),
@@ -14635,10 +14635,14 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             Some("guide")
         );
         assert_eq!(env.path2doc(Path::new("guide.md")), None);
+        env.note_included("index", Path::new("guide.rst"));
 
         let outside_source = _tmp.path().join("outside.rst");
         std::fs::write(&outside_source, "").unwrap();
         assert_eq!(env.path2doc(&outside_source), None);
+        env.note_included("index", &outside_source);
+        assert_eq!(env.included["index"].len(), 1);
+        assert!(env.included["index"].contains("guide"));
     }
 
     #[test]
@@ -14646,6 +14650,13 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         let (_tmp, env) = make_env_with_tempdir();
 
         assert_eq!(env.relative_dep_path(Path::new("./..")), "..");
+        let included_source = env.srcdir.join("included.rst");
+        std::fs::write(&included_source, "").unwrap();
+        assert_eq!(env.relative_dep_path(&included_source), "included.rst");
+        assert_eq!(
+            env.relative_dep_path(&env.srcdir.join("guide/../other.rst")),
+            "other.rst"
+        );
     }
 
     #[test]

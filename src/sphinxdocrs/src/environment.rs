@@ -17486,6 +17486,7 @@ options:
             },
         );
         let field_list = tree.append(object, NodeKind::FieldList);
+        let empty_field_list = tree.append(object, NodeKind::FieldList);
         let empty_field = tree.append(field_list, NodeKind::Field);
 
         let invalid_name = tree.append(field_list, NodeKind::Field);
@@ -17505,6 +17506,11 @@ options:
         let paragraph = tree.append(parameter_body, NodeKind::Paragraph);
         tree.append(paragraph, NodeKind::Text("description".into()));
 
+        let empty_parameter = tree.append(field_list, NodeKind::Field);
+        let empty_parameter_name = tree.append(empty_parameter, NodeKind::FieldName);
+        tree.append(empty_parameter_name, NodeKind::Text("param empty".into()));
+        tree.append(empty_parameter, NodeKind::FieldBody);
+
         apply_c_family_docfield_transform(&mut tree);
 
         let fields = &tree.node(field_list).children;
@@ -17514,6 +17520,7 @@ options:
             tree.node(tree.node(grouped_field_name).children[0]).kind,
             NodeKind::Text("Parameters".into())
         );
+        assert_eq!(tree.node(empty_field_list).parent, None);
     }
 
     #[test]

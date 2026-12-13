@@ -318,6 +318,164 @@ fn html5_compact_list_options_disable_list_and_field_list_classes() {
 }
 
 #[test]
+fn html5_math_output_options_select_backends_through_public_writer() {
+    let mut tree = docutilsrs::Doctree::new_document("math.rst");
+    tree.append(
+        tree.root(),
+        docutilsrs::NodeKind::Math { latex: "x".into() },
+    );
+    let common = docutilsrs::cli::CommonOptions::default();
+
+    let mathjax = html5(
+        &tree,
+        &Html5Options {
+            math_output: Some("MathJax options".into()),
+            ..Html5Options::default()
+        },
+        &common,
+    );
+    assert!(mathjax.contains(r#"<span class="math notranslate nohighlight">\(x\)</span>"#));
+
+    let html_backend = html5(
+        &tree,
+        &Html5Options {
+            math_output: Some("html".into()),
+            ..Html5Options::default()
+        },
+        &common,
+    );
+    let mathml_backend = html5(
+        &tree,
+        &Html5Options {
+            math_output: Some("mathml".into()),
+            ..Html5Options::default()
+        },
+        &common,
+    );
+    let unsupported_backend = html5(
+        &tree,
+        &Html5Options {
+            math_output: Some("unsupported".into()),
+            ..Html5Options::default()
+        },
+        &common,
+    );
+    let default_backend = html5(&tree, &Html5Options::default(), &common);
+
+    assert_eq!(html_backend, mathml_backend);
+    assert_eq!(html_backend, unsupported_backend);
+    assert_eq!(html_backend, default_backend);
+}
+
+#[test]
+fn html5_inline_and_wrapper_nodes_render_class_variants() {
+    use docutilsrs::{Doctree, NodeKind};
+
+    let mut tree = Doctree::new_document("wrappers.rst");
+
+    let literal = tree.append(
+        tree.root(),
+        NodeKind::Inline {
+            classes: "docutils literal".into(),
+        },
+    );
+    tree.append(literal, NodeKind::Text("literal".into()));
+
+    let plain = tree.append(
+        tree.root(),
+        NodeKind::Inline {
+            classes: String::new(),
+        },
+    );
+    tree.append(plain, NodeKind::Text("plain".into()));
+
+    let command = tree.append(
+        tree.root(),
+        NodeKind::Inline {
+            classes: "command".into(),
+        },
+    );
+    tree.append(command, NodeKind::Text("command".into()));
+
+    let abbreviation = tree.append(
+        tree.root(),
+        NodeKind::Abbreviation {
+            explanation: String::new(),
+        },
+    );
+    tree.append(abbreviation, NodeKind::Text("abbr".into()));
+
+    let explained_abbreviation = tree.append(
+        tree.root(),
+        NodeKind::Abbreviation {
+            explanation: "explanation".into(),
+        },
+    );
+    tree.append(explained_abbreviation, NodeKind::Text("explained".into()));
+
+    let epigraph = tree.append(
+        tree.root(),
+        NodeKind::Epigraph {
+            classes: String::new(),
+        },
+    );
+    tree.append(epigraph, NodeKind::Text("quote".into()));
+
+    let styled_epigraph = tree.append(
+        tree.root(),
+        NodeKind::Epigraph {
+            classes: "featured".into(),
+        },
+    );
+    tree.append(styled_epigraph, NodeKind::Text("styled quote".into()));
+
+    tree.append(tree.root(), NodeKind::Admonition { kind: "custom" });
+    tree.append(
+        tree.root(),
+        NodeKind::GenericAdmonition {
+            title: "Details".into(),
+            classes: String::new(),
+        },
+    );
+    tree.append(
+        tree.root(),
+        NodeKind::Container {
+            classes: "c-alias-list".into(),
+        },
+    );
+    tree.append(
+        tree.root(),
+        NodeKind::Container {
+            classes: "cpp-alias-list".into(),
+        },
+    );
+    tree.append(
+        tree.root(),
+        NodeKind::Container {
+            classes: "toctree-wrapper compound".into(),
+        },
+    );
+
+    let html = html5(
+        &tree,
+        &Html5Options::default(),
+        &docutilsrs::cli::CommonOptions::default(),
+    );
+    assert!(html.contains("<code class=\"docutils literal\"><span class=\"pre\">literal"));
+    assert!(html.contains("<span>plain</span>"));
+    assert!(html.contains("<strong class=\"command\">command</strong>"));
+    assert!(html.contains("<abbr>abbr</abbr>"));
+    assert!(html.contains("<abbr title=\"explanation\">explained</abbr>"));
+    assert!(html.contains("<blockquote class=\"epigraph\">\n<div>quote"));
+    assert!(html.contains("<blockquote class=\"epigraph featured\">\n<div>styled quote"));
+    assert!(html.contains("<p class=\"admonition-title\">custom</p>"));
+    assert!(html.contains("<div class=\"admonition\">\n<p class=\"admonition-title\">Details</p>"));
+    assert!(html.contains("<dl></dl>"));
+    assert!(html.contains("<dl><dd></dd></dl>"));
+    assert!(html.contains("<div class=\"toctree-wrapper compound\">\n"));
+}
+
+#[test]
 fn definition_lists_and_code_blocks_use_sphinx_html_spacing() {
     let tree = docutilsrs::parse_rst(
         "Generated exports\n=================\n\n``bibliography.tex``\n   A standalone export.\n\n.. code-block:: python\n\n   value = 1\n",

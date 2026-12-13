@@ -14923,6 +14923,39 @@ chapters:
         assert!(!env.found_docs().contains("outside"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn register_yaml_notebooks_rejects_out_of_root_toc_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let (tmp, mut env) = make_env_with_tempdir();
+        let outside_toc = tmp.path().join("outside.yml");
+        std::fs::write(&outside_toc, "chapters: []\n").unwrap();
+        symlink(&outside_toc, env.srcdir.join("_toc.yml")).unwrap();
+
+        let error = env.register_yaml_notebooks().unwrap_err().to_string();
+
+        assert!(error.contains("escapes source root"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn register_yaml_notebooks_rejects_out_of_root_source_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let (tmp, mut env) = make_env_with_tempdir();
+        let outside_source = tmp.path().join("outside.rst");
+        std::fs::write(&outside_source, "outside").unwrap();
+        symlink(&outside_source, env.srcdir.join("linked.rst")).unwrap();
+        env.project
+            .docname_to_path
+            .insert("linked".into(), "linked.rst".into());
+
+        let error = env.register_yaml_notebooks().unwrap_err().to_string();
+
+        assert!(error.contains("escapes source root"));
+    }
+
     #[cfg(feature = "notebooks")]
     #[test]
     fn register_yaml_notebooks_reads_source_directives_and_reports_read_errors() {

@@ -3823,6 +3823,54 @@ mod tests {
     }
 
     #[test]
+    fn viewcode_skips_ineligible_object_descriptions() {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("src");
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("demo.py"),
+            "def func():\n    pass\n\ndef linked():\n    pass\n\ndef hidden():\n    pass\n",
+        )
+        .unwrap();
+
+        let config = SphinxConfig::new_defaults();
+        let project =
+            crate::environment::EnvProject::new(&src, &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(config, project, &src, &out);
+        let mut tree = Doctree::new_document("index");
+        let root = tree.root();
+        for (ids, source_link, no_contents_entry) in [
+            (String::new(), None, false),
+            (
+                "demo.linked".into(),
+                Some("existing.html#linked".into()),
+                false,
+            ),
+            ("demo.hidden".into(), None, true),
+            ("demo.func".into(), None, false),
+        ] {
+            tree.append(
+                root,
+                NodeKind::ObjectDescription {
+                    classes: "py".into(),
+                    ids,
+                    no_contents_entry,
+                    sig_text: String::new(),
+                    signature_references: Vec::new(),
+                    source_link,
+                },
+            );
+        }
+
+        let mut modules = HashMap::new();
+        builder().attach_viewcode_links(&env, &mut tree, "index", &mut modules);
+
+        assert_eq!(modules.len(), 1);
+        assert_eq!(modules["demo"].used.len(), 1);
+    }
+
+    #[test]
     fn view_source_page_resolves_workspace_and_source_paths() {
         let dir = TempDir::new().unwrap();
         let workspace = dir.path();

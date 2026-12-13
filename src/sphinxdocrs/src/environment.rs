@@ -13730,6 +13730,15 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             .collect()
     }
 
+    fn reference_uris(tree: &Doctree) -> Vec<&str> {
+        (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn module_directive_preserves_explicit_section_anchor() {
         let env = make_env();
@@ -16701,29 +16710,20 @@ chapters:
             .parse_source("typed-parameter", parameter_source)
             .unwrap();
         env.resolve_xref_nodes(&mut parameter_tree, "typed-parameter");
-        assert!((0..parameter_tree.nodes_len()).any(|id| matches!(
-            &parameter_tree.node(id).kind,
-            NodeKind::Reference { refuri, .. }
-                if refuri == "https://docs.python.org/3/builtins/stdtypes.html#str"
-        )));
+        assert!(reference_uris(&parameter_tree)
+            .contains(&"https://docs.python.org/3/builtins/stdtypes.html#str"));
 
         let label_source = "See :ref:`'dunder' names <python:specialnames>`.\n";
         let mut label_tree = env.parse_source("external-label", label_source).unwrap();
         env.resolve_xref_nodes(&mut label_tree, "external-label");
-        assert!((0..label_tree.nodes_len()).any(|id| matches!(
-            &label_tree.node(id).kind,
-            NodeKind::Reference { refuri, .. }
-                if refuri == "https://docs.python.org/3/reference/datamodel.html#specialnames"
-        )));
+        assert!(reference_uris(&label_tree)
+            .contains(&"https://docs.python.org/3/reference/datamodel.html#specialnames"));
 
         let doc_source = "See :doc:`readthedocs:tutorial/index`.\n";
         let mut doc_tree = env.parse_source("external-python-doc", doc_source).unwrap();
         env.resolve_xref_nodes(&mut doc_tree, "external-python-doc");
-        assert!((0..doc_tree.nodes_len()).any(|id| matches!(
-            &doc_tree.node(id).kind,
-            NodeKind::Reference { refuri, .. }
-                if refuri == "https://docs.readthedocs.io/en/stable/tutorial/index.html"
-        )));
+        assert!(reference_uris(&doc_tree)
+            .contains(&"https://docs.readthedocs.io/en/stable/tutorial/index.html"));
 
         let external_label_source =
             "See :ref:`readthedocs:tutorial/index:Creating a Read the Docs account`.\n";
@@ -16731,11 +16731,8 @@ chapters:
             .parse_source("external-rtd-label", external_label_source)
             .unwrap();
         env.resolve_xref_nodes(&mut external_label_tree, "external-rtd-label");
-        assert!((0..external_label_tree.nodes_len()).any(|id| matches!(
-            &external_label_tree.node(id).kind,
-            NodeKind::Reference { refuri, .. }
-                if refuri == "https://docs.readthedocs.io/en/stable/tutorial/index.html#creating-a-read-the-docs-account"
-        )));
+        assert!(reference_uris(&external_label_tree)
+            .contains(&"https://docs.readthedocs.io/en/stable/tutorial/index.html#creating-a-read-the-docs-account"));
 
         let standard_source = "See :keyword:`type` and :option:`-v`.\n";
         let mut standard_tree = env
@@ -16787,11 +16784,8 @@ chapters:
             .parse_source("external-python-module", module_source)
             .unwrap();
         env.resolve_xref_nodes(&mut module_tree, "external-python-module");
-        assert!((0..module_tree.nodes_len()).any(|id| matches!(
-            &module_tree.node(id).kind,
-            NodeKind::Reference { refuri, .. }
-                if refuri == "https://docs.python.org/3/library/gettext.html#module-gettext"
-        )));
+        assert!(reference_uris(&module_tree)
+            .contains(&"https://docs.python.org/3/library/gettext.html#module-gettext"));
 
         let c_source = ".. c:function:: PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems)\n";
         let mut c_tree = env.parse_source("external-c-signature", c_source).unwrap();

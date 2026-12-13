@@ -2737,6 +2737,46 @@ mod tests {
     }
 
     #[test]
+    fn clickable_graphviz_map_handles_malformed_and_nonclickable_files() {
+        let dir = TempDir::new().unwrap();
+        let map_path = dir.path().join("diagram.map");
+
+        for contents in ["", "<map name=\"missing-id\">", "<map id=\"unterminated>"] {
+            std::fs::write(&map_path, contents).unwrap();
+            render_clickable_map(&map_path, "digraph {}").unwrap_err();
+        }
+
+        std::fs::write(
+            &map_path,
+            "<map id=\"plain\">\n<area shape=\"rect\"/>\n</map>\n",
+        )
+        .unwrap();
+        assert_eq!(render_clickable_map(&map_path, "digraph {}").unwrap(), None);
+
+        std::fs::write(
+            &map_path,
+            "<map id=\"plain\">\n<area href=\"a.html\"/>\n</map>\n",
+        )
+        .unwrap();
+        let (id, markup) = render_clickable_map(&map_path, "digraph {}")
+            .unwrap()
+            .unwrap();
+        assert_eq!(id, "plain");
+        assert!(markup.contains("href=\"a.html\""));
+
+        std::fs::write(
+            &map_path,
+            "<map id=\"%3\">\n<area href=\"a.html\"/>\n</map>\n",
+        )
+        .unwrap();
+        let (id, markup) = render_clickable_map(&map_path, "digraph {}")
+            .unwrap()
+            .unwrap();
+        assert!(id.starts_with("grapviz"));
+        assert!(markup.contains(&format!("<map id=\"{id}\"")));
+    }
+
+    #[test]
     fn html_output_layout_contract_covers_all_html_builders() {
         for (layout, name, page, uri, depth) in [
             (

@@ -16109,6 +16109,75 @@ chapters:
     }
 
     #[test]
+    fn python_type_alias_docfield_updates_signature() {
+        let env = make_env();
+        let source = "\
+.. py:type:: Alias
+
+   :type target: pkg.Widget
+   :canonical: pkg.Widget
+";
+        let tree = env.parse_source("type-alias", source).unwrap();
+        let html = docutilsrs::html5_writer::html5(
+            &tree,
+            &docutilsrs::cli::Html5Options::default(),
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+
+        assert!(html.contains("Alias = pkg.Widget"), "{html}");
+        assert!(!html.contains("<dt>canonical</dt>"), "{html}");
+    }
+
+    #[test]
+    fn python_type_alias_ignores_malformed_docfields() {
+        let mut tree = Doctree::new_document("type-alias");
+        let object = tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "py type".into(),
+                ids: String::new(),
+                no_contents_entry: false,
+                sig_text: "Alias".into(),
+                signature_references: Vec::new(),
+                source_link: None,
+            },
+        );
+        let field_list = tree.append(object, NodeKind::FieldList);
+
+        let invalid_name = tree.append(field_list, NodeKind::Field);
+        tree.append(invalid_name, NodeKind::Text("not a field name".into()));
+        tree.append(invalid_name, NodeKind::FieldBody);
+
+        let invalid_body = tree.append(field_list, NodeKind::Field);
+        let name = tree.append(invalid_body, NodeKind::FieldName);
+        tree.append(name, NodeKind::Text("ordinary".into()));
+        let body = tree.append(invalid_body, NodeKind::Paragraph);
+        tree.append(body, NodeKind::Text("description".into()));
+
+        let canonical = tree.append(field_list, NodeKind::Field);
+        let canonical_name = tree.append(canonical, NodeKind::FieldName);
+        tree.append(canonical_name, NodeKind::Text("canonical".into()));
+        let canonical_body = tree.append(canonical, NodeKind::FieldBody);
+        let paragraph = tree.append(canonical_body, NodeKind::Paragraph);
+        tree.append(paragraph, NodeKind::Text("pkg.Widget".into()));
+
+        apply_python_docfield_transform(&mut tree);
+
+        assert_eq!(
+            tree.node(object).kind,
+            NodeKind::ObjectDescription {
+                classes: "py type".into(),
+                ids: String::new(),
+                no_contents_entry: false,
+                sig_text: "Alias = pkg.Widget".into(),
+                signature_references: Vec::new(),
+                source_link: None,
+            }
+        );
+        assert_eq!(tree.node(field_list).children, vec![invalid_name, invalid_body]);
+    }
+
+    #[test]
     fn resolve_xref_nodes_uses_cached_intersphinx_objects() {
         let temp = tempfile::tempdir().unwrap();
         let doctreedir = temp.path().join("doctrees");

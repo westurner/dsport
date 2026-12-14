@@ -14789,6 +14789,26 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             env.configured_bibliography_dependencies(),
             vec!["a.json".to_string(), "z.bib".to_string()]
         );
+
+        env.config
+            .set("bibtex_csl_style", ConfigVal::Str("style.csl".into()));
+        assert_eq!(
+            env.configured_bibliography_dependencies(),
+            vec![
+                "a.json".to_string(),
+                "style.csl".to_string(),
+                "z.bib".to_string()
+            ]
+        );
+
+        env.config.set(
+            "bibtex_linked_data_sources",
+            ConfigVal::Str("not a list".into()),
+        );
+        assert_eq!(
+            env.configured_bibliography_dependencies(),
+            vec!["style.csl".to_string(), "z.bib".to_string()]
+        );
     }
 
     #[cfg(feature = "notebooks")]

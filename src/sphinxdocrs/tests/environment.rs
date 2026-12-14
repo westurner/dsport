@@ -2,7 +2,7 @@
 //!
 //! Mirrors `sphinx/tests/test_environment/` (pure-algorithm subset).
 
-use sphinxdocrs::config::SphinxConfig;
+use sphinxdocrs::config::{ConfigVal, SphinxConfig};
 use sphinxdocrs::domains::{
     DynamicDomain, DynamicDomainHandle, ObjectEntry, PendingXref, XrefTarget,
 };
@@ -271,6 +271,39 @@ fn source_snapshot_matches_request_checks_identity_and_input_hash() {
         .request_identity
         .clear();
     assert!(!env.source_snapshot_matches_request("rust-api", &request));
+}
+
+#[cfg(feature = "notebooks")]
+#[test]
+fn parse_source_dispatches_notebook_formats_in_integration_target() {
+    docutilsrs::notebook_parser::register_notebook_parser().unwrap();
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "source_suffix",
+        ConfigVal::Map(vec![(".ipynb".into(), ConfigVal::Str("notebook".into()))]),
+    );
+    let project = EnvProject::new("/tmp/src", &[(".ipynb", "notebook")]);
+    let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
+    let source = r##"{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"markdown","id":"md-0","metadata":{},"source":"# Notebook title\n\nNotebook body.\n"}]}"##;
+
+    let tree = env.parse_source("guide", source).unwrap();
+
+    assert!(docutilsrs::pseudo_xml(&tree).contains("Notebook title"));
+
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "source_suffix",
+        ConfigVal::Map(vec![(".py".into(), ConfigVal::Str("py:percent".into()))]),
+    );
+    config.set("nb_input_format", ConfigVal::Str("py:percent".into()));
+    config.set("nb_markdown_format", ConfigVal::Str("text".into()));
+    let project = EnvProject::new("/tmp/src", &[(".py", "py:percent")]);
+    let env = BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees");
+    let tree = env
+        .parse_source("script", "# %%\nprint('script')\n")
+        .unwrap();
+
+    assert!(docutilsrs::pseudo_xml(&tree).contains("print('script')"));
 }
 
 // ── default settings ──────────────────────────────────────────────────────────

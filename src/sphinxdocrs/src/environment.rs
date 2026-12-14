@@ -747,11 +747,7 @@ impl BuildEnvironment {
     /// Convert an absolute or `srcdir`-relative file path into its Sphinx docname,
     /// mirroring `BuildEnvironment.path2doc`.
     pub fn path2doc(&self, filename: &Path) -> Option<String> {
-        let candidate = if filename.is_absolute() {
-            filename.to_path_buf()
-        } else {
-            self.srcdir.join(filename)
-        };
+        let candidate = self.srcdir.join(filename);
         let rel = if let Ok(r) = candidate.strip_prefix(&self.srcdir) {
             r.to_path_buf()
         } else {

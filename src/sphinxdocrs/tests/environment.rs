@@ -499,6 +499,32 @@ fn find_files_discovers_rst_docs() {
 }
 
 #[test]
+fn find_files_keeps_one_docname_when_suffixes_collide() {
+    let src = TempDir::new().unwrap();
+    let doctrees = TempDir::new().unwrap();
+    std::fs::write(src.path().join("guide.rst"), "Guide\n=====\n").unwrap();
+    std::fs::write(src.path().join("guide.rst.txt"), "Guide\n=====\n").unwrap();
+    let mut config = SphinxConfig::new_defaults();
+    config.set(
+        "source_suffix",
+        ConfigVal::Map(vec![
+            (".rst".into(), ConfigVal::Str("restructuredtext".into())),
+            (".rst.txt".into(), ConfigVal::Str("myst".into())),
+        ]),
+    );
+    let project = EnvProject::new(
+        src.path(),
+        &[(".rst", "restructuredtext"), (".rst.txt", "myst")],
+    );
+    let mut env = BuildEnvironment::new(config, project, src.path(), doctrees.path());
+
+    env.find_files().unwrap();
+
+    assert_eq!(env.found_docs().len(), 1);
+    assert!(env.found_docs().contains("guide"));
+}
+
+#[test]
 fn find_files_respects_exclude_patterns() {
     let (_src, _dt, mut env) =
         make_disk_env(&[("index", "Home\n====\n"), ("_drafts/wip", "Draft\n=====\n")]);

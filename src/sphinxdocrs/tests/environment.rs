@@ -10,6 +10,7 @@ use sphinxdocrs::environment::{
     BuildEnvironment, CONFIG_CHANGED, CONFIG_EXTENSIONS_CHANGED, CONFIG_NEW, CONFIG_OK,
     CONFIG_UNSET, EnvProject, default_settings,
 };
+use sphinxdocrs::source_analysis::{SourceAnalysisRequest, source_input_hash};
 use sphinxdocrs::source_docs::model::{AnalysisSnapshot, SourceLanguage};
 use tempfile::TempDir;
 
@@ -227,6 +228,49 @@ fn source_snapshot_records_optional_metadata_only_when_present() {
         .note_source_snapshot("invalid-api", invalid_snapshot)
         .unwrap_err();
     assert!(error.to_string().contains("empty source root"));
+}
+
+#[test]
+fn source_snapshot_matches_request_checks_identity_and_input_hash() {
+    let directory = TempDir::new().unwrap();
+    let json_path = directory.path().join("rustdoc.json");
+    std::fs::write(&json_path, "{}").unwrap();
+    let mut request = SourceAnalysisRequest::new(directory.path());
+    request.selected.push(json_path);
+    let source_hash = source_input_hash(&request, SourceLanguage::Rust).unwrap();
+    let mut snapshot = AnalysisSnapshot::new(
+        SourceLanguage::Rust,
+        "test-backend",
+        "1",
+        directory.path(),
+        source_hash,
+        Vec::new(),
+        Vec::new(),
+    );
+    snapshot.request_identity = request.cache_identity();
+
+    let mut env = make_env();
+    env.note_source_snapshot("rust-api", snapshot).unwrap();
+
+    assert!(env.source_snapshot_matches_request("rust-api", &request));
+    assert!(!env.source_snapshot_matches_request("missing", &request));
+
+    let mut changed_request = request.clone();
+    changed_request.features.push("extra-feature".into());
+    assert!(!env.source_snapshot_matches_request("rust-api", &changed_request));
+
+    env.source_snapshots
+        .get_mut("rust-api")
+        .unwrap()
+        .source_hash = "stale-hash".into();
+    assert!(!env.source_snapshot_matches_request("rust-api", &request));
+
+    env.source_snapshots
+        .get_mut("rust-api")
+        .unwrap()
+        .request_identity
+        .clear();
+    assert!(!env.source_snapshot_matches_request("rust-api", &request));
 }
 
 // ── default settings ──────────────────────────────────────────────────────────

@@ -14202,17 +14202,17 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         let tree = env
             .parse_source("extdev/i18n", &expanded_i18n)
             .expect("expanded i18n source should parse");
-        let init_signature =
-            (0..tree.nodes_len()).find_map(|node_id| match &tree.node(node_id).kind {
-                NodeKind::ObjectDescription { ids, sig_text, .. }
-                    if ids == "sphinx.locale.init" =>
-                {
-                    Some(sig_text)
+        let signatures_by_id = (0..tree.nodes_len())
+            .filter_map(|node_id| match &tree.node(node_id).kind {
+                NodeKind::ObjectDescription { ids, sig_text, .. } => {
+                    Some((ids.as_str(), sig_text.as_str()))
                 }
                 _ => None,
-            });
-        let init_signature =
-            init_signature.expect("parsed init directive should have an object node");
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        let init_signature = signatures_by_id
+            .get("sphinx.locale.init")
+            .expect("parsed init directive should have an object node");
         assert!(
             init_signature.contains("Iterable[str | os.PathLike[str] | None]"),
             "signature should be unquoted before HTML rendering: {init_signature}"

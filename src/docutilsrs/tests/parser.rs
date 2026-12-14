@@ -688,6 +688,24 @@ fn c_cpp_unions_and_rst_directive_options_are_known_directives() {
 }
 
 #[test]
+fn cpp_directive_signature_continuations_require_indented_content() {
+    let joined = pseudo_xml(&parse_rst(".. cpp:function:: void foo(\\\n   int value)\n"));
+    assert!(joined.contains("void foo( int value)"), "{joined}");
+
+    let same_indent = pseudo_xml(&parse_rst(".. cpp:function:: void bar(\\\nnext line\n"));
+    assert!(same_indent.contains("next line"), "{same_indent}");
+
+    let blank = pseudo_xml(&parse_rst(".. cpp:function:: void baz(\\\n   \n"));
+    assert!(!blank.contains("Unknown directive type"), "{blank}");
+
+    let end_of_input = pseudo_xml(&parse_rst(".. cpp:function:: void qux(\\"));
+    assert!(
+        !end_of_input.contains("Unknown directive type"),
+        "{end_of_input}"
+    );
+}
+
+#[test]
 fn confval_object_description_uses_standard_anchor_prefix() {
     let tree = parse_rst(
         ".. confval:: project\n\n   Project name.\n\n.. confval:: copyright\n             project_copyright\n   Type: str\n",

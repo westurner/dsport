@@ -37,3 +37,6 @@
 [submodule "src/nbconvertrs"]
 	path = src/nbconvertrs
 	url = https://github.com/westurner/nbconvertrs
+[submodule "src/runtimed"]
+	path = src/runtimed
+	url = https://github.com/westurner/runtimed

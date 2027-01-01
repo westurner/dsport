@@ -1039,6 +1039,11 @@ fn emit_enter(
                 && classes
                     .split_whitespace()
                     .any(|class| matches!(class, "c" | "cpp"));
+            let is_python_module_context = object_type == "module"
+                && classes.split_whitespace().any(|class| class == "py");
+            if options.sphinx_compat && is_python_module_context {
+                return;
+            }
             if is_namespace_control {
                 schedule(node, "", tasks);
             } else if classes == "c-alias-signature" {
@@ -2017,6 +2022,25 @@ mod tests {
         assert!(rendered.contains(
             "<a class=\"toc-backref\" href=\"#id1\" role=\"doc-backlink\">Section</a>"
         ));
+    }
+
+    #[test]
+    fn sphinx_python_module_directive_does_not_render_an_object_description() {
+        let tree = crate::parse_rst_for_sphinx(
+            ".. py:module:: pkg.mod\n   :synopsis: A module.\n\nDescription.\n",
+            "api",
+            crate::parser::TitlePromotion::Preserve,
+            true,
+        );
+        let options = crate::cli::Html5Options {
+            sphinx_compat: true,
+            ..Default::default()
+        };
+        let rendered = html5(&tree, &options, &crate::cli::CommonOptions::default());
+
+        assert!(!rendered.contains("<dl class=\"py py module\">"), "{rendered}");
+        assert!(!rendered.contains("A module."), "{rendered}");
+        assert!(rendered.contains("Description."), "{rendered}");
     }
 
     #[test]

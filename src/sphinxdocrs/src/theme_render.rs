@@ -793,6 +793,11 @@ pub(crate) fn local_toc_from_doctree(
                     return Some(ids.clone());
                 }
                 docutilsrs::doctree::NodeKind::Section { .. } => continue,
+                docutilsrs::doctree::NodeKind::ObjectDescription { classes, .. }
+                    if classes.split_whitespace().any(|class| class == "py") =>
+                {
+                    continue;
+                }
                 _ => pending.extend(node.children.iter().rev().copied()),
             }
         }
@@ -981,15 +986,23 @@ pub(crate) fn local_toc_from_doctree(
                             .unwrap_or(sig_text)
                             .to_string()
                     } else if has_py {
-                        let name = sig_text
-                            .split_once('(')
-                            .map(|(name, _)| name.trim())
-                            .unwrap_or_else(|| {
-                                sig_text
-                                    .split_once('=')
-                                    .map(|(name, _)| name.trim())
-                                    .unwrap_or(sig_text.trim())
-                            });
+                        let name = if matches!(object_type, "attribute" | "property" | "data") {
+                            sig_text
+                                .split([':', '='])
+                                .next()
+                                .map(str::trim)
+                                .unwrap_or(sig_text)
+                        } else {
+                            sig_text
+                                .split_once('(')
+                                .map(|(name, _)| name.trim())
+                                .unwrap_or_else(|| {
+                                    sig_text
+                                        .split_once('=')
+                                        .map(|(name, _)| name.trim())
+                                        .unwrap_or(sig_text.trim())
+                                })
+                        };
                         let short_name = name.rsplit('.').next().unwrap_or(name);
                         let parent_class =
                             node.parent
@@ -2752,6 +2765,22 @@ mod tests {
     }
 
     #[test]
+    fn local_toc_uses_heading_anchor_when_module_target_is_inside_python_object() {
+            let doctree = docutilsrs::parse_rst_with_options(
+                "Application API\n===============\n\nExceptions\n----------\n\n.. module:: sphinx.errors\n\n.. py:class:: sphinx.errors.SphinxError\n",
+                "extdev/appapi",
+                docutilsrs::TitlePromotion::Preserve,
+            );
+            let entries = local_toc_from_doctree(Some(&doctree), "extdev/appapi");
+
+            assert_eq!(
+                entries[0].children[0].docname,
+                "extdev/appapi#exceptions",
+                "{entries:?}"
+            );
+    }
+
+    #[test]
     fn local_toc_uses_module_target_for_module_section() {
         let env = make_test_env(
             "/tmp/theme-render-module-toc-src",
@@ -2942,6 +2971,22 @@ mod tests {
             "got: {titles:?}"
         );
         assert!(!titles.contains(&"--example"), "got: {titles:?}");
+    }
+
+    #[test]
+    fn local_toc_attribute_labels_omit_annotation_and_default() {
+        let doctree = docutilsrs::parse_rst_with_options(
+            "API\n===\n\n.. py:module:: pkg\n\n.. py:class:: pkg.Widget\n\n   .. py:attribute:: pkg.Widget.name: str = 'value'\n",
+            "api",
+            docutilsrs::TitlePromotion::Preserve,
+        );
+        let entries = local_toc_from_doctree(Some(&doctree), "api");
+
+        assert_eq!(
+            entries[0].children[0].children[0].title,
+            "Widget.name",
+            "{entries:?}"
+        );
     }
 
     #[test]

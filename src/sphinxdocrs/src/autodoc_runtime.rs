@@ -88,8 +88,10 @@ pub struct MemberInfo {
     pub kind: MemberKind,
     /// Whether this member is inherited from a base class.
     pub inherited: bool,
-    /// `str(inspect.signature(obj))`, when available (functions/methods only).
+    /// Signature suffix for the member, including attribute annotations.
     pub signature: Option<String>,
+    /// Additional `@overload` signatures for this callable.
+    pub overloads: Vec<String>,
     /// `inspect.getdoc(obj)` — already dedented, unlike `obj.__doc__`.
     pub docstring: Option<String>,
 }
@@ -108,6 +110,12 @@ pub struct ModuleIntrospection {
     /// The module's `__all__`, if it defines one.
     pub all: Option<Vec<String>>,
     pub members: Vec<MemberInfo>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ModuleAttributeIntrospection {
+    pub signature_suffix: String,
+    pub docstring: Option<String>,
 }
 
 impl ModuleIntrospection {
@@ -322,6 +330,7 @@ pub fn introspect_module(
                     kind,
                     inherited: false,
                     signature,
+                    overloads: Vec::new(),
                     docstring: member_doc,
                 });
             }
@@ -378,6 +387,7 @@ pub fn introspect_function(
                 kind: MemberKind::Function,
                 inherited: false,
                 signature,
+                overloads: Vec::new(),
                 docstring,
             })
         })
@@ -507,6 +517,44 @@ pub(crate) fn inheritance_graph_data(
     })
 }
 
+pub fn introspect_module_attribute(
+    module_name: &str,
+    attribute_name: &str,
+    mock_imports: &[String],
+) -> PyResult<Option<ModuleAttributeIntrospection>> {
+    Python::attach(|py| {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        crate::config::add_vendored_import_paths(py, &cwd)?;
+        with_python_runtime_lock(py, || {
+            install_mock_imports_unlocked(py, mock_imports)?;
+            let module = py.import(module_name)?;
+            let attributes = module.getattr("__dict__")?;
+            let attributes: &Bound<'_, PyDict> = attributes.cast()?;
+            let Some(value) = attributes.get_item(attribute_name)? else {
+                return Ok(None);
+            };
+            let mut signature_suffix = String::new();
+            if let Some(annotation) = object_annotation(&module, attribute_name)? {
+                let text = py
+                    .import("sphinx.util.typing")?
+                    .getattr("stringify_annotation")?
+                    .call1((annotation, "smart"))?
+                    .extract::<String>()?;
+                signature_suffix.push_str(": ");
+                signature_suffix.push_str(&text);
+            }
+            if let Some(value) = format_simple_attribute_value(&value)? {
+                signature_suffix.push_str(" = ");
+                signature_suffix.push_str(&value);
+            }
+            Ok(Some(ModuleAttributeIntrospection {
+                signature_suffix,
+                docstring: source_module_attribute_doc(py, module_name, attribute_name)?,
+            }))
+        })
+    })
+}
+
 /// Import `module_name`, resolve `class_name` as an attribute of it, and
 /// introspect the class's own members (methods/attributes/properties).
 pub fn introspect_class(
@@ -526,7 +574,7 @@ pub fn introspect_class(
             let docstring = inspect
                 .call_method1("getdoc", (&class,))?
                 .extract::<Option<String>>()?;
-            let signature = signature_of(&inspect, &class);
+            let signature = class_signature_of(&inspect, &class);
 
             let mut own_member_names = HashSet::new();
             for key in class.getattr("__dict__")?.call_method0("keys")?.try_iter()? {
@@ -556,8 +604,15 @@ pub fn introspect_class(
 
                 let signature = if kind == MemberKind::Method {
                     signature_of(&inspect, &obj)
+                } else if matches!(kind, MemberKind::Attribute | MemberKind::Property) {
+                    attribute_signature(py, &class, &name, Some(&obj), kind)?
                 } else {
                     None
+                };
+                let overloads = if kind == MemberKind::Method {
+                    overload_signatures(py, &inspect, &obj)?
+                } else {
+                    Vec::new()
                 };
                 let member_doc = if kind == MemberKind::Attribute {
                     source_attribute_doc(py, &class, &name)?
@@ -574,23 +629,32 @@ pub fn introspect_class(
                     name,
                     kind,
                     signature,
+                    overloads,
                     docstring: member_doc,
                 });
             }
 
-            if own_member_names.contains("__annotations__") {
-                for key in class
-                    .getattr("__annotations__")?
-                    .call_method0("keys")?
-                    .try_iter()?
+            let annotations = match class.getattr("__annotations__") {
+                Ok(annotations) => Some(annotations),
+                Err(error)
+                    if error.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) =>
                 {
+                    None
+                }
+                Err(error) => return Err(error),
+            };
+            if let Some(annotations) = annotations {
+                for key in annotations.call_method0("keys")?.try_iter()? {
                     let name: String = key?.extract()?;
                     if observed_member_names.insert(name.clone()) {
+                        let signature =
+                            attribute_signature(py, &class, &name, None, MemberKind::Attribute)?;
                         members.push(MemberInfo {
                             name: name.clone(),
                             kind: MemberKind::Attribute,
                             inherited: false,
-                            signature: None,
+                            signature,
+                            overloads: Vec::new(),
                             docstring: source_attribute_doc(py, &class, &name)?,
                         });
                     }
@@ -651,6 +715,23 @@ fn source_attribute_doc(
         }
     }
     Ok(None)
+}
+
+fn source_module_attribute_doc(
+    py: Python<'_>,
+    module_name: &str,
+    attribute_name: &str,
+) -> PyResult<Option<String>> {
+    let analyzer_type = py.import("sphinx.pycode")?.getattr("ModuleAnalyzer")?;
+    let analyzer = analyzer_type.call_method1("for_module", (module_name,))?;
+    let docs = analyzer.call_method0("find_attr_docs")?;
+    let lines = docs.call_method1("get", (("", attribute_name),))?;
+    if lines.is_none() {
+        return Ok(None);
+    }
+    let text = lines.extract::<Vec<String>>()?.join("\n");
+    let text = text.trim();
+    Ok((!text.is_empty()).then(|| text.to_string()))
 }
 
 /// Return a deterministic literal value for simple class attributes.
@@ -744,15 +825,142 @@ fn is_property(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<bool> {
     obj.is_instance(&property_ty)
 }
 
+fn object_annotation<'py>(
+    object: &Bound<'py, PyAny>,
+    name: &str,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let annotations = match object.getattr("__annotations__") {
+        Ok(annotations) => annotations,
+        Err(error)
+            if error.is_instance_of::<pyo3::exceptions::PyAttributeError>(object.py()) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    annotations.cast::<PyDict>()?.get_item(name)
+}
+
+fn attribute_signature(
+    py: Python<'_>,
+    class: &Bound<'_, PyAny>,
+    name: &str,
+    value: Option<&Bound<'_, PyAny>>,
+    kind: MemberKind,
+) -> PyResult<Option<String>> {
+    let annotation = if kind == MemberKind::Property {
+        match value {
+            Some(property) => match property.getattr("fget") {
+                Ok(getter) if !getter.is_none() => object_annotation(&getter, "return")?,
+                Ok(_) => None,
+                Err(error)
+                    if error.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) =>
+                {
+                    None
+                }
+                Err(error) => return Err(error),
+            },
+            None => None,
+        }
+    } else {
+        object_annotation(class, name)?
+    };
+
+    let mut suffix = String::new();
+    if let Some(annotation) = annotation {
+        let text = py
+            .import("sphinx.util.typing")?
+            .getattr("stringify_annotation")?
+            .call1((annotation, "smart"))?
+            .extract::<String>()?;
+        suffix.push_str(": ");
+        suffix.push_str(&text);
+    }
+    if kind == MemberKind::Attribute
+        && let Some(value) = value
+        && !py
+            .import("inspect")?
+            .call_method1("isdatadescriptor", (value,))?
+            .extract::<bool>()?
+    {
+        let description = py
+            .import("sphinx.util.inspect")?
+            .getattr("object_description")?
+            .call1((value,))?
+            .extract::<String>()?;
+        suffix.push_str(" = ");
+        suffix.push_str(&description);
+    }
+    Ok((!suffix.is_empty()).then_some(suffix))
+}
+
 fn signature_of(inspect: &Bound<'_, PyAny>, obj: &Bound<'_, PyAny>) -> Option<String> {
+    stringify_signature_of(inspect, obj, false)
+}
+
+fn class_signature_of(inspect: &Bound<'_, PyAny>, class: &Bound<'_, PyAny>) -> Option<String> {
+    stringify_signature_of(inspect, class, true)
+}
+
+fn stringify_signature_of(
+    inspect: &Bound<'_, PyAny>,
+    obj: &Bound<'_, PyAny>,
+    omit_return_annotation: bool,
+) -> Option<String> {
     let kwargs = PyDict::new(inspect.py());
     kwargs.set_item("eval_str", true).ok()?;
-    let sig = inspect
+    let mut sig = inspect
         .call_method("signature", (obj,), Some(&kwargs))
         .or_else(|_| inspect.call_method1("signature", (obj,)))
         .ok()?;
-    let s: String = sig.call_method0("__str__").ok()?.extract().ok()?;
-    Some(s)
+    if omit_return_annotation {
+        let empty = inspect.getattr("Signature").ok()?.getattr("empty").ok()?;
+        let kwargs = PyDict::new(inspect.py());
+        kwargs.set_item("return_annotation", empty).ok()?;
+        sig = sig.call_method("replace", (), Some(&kwargs)).ok()?;
+    }
+    let formatter = inspect
+        .py()
+        .import("sphinx.util.inspect")
+        .ok()?
+        .getattr("stringify_signature")
+        .ok()?;
+    let kwargs = PyDict::new(inspect.py());
+    kwargs.set_item("unqualified_typehints", true).ok()?;
+    formatter
+        .call((sig,), Some(&kwargs))
+        .ok()?
+        .extract::<String>()
+        .ok()
+}
+
+fn overload_signatures(
+    py: Python<'_>,
+    inspect: &Bound<'_, PyAny>,
+    obj: &Bound<'_, PyAny>,
+) -> PyResult<Vec<String>> {
+    let typing = py.import("typing")?;
+    let get_overloads = match typing.getattr("get_overloads") {
+        Ok(get_overloads) => get_overloads,
+        Err(error) if error.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) => {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    let overloads = match get_overloads.call1((obj,)) {
+        Ok(overloads) => overloads,
+        Err(error) if error.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) => {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut signatures = Vec::new();
+    for overload in overloads.try_iter()? {
+        if let Some(signature) = signature_of(inspect, &overload?) {
+            signatures.push(signature);
+        }
+    }
+    Ok(signatures)
 }
 
 fn classify(

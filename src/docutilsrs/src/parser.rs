@@ -2502,6 +2502,12 @@ fn parse_directive(
                     .next()
                     .map(str::trim)
                     .unwrap_or(argument)
+            } else if objtype == "py" {
+                argument
+                    .split(['(', '[', '=', ':'])
+                    .next()
+                    .map(str::trim)
+                    .unwrap_or(argument)
             } else {
                 argument
                     .split(['(', '[', '='])
@@ -5361,6 +5367,17 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                         } else {
                             peer_aliases.push(alias);
                         }
+                    }
+                } else if classes.starts_with("py ")
+                    && has_index
+                    && matches!(
+                        classes.split_whitespace().last(),
+                        Some("function" | "method" | "classmethod" | "staticmethod")
+                    )
+                {
+                    for alias in aliases {
+                        rendered_sig_text.push('\n');
+                        rendered_sig_text.push_str(&alias);
                     }
                 } else {
                     peer_aliases = aliases;

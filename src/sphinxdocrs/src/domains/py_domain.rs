@@ -113,8 +113,9 @@ pub fn py_signature_of(objtype: &str, args: &str) -> (String, String) {
         "function" | "method" | "classmethod" | "staticmethod" | "decorator"
         | "decoratormethod" => super::py_sig::parse_function_signature(args),
         "attribute" | "data" | "property" => (
-            args.split_once('=')
-                .map(|(name, _)| name.trim())
+            args.split(['=', ':'])
+                .next()
+                .map(str::trim)
                 .unwrap_or(args.trim())
                 .to_string(),
             String::new(),
@@ -318,6 +319,18 @@ mod tests {
         let config = SphinxConfig::new_defaults();
         let project = EnvProject::new("/tmp/src", &[(".rst", "restructuredtext")]);
         BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees")
+    }
+
+    #[test]
+    fn attribute_signature_name_excludes_annotation_and_default() {
+        assert_eq!(
+            py_signature_of(
+                "attribute",
+                "sphinx.domains.Domain.dangling_warnings: ClassVar[dict[str, str]] = {}"
+            )
+            .0,
+            "sphinx.domains.Domain.dangling_warnings"
+        );
     }
 
     #[test]

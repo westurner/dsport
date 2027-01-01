@@ -2532,11 +2532,12 @@ impl BuildEnvironment {
                 }
             }
 
+            let autoexception_target = trimmed.strip_prefix(".. autoexception::");
+            let autoclass_target = trimmed.strip_prefix(".. autoclass::");
             if indent == 0
-                && let Some(target) = trimmed
-                    .strip_prefix(".. autoclass::")
-                    .or_else(|| trimmed.strip_prefix(".. autoexception::"))
+                && let Some(target) = autoclass_target.or(autoexception_target)
             {
+                let is_autoexception = autoexception_target.is_some();
                 let target = target.trim();
                 let signature_start = target.find('(').unwrap_or(target.len());
                 let target_name = target[..signature_start].trim();
@@ -2588,6 +2589,11 @@ impl BuildEnvironment {
                         &options,
                         &[],
                     ) {
+                        let rendered = if is_autoexception {
+                            rendered.replacen(".. py:class::", ".. py:exception::", 1)
+                        } else {
+                            rendered
+                        };
                         let rendered = if explicit_signature.is_empty() {
                             rendered
                         } else {
@@ -2628,7 +2634,45 @@ impl BuildEnvironment {
                     .unwrap_or_default();
                 if !module_name.is_empty() && !object_name.is_empty() {
                     let prefix = &line[..line.len() - trimmed.len()];
-                    output.push(format!("{prefix}.. py:data:: {module_name}.{object_name}"));
+                    let qualified_name = format!("{module_name}.{object_name}");
+                    let attribute_info = if self.resolve_python_module(&module_name).is_some() {
+                        match crate::autodoc_runtime::introspect_module_attribute(
+                            &module_name,
+                            &object_name,
+                            &[],
+                        ) {
+                            Ok(attribute_info) => attribute_info,
+                            Err(error) => {
+                                eprintln!(
+                                    "Warning: autodoc: cannot introspect {qualified_name}: {error}"
+                                );
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    let signature_suffix = attribute_info
+                        .as_ref()
+                        .map(|attribute_info| attribute_info.signature_suffix.as_str())
+                        .unwrap_or_default();
+                    output.push(format!(
+                        "{prefix}.. py:data:: {qualified_name}{signature_suffix}"
+                    ));
+                    if let Some(docstring) = attribute_info
+                        .and_then(|attribute_info| attribute_info.docstring)
+                        .filter(|docstring| !docstring.is_empty())
+                    {
+                        output.push(String::new());
+                        output.extend(docstring.lines().map(|doc_line| {
+                            if doc_line.is_empty() {
+                                String::new()
+                            } else {
+                                format!("{}{}", " ".repeat(indent + 3), doc_line)
+                            }
+                        }));
+                        output.push(String::new());
+                    }
                     changed = true;
                     index += 1;
                     continue;
@@ -2769,9 +2813,14 @@ impl BuildEnvironment {
                 continue;
             }
 
-            let class_directive = [".. class::", ".. autoclass::", ".. py:class::"]
-                .iter()
-                .find_map(|prefix| trimmed.strip_prefix(prefix));
+            let class_directive = [
+                ".. class::",
+                ".. autoclass::",
+                ".. py:class::",
+                ".. py:exception::",
+            ]
+            .iter()
+            .find_map(|prefix| trimmed.strip_prefix(prefix));
             if let Some(name) = class_directive {
                 let raw_name = name.trim();
                 let signature_start = raw_name.find('(').unwrap_or(raw_name.len());
@@ -2836,16 +2885,16 @@ impl BuildEnvironment {
                     (String::new(), signature)
                 };
                 if !class_name.is_empty() && !module_name.is_empty() {
-                    let (member_name, raw_suffix) = if kind == "method" {
-                        member_signature
-                            .find('(')
-                            .map(|open| (&member_signature[..open], &member_signature[open..]))
-                            .unwrap_or((member_signature, ""))
-                    } else {
-                        (member_signature, "")
-                    };
-                    let auto_member = if kind == "method"
-                        && trimmed.starts_with(".. automethod::")
+                    let (member_name, raw_suffix) =
+                        if matches!(kind, "method" | "classmethod" | "staticmethod") {
+                            member_signature
+                                .find('(')
+                                .map(|open| (&member_signature[..open], &member_signature[open..]))
+                                .unwrap_or((member_signature, ""))
+                        } else {
+                            (member_signature, "")
+                        };
+                    let auto_member = if kind == "method" && trimmed.starts_with(".. automethod::")
                     {
                         let class_short_name = class_name.rsplit('.').next().unwrap_or(&class_name);
                         crate::autodoc_runtime::introspect_class(
@@ -2866,9 +2915,14 @@ impl BuildEnvironment {
                     let suffix = if raw_suffix.is_empty() {
                         auto_member
                             .as_ref()
-                            .and_then(|member| member.signature.as_deref())
-                            .map(crate::autodoc::strip_method_receiver)
+                            .and_then(|member| {
+                                member.overloads.first().or(member.signature.as_ref()).map(
+                                    |signature| crate::autodoc::strip_method_receiver(signature),
+                                )
+                            })
                             .unwrap_or_default()
+                    } else if matches!(kind, "method" | "classmethod" | "staticmethod") {
+                        crate::autodoc::strip_method_receiver(raw_suffix)
                     } else {
                         raw_suffix.to_string()
                     };
@@ -2884,6 +2938,22 @@ impl BuildEnvironment {
                     };
                     let prefix = &line[..line.len() - trimmed.len()];
                     output.push(format!("{prefix}.. py:{kind}:: {displayed_name}"));
+                    if let Some(auto_member) = &auto_member {
+                        let overload_name = if has_class_context {
+                            member_name.to_string()
+                        } else {
+                            format!("{class_name}.{member_name}")
+                        };
+                        for overload in auto_member.overloads.iter().skip(1) {
+                            let overload = crate::autodoc::strip_method_receiver(overload);
+                            output.push(format!(
+                                "{}{}{}",
+                                " ".repeat(indent + 15),
+                                overload_name,
+                                overload
+                            ));
+                        }
+                    }
                     if let Some(docstring) = auto_member
                         .and_then(|member| member.docstring)
                         .filter(|docstring| !docstring.trim().is_empty())
@@ -2924,14 +2994,29 @@ impl BuildEnvironment {
                 output.push((*line).to_string());
                 continue;
             }
-            let doc = crate::autodoc_runtime::attribute_doc(
+            let runtime_doc = crate::autodoc_runtime::introspect_class(
                 &module_name,
-                class_name,
-                attribute_name,
+                class_name.rsplit('.').next().unwrap_or(class_name),
                 &[],
             )
             .ok()
-            .flatten();
+            .and_then(|class| {
+                class
+                    .members
+                    .into_iter()
+                    .find(|member| member.name == attribute_name)
+                    .and_then(|member| member.docstring)
+            });
+            let doc = runtime_doc.or_else(|| {
+                crate::autodoc_runtime::attribute_doc(
+                    &module_name,
+                    class_name,
+                    attribute_name,
+                    &[],
+                )
+                .ok()
+                .flatten()
+            });
             let value = crate::autodoc_runtime::attribute_value(
                 &module_name,
                 class_name,
@@ -5140,29 +5225,43 @@ impl BuildEnvironment {
                                 | "method"
                                 | "classmethod"
                                 | "staticmethod"
+                                | "attribute"
+                                | "property"
+                                | "data"
                                 | "type"
                         )
                     }) =>
                 {
-                    Some((node_id, sig_text.clone(), "py"))
+                    Some((
+                        node_id,
+                        sig_text.clone(),
+                        "py",
+                        classes.split_whitespace().last() == Some("type"),
+                    ))
                 }
                 NodeKind::ObjectDescription {
                     classes, sig_text, ..
                 } if classes.split_whitespace().any(|class| class == "c") => {
-                    Some((node_id, sig_text.clone(), "c"))
+                    Some((node_id, sig_text.clone(), "c", false))
                 }
                 NodeKind::ObjectDescription {
                     classes, sig_text, ..
                 } if classes.split_whitespace().any(|class| class == "cpp") => {
-                    Some((node_id, sig_text.clone(), "cpp"))
+                    Some((node_id, sig_text.clone(), "cpp", false))
                 }
                 _ => None,
             })
             .collect::<Vec<_>>();
 
-        for (node_id, sig_text, domain) in candidates {
+        for (node_id, sig_text, domain, is_py_type_alias) in candidates {
             let references = if domain == "py" {
-                crate::autodoc::signature_type_references(&sig_text)
+                let signature_references =
+                    if is_py_type_alias || sig_text.contains(':') || sig_text.contains('(') {
+                        crate::autodoc::signature_type_references(&sig_text)
+                    } else {
+                        Vec::new()
+                    };
+                signature_references
                     .into_iter()
                     .filter_map(|reference| {
                         let local = self.resolve_local_signature_xref(
@@ -5183,8 +5282,15 @@ impl BuildEnvironment {
                                 }
                             };
                             (href, "reference internal".to_string())
-                        } else if let Some(target) =
-                            self.resolve_external_xref("py", &reference.reftype, &reference.target)
+                        } else if let Some(target) = self
+                            .resolve_external_xref("py", &reference.reftype, &reference.target)
+                            .or_else(|| {
+                                if reference.reftype == "class" {
+                                    self.resolve_external_xref("py", "obj", &reference.target)
+                                } else {
+                                    None
+                                }
+                            })
                         {
                             (target.uri.clone(), "reference external".to_string())
                         } else {
@@ -13039,6 +13145,21 @@ mod tests {
     }
 
     #[test]
+    fn nested_python_method_signatures_strip_receivers() {
+        let env = make_env();
+        let expanded = env
+            .expand_autoattribute_docs(
+                ".. module:: pkg\n\n.. py:class:: Widget\n\n   .. py:method:: get(self) -> int\n",
+            )
+            .expect("nested Python method should be expanded");
+
+        assert!(
+            expanded.contains(".. py:method:: get() -> int"),
+            "{expanded}"
+        );
+    }
+
+    #[test]
     fn autoattribute_without_module_or_class_context_is_unchanged() {
         let env = make_env();
         assert_eq!(
@@ -13278,10 +13399,13 @@ mod tests {
 
     #[test]
     fn autodoc_member_directives_lower_to_python_domain_objects() {
-        let env = make_env();
+        let (_temp, mut env) = make_env_with_sphinx_doc_src();
         let source = include_str!("../../sphinx/doc/extdev/appapi.rst");
+        let autodoc_expanded = env
+            .expand_autodoc(source)
+            .expect("appapi autodoc directives should be expanded");
         let expanded = env
-            .expand_autoattribute_docs(source)
+            .expand_autoattribute_docs(&autodoc_expanded)
             .expect("appapi autodoc member directives should be lowered");
 
         assert!(
@@ -13300,9 +13424,45 @@ mod tests {
             expanded.contains("Register a new builder."),
             "automethod docstrings should be expanded:\n{expanded}"
         );
+        assert!(
+            expanded.contains("event: Literal['config-inited']"),
+            "{expanded}"
+        );
+        assert!(
+            expanded.contains("True/False as to whether a new environment was created"),
+            "autoattribute property docstrings should be expanded:\n{expanded}"
+        );
+        assert!(
+            expanded.contains(".. py:exception:: sphinx.errors.SphinxError"),
+            "autoexception directives should retain their Python-domain kind:\n{expanded}"
+        );
+        assert!(
+            expanded.contains(".. py:attribute:: category"),
+            "autoattributes inside exceptions should be expanded:\n{expanded}"
+        );
+        assert!(
+            !expanded.contains(".. autoattribute:: category"),
+            "autoattributes inside exceptions should not remain generic:\n{expanded}"
+        );
         assert!(!expanded.contains(".. automethod:: Sphinx.add_role"));
+        assert!(
+            expanded.contains(
+                ".. py:method:: sphinx.application.Sphinx.connect(event: Literal['config-inited']"
+            ),
+            "{expanded}"
+        );
+        assert!(
+            expanded.contains("event: Literal['config-inited']"),
+            "{expanded}"
+        );
+        assert!(
+            expanded.contains("event: Literal['builder-inited']"),
+            "{expanded}"
+        );
 
-        let tree = env.parse_source("extdev/appapi", &expanded).unwrap();
+        let mut tree = env.parse_source("extdev/appapi", &expanded).unwrap();
+        env.note_domain_data("extdev/appapi", &expanded);
+        env.qualify_python_object_ids(&mut tree, "extdev/appapi");
         assert!(
             (0..tree.nodes_len()).any(|id| matches!(
                 &tree.node(id).kind,
@@ -13311,6 +13471,172 @@ mod tests {
                         && sig_text.contains("add_object_type")
             )),
             "expanded source:\n{expanded}"
+        );
+        let connect_signatures = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::ObjectDescription {
+                    classes, sig_text, ..
+                } if classes.split_whitespace().any(|class| class == "method")
+                    && sig_text.contains("Sphinx.connect") =>
+                {
+                    Some(sig_text)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(connect_signatures.len(), 1, "{expanded}");
+        assert!(connect_signatures[0].contains("Literal['config-inited']"));
+        assert!(connect_signatures[0].contains("Literal['builder-inited']"));
+        assert!(
+            (0..tree.nodes_len()).any(|id| matches!(
+                &tree.node(id).kind,
+                NodeKind::ObjectDescription { ids, .. }
+                    if ids == "sphinx.errors.SphinxError.category"
+            )),
+            "SphinxError.category should have a qualified Python-domain target"
+        );
+        let html = docutilsrs::html5_writer::html5(
+            &tree,
+            &docutilsrs::cli::Html5Options {
+                sphinx_compat: true,
+                ..Default::default()
+            },
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+        assert!(
+            html.contains("exception sphinx.errors.SphinxError"),
+            "{html}"
+        );
+        assert!(html.contains("Sphinx.connect("), "{html}");
+        assert!(html.matches("Sphinx.connect(").count() >= 20, "{html}");
+    }
+
+    #[test]
+    fn autodoc_class_members_keep_annotations_defaults_and_property_kinds() {
+        let (_temp, env) = make_env_with_sphinx_doc_src();
+        let autodoc = env
+            .expand_autodoc(".. module:: sphinx.domains\n\n.. autoclass:: Domain\n   :members:\n")
+            .expect("Domain members should expand");
+        let domain = env
+            .expand_autoattribute_docs(&autodoc)
+            .expect("Domain member signatures should expand");
+        let class_signature = domain
+            .lines()
+            .find(|line| line.starts_with(".. py:class::"))
+            .expect("expanded Domain class signature");
+        assert!(
+            !class_signature.contains(" -> "),
+            "class signatures should not show a constructor return annotation: {class_signature}"
+        );
+        assert!(
+            domain.contains(".. py:attribute:: dangling_warnings: ClassVar[dict[str, str]] = {}"),
+            "{domain}"
+        );
+        let object_description = env
+            .expand_autodoc(
+                ".. module:: sphinx.directives\n\n.. autoclass:: ObjectDescription\n   :members:\n",
+            )
+            .expect("ObjectDescription members should expand");
+        for attribute in [
+            ".. py:attribute:: has_content = True",
+            ".. py:attribute:: required_arguments = 1",
+            ".. py:attribute:: optional_arguments = 0",
+            ".. py:attribute:: final_argument_whitespace = True",
+        ] {
+            assert!(
+                object_description.contains(attribute),
+                "{object_description}"
+            );
+        }
+        let domain_tree = env.parse_source("extdev/domainapi", &domain).unwrap();
+        assert!(
+            (0..domain_tree.nodes_len()).any(|id| matches!(
+                &domain_tree.node(id).kind,
+                NodeKind::ObjectDescription { ids, .. }
+                    if ids == "sphinx.domains.Domain.dangling_warnings"
+            )),
+            "{}",
+            docutilsrs::pseudo_xml(&domain_tree)
+        );
+
+        let index_entry = env
+            .expand_autodoc(
+                ".. module:: sphinx.domains\n\n.. autoclass:: IndexEntry\n   :members:\n",
+            )
+            .expect("IndexEntry members should expand");
+        assert!(
+            index_entry.contains(".. py:attribute:: name: str"),
+            "{index_entry}"
+        );
+        assert!(!index_entry.contains("_tuplegetter"), "{index_entry}");
+
+        let index_entry = env
+            .expand_autodoc(
+                ".. module:: sphinx.domains\n\n.. autoclass:: IndexEntry\n   :members:\n",
+            )
+            .expect("IndexEntry members should expand");
+        assert!(
+            index_entry.contains(".. py:attribute:: name: str"),
+            "{index_entry}"
+        );
+        assert!(!index_entry.contains("_tuplegetter"), "{index_entry}");
+
+        let transform = env
+            .expand_autodoc(
+                ".. module:: sphinx.transforms\n\n.. autoclass:: SphinxTransform\n   :members:\n",
+            )
+            .expect("SphinxTransform members should expand");
+        assert!(
+            transform.contains(".. py:property:: app: Sphinx"),
+            "{transform}"
+        );
+
+        let metadata = env
+            .expand_autodoc(
+                ".. module:: sphinx.util.typing\n\n.. autoclass:: ExtensionMetadata\n   :members:\n",
+            )
+            .expect("ExtensionMetadata members should expand");
+        let metadata_members =
+            crate::autodoc_runtime::introspect_class("sphinx.util.typing", "ExtensionMetadata", &[])
+                .expect("ExtensionMetadata should be introspected");
+        assert!(
+            metadata_members
+                .members
+                .iter()
+                .any(|member| member.name == "env_version"),
+            "{metadata_members:?}"
+        );
+        assert!(
+            metadata.contains(".. py:attribute:: env_version: int"),
+            "{metadata}"
+        );
+    }
+
+    #[test]
+    fn python_attribute_signature_types_resolve_external_xrefs() {
+        let mut env = make_env();
+        env.py_domain
+            .note_object("class", "dict", "api", "dict", "");
+        let mut tree = env
+            .parse_source("api", ".. py:attribute:: Widget.data: dict[str, str]\n")
+            .unwrap();
+        env.resolve_signature_references(&mut tree, "api");
+
+        let references = (0..tree.nodes_len())
+            .find_map(|id| match &tree.node(id).kind {
+                NodeKind::ObjectDescription {
+                    classes,
+                    signature_references,
+                    ..
+                } if classes.split_whitespace().any(|class| class == "attribute") => {
+                    Some(signature_references)
+                }
+                _ => None,
+            })
+            .expect("Python attribute should produce an object description");
+        assert!(
+            references.iter().any(|reference| reference.uri == "#dict"),
+            "{references:?}"
         );
     }
 
@@ -14608,12 +14934,17 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
 
     #[test]
     fn expand_autodata_qualifies_targets_from_currentmodule() {
-        let env = make_env();
+        let (_temp, env) = make_env_with_sphinx_doc_src();
         let expanded = env
             .expand_autodoc(".. currentmodule:: sphinx\n\n.. autodata:: version_info\n")
             .expect("autodata should be rewritten to its Python-domain target");
 
         assert!(expanded.contains(".. py:data:: sphinx.version_info"));
+        assert!(
+            expanded.contains(".. py:data:: sphinx.version_info: Final = (9, 1, 1, 'beta', 0)"),
+            "{expanded}"
+        );
+        assert!(expanded.contains("Version info for better programmatic use."));
         assert!(!expanded.contains(".. autodata::"));
     }
 

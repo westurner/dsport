@@ -12,6 +12,23 @@ use docutilsrs::{
 type ExpectedBlockKind = (&'static str, fn(&NodeKind) -> bool);
 
 #[test]
+fn python_attribute_id_excludes_type_annotation_and_default() {
+    let tree = parse_rst(
+        ".. py:class:: sphinx.domains.Domain\n\n   .. py:attribute:: dangling_warnings: ClassVar[dict[str, str]] = {}\n",
+    );
+    let attribute_id = (0..tree.nodes_len()).find_map(|id| match &tree.node(id).kind {
+        NodeKind::ObjectDescription { classes, ids, .. }
+            if classes.split_whitespace().any(|class| class == "attribute") =>
+        {
+            Some(ids.as_str())
+        }
+        _ => None,
+    });
+
+    assert_eq!(attribute_id, Some("dangling_warnings"));
+}
+
+#[test]
 fn empty_input_yields_only_document() {
     let tree = parse_rst("");
     insta::assert_snapshot!("empty", pseudo_xml(&tree));

@@ -1807,6 +1807,12 @@ impl HtmlBuilder {
             if !classes.split_whitespace().any(|class| class == "py") {
                 continue;
             }
+            if matches!(
+                classes.split_whitespace().last(),
+                Some("attribute" | "property")
+            ) {
+                continue;
+            }
 
             let components = ids.split('.').collect::<Vec<_>>();
             let Some((mut module_name, mut object_name, mut source_path)) =
@@ -4031,6 +4037,7 @@ mod tests {
                 false,
             ),
             ("py", "demo.func".into(), None, false),
+            ("py py property", "demo.Widget.value".into(), None, false),
             ("py", format!("{cached_missing_module}.unknown"), None, false),
             ("py", "cached.present".into(), None, false),
         ] {
@@ -4048,6 +4055,18 @@ mod tests {
         }
 
         let mut modules = HashMap::from([
+            (
+                "demo".into(),
+                ViewCodeModule {
+                    source: "def func():\n    pass\nclass Widget:\n    @property\n    def value(self):\n        return 1\n".into(),
+                    lexer: "python",
+                    tags: HashMap::from([
+                        ("func".into(), ("def".into(), 1, 2)),
+                        ("Widget.value".into(), ("def".into(), 4, 5)),
+                    ]),
+                    used: HashMap::new(),
+                },
+            ),
             (
                 "cached".into(),
                 ViewCodeModule {
@@ -4080,6 +4099,16 @@ mod tests {
         assert_eq!(modules.len(), 3);
         assert_eq!(modules["demo"].used.len(), 1);
         assert_eq!(modules["cached"].used.len(), 1);
+        assert!(
+            !(0..tree.nodes_len()).any(|id| matches!(
+                &tree.node(id).kind,
+                NodeKind::ObjectDescription {
+                    ids,
+                    source_link: Some(_),
+                    ..
+                } if ids == "demo.Widget.value"
+            ))
+        );
     }
 
     #[test]

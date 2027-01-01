@@ -33,6 +33,12 @@ impl TocLinkIds {
         let mut last_id = 0;
         let mut module_section_ids = HashMap::new();
         let mut python_object_ids = HashMap::new();
+        let mut actual_parents = HashMap::new();
+        for parent_id in 0..tree.nodes_len() {
+            for &child_id in &tree.node(parent_id).children {
+                actual_parents.insert(child_id, parent_id);
+            }
+        }
         for id in 0..tree.nodes_len() {
             let generated_id = match &tree.node(id).kind {
                 NodeKind::Citation { ids, .. }
@@ -64,9 +70,24 @@ impl TocLinkIds {
                 && let Some(parent) = tree.node(id).parent
                 && matches!(tree.node(parent).kind, NodeKind::Section { .. })
             {
-                module_section_ids
-                    .entry(parent)
-                    .or_insert_with(|| module_id.clone());
+                let module_target_is_python_object = actual_parents.get(&id).is_some_and(
+                    |&actual_parent| {
+                        matches!(
+                            &tree.node(actual_parent).kind,
+                            NodeKind::ObjectDescription { classes, .. }
+                                if classes.split_whitespace().any(|class| class == "py")
+                        )
+                    },
+                );
+                let section_is_document_title = tree
+                    .node(parent)
+                    .parent
+                    .is_some_and(|ancestor| matches!(tree.node(ancestor).kind, NodeKind::Document { .. }));
+                if section_is_document_title || !module_target_is_python_object {
+                    module_section_ids
+                        .entry(parent)
+                        .or_insert_with(|| module_id.clone());
+                }
             }
             if let NodeKind::ObjectDescription { classes, ids, .. } = &tree.node(id).kind
                 && classes.split_whitespace().any(|class| class == "py")
@@ -161,6 +182,150 @@ fn python_class_ancestor_name(tree: &Doctree, id: NodeId) -> Option<String> {
     None
 }
 
+fn python_method_receiver_range(signature: &str, name_end: usize) -> Option<(usize, usize)> {
+    if signature.as_bytes().get(name_end) != Some(&b'(') {
+        return None;
+    }
+    let parameters_start = name_end + 1;
+    let parameters_end = parameters_start + signature[parameters_start..].find(')')?;
+    let parameters = &signature[parameters_start..parameters_end];
+    let receiver = parameters
+        .split(',')
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if !matches!(receiver, "self" | "cls") {
+        return None;
+    }
+    let remove_end = parameters.find(',').map_or(parameters.len(), |comma| {
+        let after_comma = &parameters[comma + 1..];
+        comma + 1 + after_comma.len() - after_comma.trim_start().len()
+    });
+    Some((parameters_start, parameters_start + remove_end))
+}
+
+fn python_signature_display(
+    tree: &Doctree,
+    id: NodeId,
+    classes: &str,
+    object_id: &str,
+    sig_text: &str,
+) -> SignatureDisplay {
+    let object_type = classes.split_whitespace().last().unwrap_or_default();
+    let class_ancestor = python_class_ancestor_name(tree, id);
+    let mut text = String::with_capacity(sig_text.len());
+    let mut replacements = Vec::new();
+    let mut offset = 0;
+    let mut inserted_len = 0;
+
+    for line in sig_text.split_inclusive('\n') {
+        let line_text = line.strip_suffix('\n').unwrap_or(line);
+        let insertion = if object_type == "exception"
+            && offset == 0
+            && !line_text.starts_with("exception ")
+        {
+            "exception "
+        } else {
+            ""
+        };
+        if !insertion.is_empty() {
+            inserted_len = insertion.len();
+        }
+        let keyword_len = usize::from(line_text.starts_with("class ")) * "class ".len();
+        let name_start = keyword_len;
+        let name_end = line_text[name_start..]
+            .find(['(', ':', '='])
+            .map_or(line_text.len(), |index| name_start + index);
+        let name = &line_text[name_start..name_end];
+        let display_name = if matches!(object_type, "class" | "exception") {
+            if name.contains('.') {
+                name.to_string()
+            } else if let Some((module_name, object_name)) = object_id.rsplit_once('.')
+                && object_name == name
+            {
+                format!("{module_name}.{name}")
+            } else {
+                name.to_string()
+            }
+        } else if object_type == "data" {
+            name.to_string()
+        } else if let Some(class_name) = &class_ancestor {
+            let short_class = class_name.rsplit('.').next().unwrap_or(class_name);
+            name.strip_prefix(&format!("{class_name}."))
+                .or_else(|| name.strip_prefix(&format!("{short_class}.")))
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    if matches!(object_type, "method" | "classmethod" | "staticmethod" | "property" | "attribute") {
+                        name.rsplit('.').next().unwrap_or(name).to_string()
+                    } else {
+                        name.to_string()
+                    }
+                })
+        } else if matches!(
+            object_type,
+            "method" | "classmethod" | "staticmethod" | "property" | "attribute"
+        ) {
+            name.rsplit('.').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(".")
+        } else {
+            name.rsplit('.').next().unwrap_or(name).to_string()
+        };
+        let display_name = if object_type == "property" {
+            format!("property {display_name}")
+        } else {
+            display_name
+        };
+        let replacement_start = offset + inserted_len + name_start;
+        let replacement_end = offset + inserted_len + name_end;
+        if display_name != name {
+            replacements.push(SignatureReplacement {
+                start: replacement_start,
+                end: replacement_end,
+                replacement_len: display_name.len(),
+            });
+        }
+
+        let receiver_range = if class_ancestor.is_some()
+            && matches!(object_type, "method" | "classmethod")
+        {
+            python_method_receiver_range(line_text, name_end)
+        } else {
+            None
+        };
+        if let Some((start, end)) = receiver_range {
+            replacements.push(SignatureReplacement {
+                start: offset + inserted_len + start,
+                end: offset + inserted_len + end,
+                replacement_len: 0,
+            });
+        }
+
+        text.push_str(insertion);
+        text.push_str(&line_text[..name_start]);
+        text.push_str(&display_name);
+        if let Some((start, end)) = receiver_range {
+            text.push_str(&line_text[name_end..start]);
+            text.push_str(&line_text[end..]);
+        } else {
+            text.push_str(&line_text[name_end..]);
+        }
+        if line.ends_with('\n') {
+            text.push('\n');
+        }
+        offset += line.len();
+    }
+
+    SignatureDisplay {
+        text,
+        removed_prefix: 0,
+        insertion_point: 0,
+        inserted_len,
+        replacements,
+    }
+}
+
 fn collect_toc_link_ids(tree: &Doctree) -> TocLinkIds {
     let mut ids = TocLinkIds::for_tree(tree);
     for id in 0..tree.nodes_len() {
@@ -229,6 +394,42 @@ fn write_signature_text(out: &mut String, sig_text: &str, references: &[Signatur
             escape(&reference.uri)
         );
         write_signature_fragment(out, &sig_text[reference.start..reference.end]);
+        out.push_str("</a>");
+        cursor = reference.end;
+    }
+    write_signature_fragment(out, &sig_text[cursor..]);
+}
+
+fn write_python_signature_text(
+    out: &mut String,
+    sig_text: &str,
+    references: &[SignatureReference],
+) {
+    let mut cursor = 0;
+    for reference in references {
+        if reference.start < cursor
+            || reference.end > sig_text.len()
+            || reference.start >= reference.end
+        {
+            continue;
+        }
+        let short_reference =
+            reference.start > cursor && sig_text.as_bytes().get(reference.start - 1) == Some(&b'~');
+        let prefix_end = reference.start - usize::from(short_reference);
+        write_signature_fragment(out, &sig_text[cursor..prefix_end]);
+        let _ = write!(
+            out,
+            "<a class=\"{}\" href=\"{}\">",
+            escape(&reference.classes),
+            escape(&reference.uri)
+        );
+        let target = &sig_text[reference.start..reference.end];
+        let label = if short_reference {
+            target.rsplit('.').next().unwrap_or(target)
+        } else {
+            target
+        };
+        write_signature_fragment(out, label);
         out.push_str("</a>");
         cursor = reference.end;
     }
@@ -1177,6 +1378,10 @@ fn emit_enter(
                 };
                 let signature_display = if is_cpp || is_c {
                     domain_signature_text(sig_text)
+                } else if options.sphinx_compat
+                    && classes.split_whitespace().any(|class| class == "py")
+                {
+                    python_signature_display(tree, id, classes, ids, sig_text)
                 } else {
                     SignatureDisplay {
                         text: sig_text.clone(),
@@ -1223,7 +1428,11 @@ fn emit_enter(
                     }
                 }
                 if !visible_references.is_empty() || visible_signature.contains('\n') {
-                    write_signature_text(out, visible_signature, &visible_references);
+                    if classes.split_whitespace().any(|class| class == "py") {
+                        write_python_signature_text(out, visible_signature, &visible_references);
+                    } else {
+                        write_signature_text(out, visible_signature, &visible_references);
+                    }
                 } else if options.highlight_object_signatures
                     && classes
                         .split_whitespace()
@@ -1482,7 +1691,13 @@ fn emit_enter(
             let tag = format!("h{level}");
             let section_id = tree.node(id).parent.and_then(|parent| {
                 match &tree.node(parent).kind {
-                    NodeKind::Section { ids, .. } => ids.split_whitespace().next(),
+                    NodeKind::Section { ids, .. } => Some(
+                        toc_link_ids
+                            .module_section_ids
+                            .get(&parent)
+                            .map(String::as_str)
+                            .unwrap_or_else(|| ids.split_whitespace().next().unwrap_or(ids)),
+                    ),
                     _ => None,
                 }
             });
@@ -2212,6 +2427,50 @@ mod tests {
     }
 
     #[test]
+    fn sphinx_python_module_target_does_not_replace_section_id_before_object() {
+        let tree = crate::parse_rst_for_sphinx(
+            "Application API\n===============\n\nExceptions\n----------\n\n.. module:: sphinx.errors\n\n.. py:class:: sphinx.errors.SphinxError\n\n   Base error.\n",
+            "extdev/appapi",
+            crate::parser::TitlePromotion::Preserve,
+            true,
+        );
+        let options = crate::cli::Html5Options {
+            sphinx_compat: true,
+            ..Default::default()
+        };
+        let rendered = html5(&tree, &options, &crate::cli::CommonOptions::default());
+
+        assert!(
+            rendered.contains("<section id=\"exceptions\">"),
+            "{rendered}\n{}",
+            crate::pseudo_xml(&tree)
+        );
+        assert!(rendered.contains("id=\"module-sphinx.errors\""), "{rendered}");
+    }
+
+    #[test]
+    fn document_title_module_target_replaces_the_title_section_anchor() {
+        let tree = crate::parse_rst_for_sphinx(
+            ".. _domain-api:\n\nDomain API\n==========\n\n.. module:: sphinx.domains\n\n.. py:class:: Domain\n",
+            "extdev/domainapi",
+            crate::parser::TitlePromotion::Preserve,
+            true,
+        );
+        let options = crate::cli::Html5Options {
+            sphinx_compat: true,
+            ..Default::default()
+        };
+        let rendered = html5(&tree, &options, &crate::cli::CommonOptions::default());
+
+        assert!(rendered.contains("<section id=\"module-sphinx.domains\">"), "{rendered}");
+        assert!(rendered.contains("<span id=\"domain-api\"></span>"), "{rendered}");
+        assert!(
+            rendered.contains("href=\"#module-sphinx.domains\" title=\"Link to this heading\""),
+            "{rendered}"
+        );
+    }
+
+    #[test]
     fn sphinx_module_target_anchors_its_containing_section() {
         let tree = crate::parse_rst_for_sphinx(
             "Guide\n=====\n\nModule section\n--------------\n\n.. module:: pkg.mod\n\nDescription.\n",
@@ -2586,6 +2845,179 @@ mod tests {
         assert!(rendered.contains(
             "function(value: <a class=\"reference external\" href=\"https://docs.python.org/3/library/stdtypes.html#str\">str</a>)"
         ));
+    }
+
+    #[test]
+    fn nested_python_method_signatures_hide_receivers_and_keep_type_links() {
+        let mut tree = Doctree::new_document("api.rst");
+        let class = tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "py py class".into(),
+                ids: "pkg.Widget".into(),
+                sig_text: "class Widget".into(),
+                signature_references: Vec::new(),
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+        let signature = "get(self, value: str)";
+        let start = signature.find("str").unwrap();
+        tree.append(
+            class,
+            NodeKind::ObjectDescription {
+                classes: "py py method".into(),
+                ids: "pkg.Widget.get".into(),
+                sig_text: signature.into(),
+                signature_references: vec![crate::doctree::SignatureReference {
+                    start,
+                    end: start + "str".len(),
+                    uri: "https://docs.python.org/3/library/stdtypes.html#str".into(),
+                    classes: "reference external".into(),
+                }],
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options {
+                sphinx_compat: true,
+                ..Default::default()
+            },
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(rendered.contains(
+            "get(value: <a class=\"reference external\" href=\"https://docs.python.org/3/library/stdtypes.html#str\">str</a>)"
+        ));
+        assert!(!rendered.contains("get(self"));
+    }
+
+    #[test]
+    fn python_signature_tilde_shortens_linked_qualified_types() {
+        let mut tree = Doctree::new_document("api.rst");
+        let signature = "function(value: ~typing.Any)";
+        let start = signature.find("typing.Any").unwrap();
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "py py function".into(),
+                ids: "pkg.function".into(),
+                sig_text: signature.into(),
+                signature_references: vec![crate::doctree::SignatureReference {
+                    start,
+                    end: start + "typing.Any".len(),
+                    uri: "https://docs.python.org/3/library/typing.html#typing.Any".into(),
+                    classes: "reference external".into(),
+                }],
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options {
+                sphinx_compat: true,
+                ..Default::default()
+            },
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(rendered.contains(
+            "function(value: <a class=\"reference external\" href=\"https://docs.python.org/3/library/typing.html#typing.Any\">Any</a>)"
+        ));
+        assert!(!rendered.contains("~typing.Any"));
+    }
+
+    #[test]
+    fn python_signatures_keep_class_module_prefixes_and_mark_properties() {
+        let mut tree = Doctree::new_document("api.rst");
+        let method_signature = "sphinx.application.Sphinx.connect(event: str) -> int";
+        let str_start = method_signature.find("str").unwrap();
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "py py method".into(),
+                ids: "sphinx.application.Sphinx.connect".into(),
+                sig_text: method_signature.into(),
+                signature_references: vec![crate::doctree::SignatureReference {
+                    start: str_start,
+                    end: str_start + "str".len(),
+                    uri: "https://docs.python.org/3/library/stdtypes.html#str".into(),
+                    classes: "reference external".into(),
+                }],
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+        let class = tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "py py class".into(),
+                ids: "sphinx.transforms.SphinxTransform".into(),
+                sig_text: "class SphinxTransform".into(),
+                signature_references: Vec::new(),
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+        tree.append(
+            class,
+            NodeKind::ObjectDescription {
+                classes: "py py property".into(),
+                ids: "sphinx.transforms.SphinxTransform.app".into(),
+                sig_text: "sphinx.transforms.SphinxTransform.app: Sphinx".into(),
+                signature_references: Vec::new(),
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+        tree.append(
+            tree.root(),
+            NodeKind::ObjectDescription {
+                classes: "py py exception".into(),
+                ids: "sphinx.application.ExtensionError".into(),
+                sig_text: "ExtensionError".into(),
+                signature_references: Vec::new(),
+                no_contents_entry: false,
+                source_link: None,
+            },
+        );
+
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options {
+                sphinx_compat: true,
+                ..Default::default()
+            },
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(
+            rendered.contains("Sphinx.connect(event: <a class=\"reference external\""),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("property app: Sphinx"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("class sphinx.transforms.SphinxTransform"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("exception sphinx.application.ExtensionError"),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains(">sphinx.application.Sphinx.connect("),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains(">sphinx.transforms.SphinxTransform.app:"),
+            "{rendered}"
+        );
     }
 
     #[test]

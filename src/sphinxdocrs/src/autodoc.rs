@@ -788,6 +788,52 @@ pub fn signature_type_references(signature: &str) -> Vec<SignatureTypeReference>
         }
     }
 
+    if signature.contains('\n') {
+        let mut references = Vec::new();
+        let mut offset = 0;
+        for line in signature.split('\n') {
+            references.extend(
+                signature_type_references(line)
+                    .into_iter()
+                    .map(|mut reference| {
+                        reference.start += offset;
+                        reference.end += offset;
+                        reference
+                    }),
+            );
+            offset += line.len() + 1;
+        }
+        return references;
+    }
+
+    if !signature.contains('(')
+        && let Some((attribute_name, annotation_and_default)) = signature.split_once(':')
+        && !attribute_name.trim().is_empty()
+        && !annotation_and_default.trim().is_empty()
+    {
+        let prefix = "def _sphinx_attribute(value: ";
+        let wrapped = format!("{prefix}{annotation_and_default}): pass");
+        let Ok(parsed) = parse_module(&wrapped) else {
+            return Vec::new();
+        };
+        let Some(Stmt::FunctionDef(function)) = parsed.suite().first() else {
+            return Vec::new();
+        };
+        let Some(annotation) = function.parameters.args[0].parameter.annotation() else {
+            return Vec::new();
+        };
+        let mut references = Vec::new();
+        collect(
+            annotation,
+            signature,
+            prefix.len(),
+            attribute_name.len() + 1,
+            true,
+            &mut references,
+        );
+        return references;
+    }
+
     if !signature.contains('(')
         && let Some((alias_name, canonical_type)) = signature.split_once(" = ")
         && !alias_name.trim().is_empty()
@@ -1357,6 +1403,26 @@ pub fn document_module_auto(
     }
 }
 
+fn has_no_index_option(rst: &str) -> bool {
+    let mut directive_indent = None;
+    for line in rst.lines() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if trimmed.is_empty() {
+            directive_indent = None;
+        } else if trimmed.starts_with(".. ") {
+            directive_indent = Some(indent);
+        } else if trimmed == ":no-index:"
+            && directive_indent.is_some_and(|directive_indent| indent > directive_indent)
+        {
+            return true;
+        } else if !trimmed.starts_with(':') {
+            directive_indent = None;
+        }
+    }
+    false
+}
+
 /// Render a documented class with runtime introspection when available and a
 /// static source fallback when imports or introspection fail.
 pub fn document_class_auto(
@@ -1371,7 +1437,7 @@ pub fn document_class_auto(
     let static_rendered =
         document_class_source_with_options(class_name, qualified_name, &source, options);
     if let Ok(rendered) = &static_rendered
-        && rendered.contains(":no-index:")
+        && has_no_index_option(rendered)
     {
         return Ok(rendered.clone());
     }
@@ -1822,17 +1888,30 @@ fn render_class_from_runtime(
             MemberKind::Attribute => "attribute",
             _ => "method",
         };
-        let signature = member.signature.as_deref().unwrap_or("");
-        let signature = if matches!(member.kind, MemberKind::Method | MemberKind::Function) {
-            strip_method_receiver(signature)
+        let signature = if let Some(overload) = member.overloads.first() {
+            strip_method_receiver(overload)
         } else {
-            signature.to_string()
+            let signature = member.signature.as_deref().unwrap_or("");
+            if matches!(member.kind, MemberKind::Method | MemberKind::Function) {
+                strip_method_receiver(signature)
+            } else {
+                signature.to_string()
+            }
         };
         out.push('\n');
         out.push_str(&indent(
             &format!(".. py:{directive}:: {}{signature}\n", member.name),
             3,
         ));
+        for overload in member.overloads.iter().skip(1) {
+            let overload = strip_method_receiver(overload);
+            out.push_str(&format!(
+                "{}{}{}\n",
+                " ".repeat(18),
+                member.name,
+                overload
+            ));
+        }
         if let Some(doc) = &member.docstring {
             out.push('\n');
             out.push_str(&indent(&indent(doc, 3), 3));
@@ -1844,19 +1923,25 @@ fn render_class_from_runtime(
 }
 
 pub fn strip_method_receiver(signature: &str) -> String {
-    let Some(inner) = signature.strip_prefix('(') else {
+    let Some(open_paren) = signature.find('(') else {
         return signature.to_string();
     };
+    let prefix = &signature[..open_paren];
+    let inner = &signature[open_paren + 1..];
     let Some((receiver, rest)) = inner.split_once(',') else {
-        return if matches!(inner.trim_end_matches(')'), "self" | "cls") {
-            "()".to_string()
+        let Some((parameters, suffix)) = inner.split_once(')') else {
+            return signature.to_string();
+        };
+        let receiver = parameters.split(':').next().unwrap_or(parameters).trim();
+        return if matches!(receiver, "self" | "cls") {
+            format!("{prefix}(){suffix}")
         } else {
             signature.to_string()
         };
     };
     let receiver = receiver.split(':').next().unwrap_or(receiver).trim();
     if matches!(receiver, "self" | "cls") {
-        format!("({}", rest.trim_start())
+        format!("{prefix}({}", rest.trim_start())
     } else {
         signature.to_string()
     }
@@ -2761,6 +2846,20 @@ def f(a: int = -1, /, b: str = "x", *args: list[int], flag: bool = True, **kwarg
     }
 
     #[test]
+    fn strip_method_receiver_preserves_return_annotation_for_self_only_methods() {
+        assert_eq!(strip_method_receiver("(self) -> None"), "() -> None");
+        assert_eq!(strip_method_receiver("(cls: type) -> int"), "() -> int");
+        assert_eq!(
+            strip_method_receiver("get_objects(self) -> None"),
+            "get_objects() -> None"
+        );
+        assert_eq!(
+            strip_method_receiver("Widget.close(self, target: str)"),
+            "Widget.close(target: str)"
+        );
+    }
+
+    #[test]
     fn class_method_tuple_defaults_keep_the_signature_closing_paren() {
         let source = "class EventManager:\n    def emit(self, name: str, *args: Any, allowed_exceptions: tuple[type[Exception], ...] = ()) -> list[Any]:\n        pass\n";
         let rendered = document_class_source_with_options(
@@ -2858,6 +2957,24 @@ def callback(name: 'str', count: 'int') -> 'None':
             names,
             ["str", "Any", "tuple", "type", "Exception", "list", "Any"]
         );
+    }
+
+    #[test]
+    fn signature_type_references_scan_each_overload_line() {
+        let signature = concat!(
+            "Sphinx.connect(event: Literal['config-inited'], callback: Callable[[Sphinx, Config], None], priority: int = 500) -> int\n",
+            "Sphinx.connect(event: Literal['builder-inited'], callback: Callable[[Sphinx], None], priority: int = 500) -> int",
+        );
+        let references = signature_type_references(signature);
+        let names = references
+            .iter()
+            .map(|reference| &signature[reference.start..reference.end])
+            .collect::<Vec<_>>();
+
+        assert!(names.contains(&"Literal"), "{names:?}");
+        assert!(names.contains(&"Config"), "{names:?}");
+        assert!(names.contains(&"int"), "{names:?}");
+        assert_eq!(names.iter().filter(|name| **name == "Literal").count(), 2);
     }
 
     #[test]

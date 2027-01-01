@@ -2802,6 +2802,11 @@ impl BuildEnvironment {
                 (".. method::", "method"),
                 (".. automethod::", "method"),
                 (".. attribute::", "attribute"),
+                (".. py:method::", "method"),
+                (".. py:classmethod::", "classmethod"),
+                (".. py:staticmethod::", "staticmethod"),
+                (".. py:attribute::", "attribute"),
+                (".. py:property::", "property"),
             ]
             .iter()
             .find_map(|(prefix, kind)| {
@@ -13166,6 +13171,19 @@ mod tests {
     }
 
     #[test]
+    fn autoattribute_expansion_qualifies_prefixed_python_members() {
+        let env = make_env();
+        let expanded = env
+            .expand_autoattribute_docs(
+                ".. module:: pkg.api\n\n.. py:class:: Widget\n\n   .. py:method:: Widget.run()\n",
+            )
+            .expect("prefixed Python methods should use class context");
+
+        assert!(expanded.contains(".. py:method:: run()"), "{expanded}");
+        assert!(!expanded.contains(".. py:method:: Widget.run()"), "{expanded}");
+    }
+
+    #[test]
     fn autoattribute_expansion_preserves_multiline_attribute_docs() {
         let env = make_env();
         let expanded = env
@@ -13292,7 +13310,7 @@ mod tests {
 
     #[test]
     fn autoclass_member_anchors_do_not_repeat_the_class_name() {
-        let (_temp, mut env) = make_env_with_tempdir();
+        let (_temp, mut env) = make_env_with_sphinx_doc_src();
         let source = include_str!("../../sphinx/doc/extdev/logging.rst");
         env.read_one_with_source("extdev/logging", source).unwrap();
         let mut tree = env.get_doctree("extdev/logging").unwrap();
@@ -13318,7 +13336,7 @@ mod tests {
 
     #[test]
     fn no_index_python_class_members_keep_canonical_anchors() {
-        let (_temp, mut env) = make_env_with_tempdir();
+        let (_temp, mut env) = make_env_with_sphinx_doc_src();
         let source = include_str!("../../sphinx/doc/extdev/appapi.rst");
         env.read_one_with_source("extdev/appapi", source).unwrap();
         let mut tree = env.get_doctree("extdev/appapi").unwrap();
@@ -14982,6 +15000,17 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
         let srcdir = tmp.path().join("src");
         let doctreedir = tmp.path().join("doctrees");
         std::fs::create_dir_all(&srcdir).unwrap();
+        std::fs::create_dir_all(&doctreedir).unwrap();
+        let config = SphinxConfig::new_defaults();
+        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(config, project, &srcdir, &doctreedir);
+        (tmp, env)
+    }
+
+    fn make_env_with_sphinx_doc_src() -> (tempfile::TempDir, BuildEnvironment) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let srcdir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sphinx/doc");
+        let doctreedir = tmp.path().join("doctrees");
         std::fs::create_dir_all(&doctreedir).unwrap();
         let config = SphinxConfig::new_defaults();
         let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
@@ -16877,6 +16906,71 @@ chapters:
             }
         );
         assert_eq!(tree.node(field_list).children, vec![invalid_name, invalid_body]);
+    }
+
+    #[test]
+    fn resolve_signature_references_link_quoted_builtin_types() {
+        let (_temp, mut env) = make_env_with_tempdir();
+        let base_url = "https://docs.python.org/3/";
+        let inventory_url = format!("{base_url}objects.inv");
+        env.config.set(
+            "extensions",
+            ConfigVal::List(vec![ConfigVal::Str("sphinx.ext.intersphinx".into())]),
+        );
+        env.config.set(
+            "intersphinx_mapping",
+            ConfigVal::Map(vec![(
+                "python".into(),
+                ConfigVal::List(vec![
+                    ConfigVal::Str(base_url.into()),
+                    ConfigVal::Str(inventory_url),
+                ]),
+            )]),
+        );
+        let cache_dir = env.doctreedir.join("__intersphinx_cache__");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        let inventory = crate::intersphinx::dumps(
+            "Python",
+            "3",
+            &[crate::intersphinx::InventoryEntry {
+                name: "str".into(),
+                item_type: "py:class".into(),
+                priority: 1,
+                uri: "library/stdtypes.html#str".into(),
+                display_name: "-".into(),
+            }],
+        )
+        .unwrap();
+        std::fs::write(cache_dir.join("python_objects.inv"), inventory).unwrap();
+
+        env.read_one_with_source(
+            "api",
+            ".. py:module:: pkg\n\n.. py:function:: parse(value: 'str') -> 'str'\n",
+        )
+        .unwrap();
+        let mut tree = env.get_doctree("api").unwrap();
+        env.resolve_xref_nodes(&mut tree, "api");
+
+        let references = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::ObjectDescription {
+                    classes,
+                    signature_references,
+                    ..
+                } if classes.split_whitespace().any(|class| class == "py") => {
+                    Some(signature_references)
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect::<Vec<_>>();
+        assert_eq!(references.len(), 2, "{references:?}");
+        assert!(
+            references.iter().all(|reference| {
+                reference.uri == "https://docs.python.org/3/library/stdtypes.html#str"
+            }),
+            "{references:?}"
+        );
     }
 
     #[test]

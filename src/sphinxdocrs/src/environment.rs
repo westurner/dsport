@@ -2772,8 +2772,7 @@ impl BuildEnvironment {
                     } else {
                         (member_signature, "")
                     };
-                    let suffix = if kind == "method"
-                        && raw_suffix.is_empty()
+                    let auto_member = if kind == "method"
                         && trimmed.starts_with(".. automethod::")
                     {
                         let class_short_name = class_name.rsplit('.').next().unwrap_or(&class_name);
@@ -2784,15 +2783,20 @@ impl BuildEnvironment {
                         )
                         .ok()
                         .and_then(|class| {
-                            class.members.into_iter().find_map(|member| {
-                                (member.name == member_name)
-                                    .then_some(member.signature)
-                                    .flatten()
-                            })
+                            class
+                                .members
+                                .into_iter()
+                                .find(|member| member.name == member_name)
                         })
-                        .as_deref()
-                        .map(crate::autodoc::strip_method_receiver)
-                        .unwrap_or_default()
+                    } else {
+                        None
+                    };
+                    let suffix = if raw_suffix.is_empty() {
+                        auto_member
+                            .as_ref()
+                            .and_then(|member| member.signature.as_deref())
+                            .map(crate::autodoc::strip_method_receiver)
+                            .unwrap_or_default()
                     } else {
                         raw_suffix.to_string()
                     };
@@ -2808,6 +2812,18 @@ impl BuildEnvironment {
                     };
                     let prefix = &line[..line.len() - trimmed.len()];
                     output.push(format!("{prefix}.. py:{kind}:: {displayed_name}"));
+                    if let Some(docstring) = auto_member
+                        .and_then(|member| member.docstring)
+                        .filter(|docstring| !docstring.trim().is_empty())
+                    {
+                        output.push(String::new());
+                        output.extend(
+                            docstring
+                                .lines()
+                                .map(|doc_line| format!("{}{}", " ".repeat(indent + 3), doc_line)),
+                        );
+                        output.push(String::new());
+                    }
                     continuation_shift = Some((indent, 3));
                     changed = true;
                     continue;
@@ -13125,6 +13141,10 @@ mod tests {
         assert!(
             expanded.contains(".. py:attribute:: sphinx.application.Sphinx.project"),
             "expanded source:\n{expanded}"
+        );
+        assert!(
+            expanded.contains("Register a new builder."),
+            "automethod docstrings should be expanded:\n{expanded}"
         );
         assert!(!expanded.contains(".. automethod:: Sphinx.add_role"));
 

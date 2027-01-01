@@ -18,6 +18,7 @@ struct TocLinkIds {
     links: HashMap<(NodeId, String), String>,
     backrefs: HashMap<String, String>,
     module_section_ids: HashMap<NodeId, String>,
+    python_object_ids: HashMap<NodeId, String>,
 }
 
 struct ContentsLinkContext<'a> {
@@ -31,6 +32,7 @@ impl TocLinkIds {
     fn for_tree(tree: &Doctree) -> Self {
         let mut last_id = 0;
         let mut module_section_ids = HashMap::new();
+        let mut python_object_ids = HashMap::new();
         for id in 0..tree.nodes_len() {
             let generated_id = match &tree.node(id).kind {
                 NodeKind::Document { ids, .. }
@@ -66,6 +68,20 @@ impl TocLinkIds {
                     .entry(parent)
                     .or_insert_with(|| module_id.clone());
             }
+            if let NodeKind::ObjectDescription { classes, ids, .. } = &tree.node(id).kind
+                && classes.split_whitespace().any(|class| class == "py")
+                && matches!(
+                    classes.split_whitespace().last(),
+                    Some("method" | "classmethod" | "staticmethod" | "attribute" | "property")
+                )
+                && !ids.is_empty()
+                && let Some(class_name) = python_class_ancestor_name(tree, id)
+            {
+                let member = ids.strip_prefix('.').unwrap_or(ids);
+                if !member.contains('.') {
+                    python_object_ids.insert(id, format!("{class_name}.{member}"));
+                }
+            }
             if let Some(number) = generated_id
                 .and_then(|value| value.strip_prefix("id"))
                 .and_then(|value| value.parse::<u32>().ok())
@@ -78,6 +94,7 @@ impl TocLinkIds {
             links: HashMap::new(),
             backrefs: HashMap::new(),
             module_section_ids,
+            python_object_ids,
         }
     }
 
@@ -110,6 +127,26 @@ impl TocLinkIds {
         }
         Some(id)
     }
+}
+
+fn python_class_ancestor_name(tree: &Doctree, id: NodeId) -> Option<String> {
+    let mut parent = tree.node(id).parent;
+    while let Some(parent_id) = parent {
+        if let NodeKind::ObjectDescription {
+            classes, sig_text, ..
+        } = &tree.node(parent_id).kind
+            && classes.split_whitespace().any(|class| class == "py")
+            && classes.split_whitespace().last() == Some("class")
+        {
+            let prefix = sig_text.strip_prefix("class ").unwrap_or(sig_text);
+            let name = prefix.split_once('(').map(|(name, _)| name).unwrap_or(prefix);
+            if !name.trim().is_empty() {
+                return Some(name.trim().to_string());
+            }
+        }
+        parent = tree.node(parent_id).parent;
+    }
+    None
 }
 
 fn collect_toc_link_ids(tree: &Doctree) -> TocLinkIds {
@@ -1074,6 +1111,11 @@ fn emit_enter(
             source_link,
             ..
         } => {
+            let object_id = toc_link_ids
+                .python_object_ids
+                .get(&id)
+                .map(String::as_str)
+                .unwrap_or(ids);
             let object_type = classes.split_whitespace().last().unwrap_or_default();
             let is_namespace_control = matches!(object_type, "namespace-push" | "namespace-pop")
                 && classes
@@ -1141,31 +1183,31 @@ fn emit_enter(
                     let _ = write!(out, "<dl class=\"{}\">", escape(&rendered_classes));
                 }
                 if classes.split_whitespace().any(|class| class == "py") {
-                    if ids.is_empty() {
+                    if object_id.is_empty() {
                         out.push_str("<dt class=\"sig sig-object py\">");
                     } else {
                         let _ = write!(
                             out,
                             "<dt class=\"sig sig-object py\" id=\"{}\">",
-                            escape(ids)
+                            escape(object_id)
                         );
                     }
                 } else if is_cpp || is_c {
                     let domain = signature_domain.unwrap_or_default();
-                    if ids.is_empty() {
+                    if object_id.is_empty() {
                         let _ = write!(out, "<dt class=\"sig sig-object {domain}\">");
                     } else {
                         let _ = write!(
                             out,
                             "<dt class=\"sig sig-object {domain}\" id=\"{}\">",
-                            escape(ids)
+                            escape(object_id)
                         );
                     }
                 } else {
-                    if ids.is_empty() {
+                    if object_id.is_empty() {
                         out.push_str("<dt>");
                     } else {
-                        let _ = write!(out, "<dt id=\"{}\">", escape(ids));
+                        let _ = write!(out, "<dt id=\"{}\">", escape(object_id));
                     }
                 }
                 if !visible_references.is_empty() || visible_signature.contains('\n') {
@@ -1198,8 +1240,8 @@ fn emit_enter(
                         escape(source_link)
                     );
                 }
-                if !ids.is_empty() {
-                    let escaped_id = escape(ids);
+                if !object_id.is_empty() {
+                    let escaped_id = escape(object_id);
                     let _ = write!(
                         out,
                         "<a class=\"headerlink\" href=\"#{escaped_id}\" title=\"Link to this definition\">¶</a>"
@@ -2161,6 +2203,26 @@ mod tests {
         );
         assert!(
             rendered.contains("<span id=\"module-section\"></span>"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn nested_python_methods_use_qualified_class_anchors() {
+        let tree = crate::parse_rst_for_sphinx(
+            ".. py:class:: pkg.Widget\n   :no-index:\n\n   .. py:method:: run()\n\n      Method docs.\n",
+            "api",
+            crate::parser::TitlePromotion::Preserve,
+            true,
+        );
+        let options = crate::cli::Html5Options {
+            sphinx_compat: true,
+            ..Default::default()
+        };
+        let rendered = html5(&tree, &options, &crate::cli::CommonOptions::default());
+
+        assert!(
+            rendered.contains("<dt class=\"sig sig-object py\" id=\"pkg.Widget.run\">"),
             "{rendered}"
         );
     }

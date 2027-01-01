@@ -17,6 +17,7 @@ struct TocLinkIds {
     next_id: u32,
     links: HashMap<(NodeId, String), String>,
     backrefs: HashMap<String, String>,
+    module_section_ids: HashMap<NodeId, String>,
 }
 
 struct ContentsLinkContext<'a> {
@@ -29,6 +30,7 @@ struct ContentsLinkContext<'a> {
 impl TocLinkIds {
     fn for_tree(tree: &Doctree) -> Self {
         let mut last_id = 0;
+        let mut module_section_ids = HashMap::new();
         for id in 0..tree.nodes_len() {
             let generated_id = match &tree.node(id).kind {
                 NodeKind::Document { ids, .. }
@@ -45,6 +47,25 @@ impl TocLinkIds {
                 NodeKind::LiteralBlock { ids: Some(ids), .. } => Some(ids.as_str()),
                 _ => None,
             };
+            let module_id = match &tree.node(id).kind {
+                NodeKind::Target { ids, .. } if ids.starts_with("module-") => Some(ids),
+                NodeKind::ObjectDescription { classes, ids, .. }
+                    if classes.split_whitespace().any(|class| class == "py")
+                        && classes.split_whitespace().last() == Some("module")
+                        && !ids.is_empty() =>
+                {
+                    Some(ids)
+                }
+                _ => None,
+            };
+            if let Some(module_id) = module_id
+                && let Some(parent) = tree.node(id).parent
+                && matches!(tree.node(parent).kind, NodeKind::Section { .. })
+            {
+                module_section_ids
+                    .entry(parent)
+                    .or_insert_with(|| module_id.clone());
+            }
             if let Some(number) = generated_id
                 .and_then(|value| value.strip_prefix("id"))
                 .and_then(|value| value.parse::<u32>().ok())
@@ -56,6 +77,7 @@ impl TocLinkIds {
             next_id: last_id.saturating_add(1).max(1),
             links: HashMap::new(),
             backrefs: HashMap::new(),
+            module_section_ids,
         }
     }
 
@@ -1299,10 +1321,24 @@ fn emit_enter(
         }
         NodeKind::Rubric => wrap_with_class(node, "p", "rubric", out, tasks),
         NodeKind::Section { ids, classes, .. } => {
+            let original_id = ids.split_whitespace().next().unwrap_or(ids);
+            let section_id = toc_link_ids
+                .module_section_ids
+                .get(&id)
+                .map(String::as_str)
+                .unwrap_or(original_id);
             if classes.is_empty() {
-                let _ = writeln!(out, "<section id=\"{ids}\">");
+                let _ = writeln!(out, "<section id=\"{}\">", escape(section_id));
             } else {
-                let _ = writeln!(out, "<section class=\"{}\" id=\"{ids}\">", escape(classes));
+                let _ = writeln!(
+                    out,
+                    "<section class=\"{}\" id=\"{}\">",
+                    escape(classes),
+                    escape(section_id)
+                );
+            }
+            if section_id != original_id {
+                let _ = write!(out, "<span id=\"{}\"></span>", escape(original_id));
             }
             schedule(node, "</section>\n", tasks);
         }
@@ -2079,6 +2115,54 @@ mod tests {
         assert!(!rendered.contains("<dl class=\"py py module\">"), "{rendered}");
         assert!(!rendered.contains("A module."), "{rendered}");
         assert!(rendered.contains("Description."), "{rendered}");
+    }
+
+    #[test]
+    fn sphinx_python_module_target_anchors_its_containing_section() {
+        let tree = crate::parse_rst_for_sphinx(
+            "Guide\n=====\n\nModule section\n--------------\n\n.. py:module:: pkg.mod\n   :synopsis: A module.\n\nDescription.\n",
+            "api",
+            crate::parser::TitlePromotion::Preserve,
+            true,
+        );
+        let options = crate::cli::Html5Options {
+            sphinx_compat: true,
+            ..Default::default()
+        };
+        let rendered = html5(&tree, &options, &crate::cli::CommonOptions::default());
+
+        assert!(
+            rendered.contains("<section id=\"module-pkg.mod\">"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("<span id=\"module-section\"></span>"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn sphinx_module_target_anchors_its_containing_section() {
+        let tree = crate::parse_rst_for_sphinx(
+            "Guide\n=====\n\nModule section\n--------------\n\n.. module:: pkg.mod\n\nDescription.\n",
+            "api",
+            crate::parser::TitlePromotion::Preserve,
+            true,
+        );
+        let options = crate::cli::Html5Options {
+            sphinx_compat: true,
+            ..Default::default()
+        };
+        let rendered = html5(&tree, &options, &crate::cli::CommonOptions::default());
+
+        assert!(
+            rendered.contains("<section id=\"module-pkg.mod\">"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("<span id=\"module-section\"></span>"),
+            "{rendered}"
+        );
     }
 
     #[test]

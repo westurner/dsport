@@ -7748,7 +7748,6 @@ fn qualify_primary_domain_directives(source: &str, primary_domain: &str) -> Opti
         "exception",
         "function",
         "method",
-        "module",
         "property",
         "staticmethod",
         "type",
@@ -17919,6 +17918,7 @@ options:
             )
             .is_none()
         );
+        assert!(qualify_primary_domain_directives(".. module:: pkg.mod\n", "py").is_none());
     }
 
     #[test]

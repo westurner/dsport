@@ -25,8 +25,13 @@ use crate::environment::SharedEnv;
 use crate::registry::{CssFile, JsFile, SharedRegistry};
 
 fn python_class_name(value: &Bound<'_, PyAny>) -> PyResult<String> {
-    let module = value.getattr("__module__")?.extract::<String>()?;
-    let name = value.getattr("__name__")?.extract::<String>()?;
+    let class = if value.hasattr("__name__")? && value.hasattr("__module__")? {
+        value.clone()
+    } else {
+        value.getattr("__class__")?
+    };
+    let module = class.getattr("__module__")?.extract::<String>()?;
+    let name = class.getattr("__name__")?.extract::<String>()?;
     Ok(format!("{module}.{name}"))
 }
 
@@ -1205,6 +1210,18 @@ mod tests {
         Rc::new(RefCell::new(crate::environment::BuildEnvironment::new(
             config, project, srcdir, doctreedir,
         )))
+    }
+
+    #[test]
+    fn python_class_name_uses_instance_type() {
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            globals.set_item("__name__", "test_roles").unwrap();
+            py.run(c"class AutoLink: pass\nrole = AutoLink()", Some(&globals), Some(&globals))
+                .unwrap();
+            let role = globals.get_item("role").unwrap().unwrap();
+            assert_eq!(python_class_name(&role).unwrap(), "test_roles.AutoLink");
+        });
     }
 
     #[test]

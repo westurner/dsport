@@ -3669,7 +3669,7 @@ fn sphinx_build_lifecycle_messages(output: &str) -> Vec<String> {
         .unwrap();
     let template_log_prefix = &prefixes[template_log_index];
 
-    output
+    let mut messages = output
         .lines()
         .filter_map(|line| {
             let line = line.trim_end_matches('\r').trim_end();
@@ -3689,7 +3689,21 @@ fn sphinx_build_lifecycle_messages(output: &str) -> Vec<String> {
                 None
             }
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let static_template_prefix = "Writing evaluated template result to <STATIC>/";
+    let mut index = 0;
+    while index < messages.len() {
+        if !messages[index].starts_with(static_template_prefix) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < messages.len() && messages[index].starts_with(static_template_prefix) {
+            index += 1;
+        }
+        messages[start..index].sort();
+    }
+    messages
 }
 
 /// Compare the stdout/stderr contract of native builds with upstream Sphinx.
@@ -5303,6 +5317,32 @@ fn visible_text_overlap(
     }
 }
 
+fn has_parser_diagnostic(html: &str, message: &str) -> bool {
+    let mut remaining = html;
+    while let Some(start) = remaining.find("<aside class=\"system-message") {
+        let block = &remaining[start..];
+        let end = block.find("</aside>").unwrap_or(block.len());
+        if block[..end].contains(message) {
+            return true;
+        }
+        remaining = &block[end..];
+    }
+    false
+}
+
+#[test]
+fn parser_diagnostic_detection_ignores_code_examples() {
+    let message = "Unknown interpreted text role";
+    assert!(!has_parser_diagnostic(
+        "<pre>Unknown interpreted text role \"example\".</pre>",
+        message
+    ));
+    assert!(has_parser_diagnostic(
+        "<aside class=\"system-message level-3 type-ERROR\"><p>Unknown interpreted text role \"example\".</p></aside>",
+        message
+    ));
+}
+
 /// Compare visible text on source-backed HTML pages, rather than only checking
 /// that Python and Rust emitted the same filenames. This deliberately ignores
 /// markup layout, generated scripts, and the API pages whose contents depend
@@ -5348,7 +5388,7 @@ fn sphinx_docs_supported_html_content_parity(sphinx_docs_build_shared: &SphinxDo
             "Unknown directive type",
             "Unknown interpreted text role",
         ] {
-            if html.contains(message) {
+            if has_parser_diagnostic(&html, message) {
                 parser_errors.push(format!("{path}: {message}"));
             }
         }

@@ -18,3 +18,4 @@ expression: files
 - pygments.css
 - searchtools.js
 - sphinx_highlight.js
+- webmcp.js

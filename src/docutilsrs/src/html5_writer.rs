@@ -78,8 +78,20 @@ impl TocLinkIds {
                 && let Some(class_name) = python_class_ancestor_name(tree, id)
             {
                 let member = ids.strip_prefix('.').unwrap_or(ids);
-                if !member.contains('.') {
-                    python_object_ids.insert(id, format!("{class_name}.{member}"));
+                let class_prefix = format!("{class_name}.");
+                let short_class = class_name.rsplit('.').next().unwrap_or(&class_name);
+                let short_class_prefix = format!("{short_class}.");
+                let qualified_member = if member.starts_with(&class_prefix) {
+                    None
+                } else if let Some(suffix) = member.strip_prefix(&short_class_prefix) {
+                    Some(format!("{class_name}.{suffix}"))
+                } else if !member.contains('.') {
+                    Some(format!("{class_name}.{member}"))
+                } else {
+                    None
+                };
+                if let Some(qualified_member) = qualified_member {
+                    python_object_ids.insert(id, qualified_member);
                 }
             }
             if let Some(number) = generated_id
@@ -2210,7 +2222,7 @@ mod tests {
     #[test]
     fn nested_python_methods_use_qualified_class_anchors() {
         let tree = crate::parse_rst_for_sphinx(
-            ".. py:class:: pkg.Widget\n   :no-index:\n\n   .. py:method:: run()\n\n      Method docs.\n",
+            ".. py:class:: pkg.Widget\n   :no-index:\n\n   .. py:method:: run()\n\n      Method docs.\n\n   .. py:method:: Widget.close()\n",
             "api",
             crate::parser::TitlePromotion::Preserve,
             true,
@@ -2223,6 +2235,10 @@ mod tests {
 
         assert!(
             rendered.contains("<dt class=\"sig sig-object py\" id=\"pkg.Widget.run\">"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("<dt class=\"sig sig-object py\" id=\"pkg.Widget.close\">"),
             "{rendered}"
         );
     }

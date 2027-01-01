@@ -2594,7 +2594,11 @@ impl BuildEnvironment {
                     .or_else(|| trimmed.strip_prefix(".. py:autofunction::"))
             {
                 let target = target.trim();
-                let (module_name, function_name) = target
+                let target_name = target
+                    .split_once('(')
+                    .map(|(name, _)| name.trim())
+                    .unwrap_or(target);
+                let (module_name, function_name) = target_name
                     .rsplit_once('.')
                     .map(|(module_name, function_name)| {
                         (module_name.to_string(), function_name.to_string())
@@ -2602,15 +2606,15 @@ impl BuildEnvironment {
                     .or_else(|| {
                         current_module
                             .as_ref()
-                            .map(|module_name| (module_name.clone(), target.to_string()))
+                            .map(|module_name| (module_name.clone(), target_name.to_string()))
                     })
                     .unwrap_or_default();
-                let qualified_target = if target.contains('.') {
-                    target.to_string()
+                let qualified_target = if target_name.contains('.') {
+                    target_name.to_string()
                 } else if !module_name.is_empty() {
                     format!("{module_name}.{function_name}")
                 } else {
-                    target.to_string()
+                    target_name.to_string()
                 };
                 if !module_name.is_empty()
                     && !function_name.is_empty()
@@ -14377,6 +14381,31 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             init_signature.contains("Iterable[str | os.PathLike[str] | None]"),
             "signature should be unquoted before HTML rendering: {init_signature}"
         );
+    }
+
+    #[test]
+    fn expand_autofunction_resolves_targets_with_explicit_signatures() {
+        let workspace = tempfile::tempdir().unwrap();
+        let srcdir = workspace.path().join("doc");
+        std::fs::create_dir_all(&srcdir).unwrap();
+        std::fs::write(
+            workspace.path().join("pkg.py"),
+            "def run(name):\n    \"\"\"Run the named task.\"\"\"\n",
+        )
+        .unwrap();
+        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(
+            SphinxConfig::new_defaults(),
+            project,
+            &srcdir,
+            workspace.path().join("doctrees"),
+        );
+
+        let expanded = env
+            .expand_autodoc(".. currentmodule:: pkg\n\n.. autofunction:: run(name)\n")
+            .expect("autofunction target should ignore its explicit signature for lookup");
+        assert!(expanded.contains(".. py:function:: pkg.run("), "{expanded}");
+        assert!(expanded.contains("Run the named task."), "{expanded}");
     }
 
     #[test]

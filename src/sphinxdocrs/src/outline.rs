@@ -3218,6 +3218,7 @@ pub fn write_outline_search_report(
     })
 }
 
+#[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
     use super::*;

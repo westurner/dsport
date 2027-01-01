@@ -549,6 +549,11 @@ fn parse_to_doctree_inner(
     let root = tree.root();
     let mut frames = Vec::new();
     let mut sections: Vec<(usize, NodeId)> = Vec::new();
+    let inline_context = InlineContext {
+        source_path,
+        registered_roles,
+        options,
+    };
     let mut pending_role: Option<(String, u32)> = None;
     let mut current_program: Option<String> = None;
     let mut previous_heading_level = None;
@@ -592,9 +597,7 @@ fn parse_to_doctree_inner(
                     root,
                     &format!("{{{name}}}"),
                     role_line,
-                    source_path,
-                    registered_roles,
-                    options,
+                    &inline_context,
                 );
                 for id in start..tree.nodes_len() {
                     tree.set_line(id, role_line);
@@ -644,9 +647,7 @@ fn parse_to_doctree_inner(
                         root,
                         prefix,
                         line,
-                        source_path,
-                        registered_roles,
-                        options,
+                        &inline_context,
                     );
                     pending_role = Some((name.to_owned(), line));
                 } else {
@@ -657,9 +658,7 @@ fn parse_to_doctree_inner(
                         root,
                         &text,
                         line,
-                        source_path,
-                        registered_roles,
-                        options,
+                        &inline_context,
                     );
                 }
             }
@@ -707,9 +706,7 @@ fn parse_to_doctree_inner(
                 root,
                 "\n",
                 line,
-                source_path,
-                registered_roles,
-                options,
+                &inline_context,
             ),
             Event::Html(html) | Event::InlineHtml(html) => {
                 let parent = current_parent(&frames, &sections, root);
@@ -790,9 +787,7 @@ fn parse_to_doctree_inner(
             root,
             &format!("{{{name}}}"),
             role_line,
-            source_path,
-            registered_roles,
-            options,
+            &inline_context,
         );
         for id in start..tree.nodes_len() {
             tree.set_line(id, role_line);
@@ -1613,6 +1608,12 @@ fn end_tag(
     let _ = sections;
 }
 
+struct InlineContext<'a> {
+    source_path: &'a str,
+    registered_roles: &'a [String],
+    options: &'a DoctreeOptions,
+}
+
 fn append_text(
     tree: &mut Doctree,
     frames: &mut [Frame],
@@ -1620,9 +1621,7 @@ fn append_text(
     root: NodeId,
     text: &str,
     line: u32,
-    source_path: &str,
-    registered_roles: &[String],
-    options: &DoctreeOptions,
+    context: &InlineContext<'_>,
 ) {
     if let Some(Frame::Code { body, .. }) = frames.last_mut() {
         body.push_str(text);
@@ -1642,9 +1641,9 @@ fn append_text(
         parent,
         text,
         line,
-        source_path,
-        registered_roles,
-        options,
+        context.source_path,
+        context.registered_roles,
+        context.options,
     );
 }
 

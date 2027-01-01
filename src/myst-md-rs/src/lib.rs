@@ -209,7 +209,9 @@ fn doctree_options_from_py(
 
     for (k, v) in dict.iter() {
         let key = k.extract::<String>()?;
-        if v.repr().is_ok_and(|r| r.to_string() == "UNSET") {
+        if v.repr()
+            .is_ok_and(|repr| repr.to_str().is_ok_and(|value| value == "UNSET"))
+        {
             continue;
         }
         let yaml_val = py_any_to_yaml(&v)?;

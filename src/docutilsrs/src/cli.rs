@@ -842,12 +842,14 @@ mod tests {
         assert!(!opts.file_insertion_is_enabled());
         assert!(!opts.raw_is_enabled());
 
-        let mut no_flags = CommonOptions::default();
-        no_flags.no_file_insertion = Some(String::new());
-        no_flags.no_raw = Some("1".into());
-        no_flags.root_prefix = Some("/sandbox".into());
-        no_flags.source_root = Some("/sandbox/docs".into());
-        no_flags.include_outside_srcroot_patterns = vec![" ../README.md ".into(), "".into()];
+        let no_flags = CommonOptions {
+            no_file_insertion: Some(String::new()),
+            no_raw: Some("1".into()),
+            root_prefix: Some("/sandbox".into()),
+            source_root: Some("/sandbox/docs".into()),
+            include_outside_srcroot_patterns: vec![" ../README.md ".into(), "".into()],
+            ..CommonOptions::default()
+        };
         let parsed = no_flags.parser_options();
         assert!(!parsed.file_insertion_enabled);
         assert!(!parsed.raw_enabled);

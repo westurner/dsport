@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
+pub type PythonSourceTags = HashMap<String, (String, usize, usize)>;
+
 fn python_runtime_lock(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     let sys = py.import("sys")?;
     let threading = py.import("threading")?;
@@ -387,7 +389,7 @@ pub fn introspect_function(
 pub fn analyze_python_source_file(
     module_name: &str,
     path: &Path,
-) -> PyResult<(String, HashMap<String, (String, usize, usize)>)> {
+) -> PyResult<(String, PythonSourceTags)> {
     Python::attach(|py| {
         let cwd = std::env::current_dir().unwrap_or_default();
         crate::config::add_vendored_import_paths(py, &cwd)?;
@@ -398,7 +400,7 @@ pub fn analyze_python_source_file(
             let source = analyzer.getattr("code")?.extract::<String>()?;
             let tags = analyzer
                 .call_method0("find_tags")?
-                .extract::<HashMap<String, (String, usize, usize)>>()?;
+                .extract::<PythonSourceTags>()?;
             Ok((source, tags))
         })
     })
@@ -452,6 +454,7 @@ pub(crate) fn resolve_python_object_source(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn inheritance_graph_data(
     class_names: &[String],
     current_module: Option<&str>,
@@ -674,7 +677,7 @@ pub fn attribute_value(
                 Err(error) => return Err(error),
             };
 
-            Ok(format_simple_attribute_value(&value)?)
+            format_simple_attribute_value(&value)
         })
     })
 }

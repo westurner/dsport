@@ -409,6 +409,7 @@ pub struct PyAppFacade {
 }
 
 impl PyAppFacade {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         events: SharedEvents,
         config: SharedConfig,

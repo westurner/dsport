@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license = "BSD-2-Clause"
 description = "Native filesystem and artifact adapters for DocIndex"
+repository.workspace = true
+readme = "README.md"
+keywords = ["documentation", "indexing", "filesystem"]
+categories = ["filesystem", "text-processing"]
 
 [lib]
 name = "docindexrs_native"

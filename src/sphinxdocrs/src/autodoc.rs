@@ -2719,14 +2719,18 @@ def drop():
         let selected = select_members(&candidates, &opts, None);
         assert_eq!(selected, vec!["_hidden", "__dunder__", "public"]);
 
-        let mut named = AutodocOptions::default();
-        named.members = MemberSelector::Named(vec!["undoc".into(), "public".into()]);
+        let mut named = AutodocOptions {
+            members: MemberSelector::Named(vec!["undoc".into(), "public".into()]),
+            ..Default::default()
+        };
         named.exclude_members.insert("public".into());
         assert_eq!(select_members(&candidates, &named, None), vec!["undoc"]);
 
-        let mut all = AutodocOptions::default();
-        all.members = MemberSelector::All;
-        all.undoc_members = true;
+        let all = AutodocOptions {
+            members: MemberSelector::All,
+            undoc_members: true,
+            ..Default::default()
+        };
         assert_eq!(
             select_members(&candidates, &all, Some(&["public".into(), "undoc".into()])),
             vec!["public", "undoc"]

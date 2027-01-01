@@ -36,6 +36,16 @@ use super::model::{
 };
 use super::provider::SourceSnapshotProvider;
 
+type AnalyzeFileResult = (
+    Vec<SourceDeclaration>,
+    Vec<AnalysisDiagnostic>,
+    bool,
+    usize,
+    bool,
+    usize,
+    bool,
+);
+
 const MAX_HEADER_BYTES: usize = 8 * 1024;
 const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SOURCE_DOCUMENT_BYTES: usize = 1024 * 1024;
@@ -2194,18 +2204,7 @@ impl LspSnapshotProvider {
         item_limit: usize,
         hover_limit: usize,
         definition_limit: usize,
-    ) -> Result<
-        (
-            Vec<SourceDeclaration>,
-            Vec<AnalysisDiagnostic>,
-            bool,
-            usize,
-            bool,
-            usize,
-            bool,
-        ),
-        AnalysisError,
-    > {
+    ) -> Result<AnalyzeFileResult, AnalysisError> {
         let uri = file_uri(path)?;
         let mut text = String::new();
         std::fs::File::open(path)
@@ -2422,7 +2421,7 @@ impl LspSnapshotProvider {
         process.notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
         let remaining = item_limit.saturating_sub(declarations.len() + diagnostics.len());
         process.take_diagnostics(&self.config.workspace_root, remaining, &mut diagnostics);
-        truncated |= stack.len() > 0;
+        truncated |= !stack.is_empty();
         let _ = request;
         Ok((
             declarations,
@@ -3034,10 +3033,12 @@ mod tests {
         let source = source_root.join("lib.rs");
         std::fs::write(&source, "pub fn lsp_live_probe() -> u32 { 42 }\n").unwrap();
 
-        let mut settings = SourceDocsSettings::default();
-        settings.backend = super::super::provider::SourceBackendMode::Lsp;
-        settings.lsp_sandbox = SourceSandboxMode::ProtectedLsp;
-        settings.lsp_timeout_ms = 120_000;
+        let mut settings = SourceDocsSettings {
+            backend: super::super::provider::SourceBackendMode::Lsp,
+            lsp_sandbox: SourceSandboxMode::ProtectedLsp,
+            lsp_timeout_ms: 120_000,
+            ..Default::default()
+        };
         let server_command = vec![
             "/usr/bin/env".into(),
             format!("HOME={}", home.display()),
@@ -3088,10 +3089,12 @@ mod tests {
         let source = workspace.path().join("Main.lean");
         std::fs::write(&source, "def lspLiveProbe : Nat := 42\n").unwrap();
 
-        let mut settings = SourceDocsSettings::default();
-        settings.backend = super::super::provider::SourceBackendMode::Lsp;
-        settings.lsp_sandbox = SourceSandboxMode::TrustedLocal;
-        settings.lsp_timeout_ms = 120_000;
+        let mut settings = SourceDocsSettings {
+            backend: super::super::provider::SourceBackendMode::Lsp,
+            lsp_sandbox: SourceSandboxMode::TrustedLocal,
+            lsp_timeout_ms: 120_000,
+            ..Default::default()
+        };
         settings.lsp_servers.insert("lean".into(), command);
         let provider =
             LspSnapshotProvider::from_settings(&settings, SourceLanguage::Lean, workspace.path())
@@ -3129,10 +3132,12 @@ mod tests {
         let source = workspace.path().join("Main.lean");
         std::fs::write(&source, "def lspProtectedLeanProbe : Nat := 42\n").unwrap();
 
-        let mut settings = SourceDocsSettings::default();
-        settings.backend = super::super::provider::SourceBackendMode::Lsp;
-        settings.lsp_sandbox = SourceSandboxMode::ProtectedLsp;
-        settings.lsp_timeout_ms = 120_000;
+        let mut settings = SourceDocsSettings {
+            backend: super::super::provider::SourceBackendMode::Lsp,
+            lsp_sandbox: SourceSandboxMode::ProtectedLsp,
+            lsp_timeout_ms: 120_000,
+            ..Default::default()
+        };
         settings.lsp_servers.insert("lean".into(), command);
         settings.lsp_read_only_roots.push(elan_home.clone());
         settings
@@ -3713,10 +3718,12 @@ mod tests {
         std::fs::write(&source, "pub fn answer() {}\n").unwrap();
         let fake_server =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h14/fake_lsp.py");
-        let mut settings = SourceDocsSettings::default();
-        settings.backend = super::super::provider::SourceBackendMode::Lsp;
-        settings.lsp_sandbox = SourceSandboxMode::ProtectedLsp;
-        settings.lsp_timeout_ms = 30_000;
+        let mut settings = SourceDocsSettings {
+            backend: super::super::provider::SourceBackendMode::Lsp,
+            lsp_sandbox: SourceSandboxMode::ProtectedLsp,
+            lsp_timeout_ms: 30_000,
+            ..Default::default()
+        };
         settings.lsp_servers.insert(
             "rust".into(),
             vec![
@@ -3755,11 +3762,13 @@ mod tests {
         std::fs::write(&source, "pub fn answer() {}\n").unwrap();
         let fake_server =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h14/fake_lsp.py");
-        let mut settings = SourceDocsSettings::default();
-        settings.backend = super::super::provider::SourceBackendMode::Lsp;
-        settings.lsp_sandbox = SourceSandboxMode::ProtectedLsp;
-        settings.lsp_sandbox_engine = SourceSandboxEngine::AiSandbox;
-        settings.lsp_timeout_ms = 30_000;
+        let mut settings = SourceDocsSettings {
+            backend: super::super::provider::SourceBackendMode::Lsp,
+            lsp_sandbox: SourceSandboxMode::ProtectedLsp,
+            lsp_sandbox_engine: SourceSandboxEngine::AiSandbox,
+            lsp_timeout_ms: 30_000,
+            ..Default::default()
+        };
         settings.lsp_servers.insert(
             "rust".into(),
             vec![
@@ -3800,9 +3809,11 @@ mod tests {
         std::fs::create_dir_all(&toolchain).unwrap();
         std::fs::create_dir_all(&rust_toolchain).unwrap();
         std::fs::create_dir_all(&lean_toolchain).unwrap();
-        let mut settings = SourceDocsSettings::default();
-        settings.backend = super::super::provider::SourceBackendMode::Lsp;
-        settings.lsp_sandbox = SourceSandboxMode::ProtectedLsp;
+        let mut settings = SourceDocsSettings {
+            backend: super::super::provider::SourceBackendMode::Lsp,
+            lsp_sandbox: SourceSandboxMode::ProtectedLsp,
+            ..Default::default()
+        };
         settings
             .lsp_servers
             .insert("rust".into(), vec!["rust-analyzer".into()]);
@@ -4194,8 +4205,10 @@ mod extra_coverage_tests {
 
     #[test]
     fn settings_and_client_reject_relative_roots_nul_args_and_invalid_timeouts() {
-        let mut settings = SourceDocsSettings::default();
-        settings.backend = SourceBackendMode::Lsp;
+        let mut settings = SourceDocsSettings {
+            backend: SourceBackendMode::Lsp,
+            ..Default::default()
+        };
         settings
             .lsp_servers
             .insert("rust".into(), vec!["rust-analyzer".into()]);

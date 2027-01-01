@@ -82,8 +82,10 @@ fn basic_include_fixture_matches_upstream_pseudo_xml() {
     std::fs::write(root.join("other.md"), "a\nb\nc").unwrap();
     std::fs::write(root.join("fmatter.md"), "---\na: 1\n---\nb").unwrap();
 
-    let mut options = myst_md_rs::DoctreeOptions::default();
-    options.source_root = Some(root.clone());
+    let options = myst_md_rs::DoctreeOptions {
+        source_root: Some(root.clone()),
+        ..Default::default()
+    };
     for case in [
         basic_case,
         front_matter_case,

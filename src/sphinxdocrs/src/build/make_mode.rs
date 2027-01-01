@@ -502,13 +502,7 @@ mod tests {
         let src = tmp.path().join("src");
         std::fs::create_dir_all(&src).unwrap();
         let mut mock = MockRunner::new();
-        mock.expect_run().times(2).returning(|program, _, _| {
-            if program == "sphinx-build" {
-                Ok(0)
-            } else {
-                Ok(0)
-            }
-        });
+        mock.expect_run().times(2).returning(|_, _, _| Ok(0));
         assert_eq!(make_mode_in(&tmp).dispatch("latexpdf", &mock), 0);
     }
 

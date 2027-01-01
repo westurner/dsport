@@ -445,7 +445,7 @@ fn csv_table_without_indented_content_does_not_consume_following_text() {
 
     let table_count = |tree: &docutilsrs::Doctree| {
         (0..tree.nodes_len())
-            .filter(|&id| matches!(&tree.node(id).kind, docutilsrs::NodeKind::Table { .. }))
+            .filter(|&id| matches!(&tree.node(id).kind, docutilsrs::NodeKind::Table))
             .count()
     };
     assert_eq!(table_count(&empty), 1);

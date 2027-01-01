@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license = "BSD-2-Clause"
 description = "WebAssembly bindings for local DocIndex artifacts"
+repository.workspace = true
+readme = "README.md"
+keywords = ["documentation", "indexing", "wasm"]
+categories = ["wasm", "text-processing"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

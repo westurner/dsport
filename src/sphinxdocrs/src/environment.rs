@@ -280,7 +280,7 @@ fn node_attribute<'a>(
 }
 
 /// # project shim
-
+///
 /// Minimal project descriptor for the environment.
 ///
 /// The full PyO3-backed `Project` is in `crate::project`; this struct
@@ -311,8 +311,13 @@ impl EnvProject {
     }
 }
 
-/// # config status constants
+type RustModuleExpansion = (Option<String>, Vec<AnalysisSnapshot>, Vec<PathBuf>);
+type ConfiguredCAttributes = (Vec<String>, Vec<String>, Vec<String>);
+pub type OutdatedDocLists = (Vec<String>, Vec<String>, Vec<String>);
+pub type OutdatedDocDetails = (OutdatedDocLists, Vec<String>);
 
+/// # config status constants
+///
 /// Config is not yet evaluated.
 pub const CONFIG_UNSET: i32 = -1;
 /// Config matches the previous build.
@@ -325,7 +330,7 @@ pub const CONFIG_CHANGED: i32 = 3;
 pub const CONFIG_EXTENSIONS_CHANGED: i32 = 4;
 
 /// # default docutils settings
-
+///
 /// Default docutils writer settings injected by Sphinx.
 ///
 /// Mirrors `sphinx.environment.default_settings`.
@@ -787,7 +792,7 @@ impl BuildEnvironment {
     }
 
     /// # document tracking
-
+    ///
     /// Record that `docname` was read at time `read_time` (μs since epoch).
     ///
     /// Mirrors accumulation into `self.all_docs`.
@@ -947,7 +952,7 @@ impl BuildEnvironment {
     }
 
     /// # config status
-
+    ///
     /// Set config status and explanation.
     pub fn set_config_status(&mut self, status: i32, extra: impl Into<String>) {
         self.config_status = status;
@@ -966,7 +971,7 @@ impl BuildEnvironment {
     }
 
     /// # found_docs proxy
-
+    ///
     /// Delegates to `self.project.docnames`.
     ///
     /// Mirrors `env.found_docs` / `project.discovered`.
@@ -975,7 +980,7 @@ impl BuildEnvironment {
     }
 
     /// # H2a: file discovery
-
+    ///
     /// Walk `self.srcdir`, honouring `exclude_patterns` / `include_patterns`
     /// from config, and populate `self.project.docnames` (+ path map).
     ///
@@ -1149,7 +1154,7 @@ impl BuildEnvironment {
     }
 
     /// # H2b: doctree store
-
+    ///
     /// Path to the persisted doctree for `docname` under `self.doctreedir`.
     pub fn doctree_path(&self, docname: &str) -> Result<PathBuf, BuildError> {
         sanitize_docname(docname)?;
@@ -1956,7 +1961,7 @@ impl BuildEnvironment {
     }
 
     /// # H2c: read phase
-
+    ///
     /// Read every doc in [`found_docs`](Self::found_docs), recording titles
     /// and toctree entries, and persisting each parsed doctree to the store
     /// so the write phase can retrieve it without re-parsing. Returns the
@@ -3327,7 +3332,7 @@ impl BuildEnvironment {
         &self,
         docname: &str,
         source: &str,
-    ) -> Result<(Option<String>, Vec<AnalysisSnapshot>, Vec<PathBuf>), BuildError> {
+    ) -> Result<RustModuleExpansion, BuildError> {
         if !source.contains("rust:module::") {
             return Ok((None, Vec::new(), Vec::new()));
         }
@@ -4184,15 +4189,15 @@ impl BuildEnvironment {
                 .py_domain
                 .objects
                 .iter()
-                .filter_map(|((kind, fullname), (target_docname, anchor, _))| {
-                    (kind == &objtype
+                .filter(|&((kind, fullname), (target_docname, anchor, _))| {
+                    kind == &objtype
                         && target_docname == docname
                         && (anchor == target
                             || anchor.ends_with(&suffix)
                             || fullname == target
-                            || fullname.ends_with(&suffix)))
-                    .then(|| anchor.clone())
+                            || fullname.ends_with(&suffix))
                 })
+                .map(|((_, _), (_, anchor, _))| anchor.clone())
                 .collect::<HashSet<_>>();
             if candidates.len() == 1
                 && let Some(anchor) = candidates.into_iter().next()
@@ -4240,7 +4245,7 @@ impl BuildEnvironment {
     }
 
     /// # H3d: search-object population
-
+    ///
     /// Aggregate every registered domain's `get_objects()`, each tagged
     /// with its owning domain name, for search-index / index-page
     /// population. Mirrors iterating `env.domains.sorted()` and calling
@@ -4286,7 +4291,7 @@ impl BuildEnvironment {
     }
 
     /// # H5c: reference resolution
-
+    ///
     /// Resolve every cross-reference recovered from `docname`'s source
     /// (via [`note_domain_data`](Self::note_domain_data) during
     /// [`read_all`](Self::read_all)) against the owning domain, falling
@@ -6326,7 +6331,7 @@ impl BuildEnvironment {
     }
 
     /// # H2f: consistency check
-
+    ///
     /// Return a warning for every found document that is not the root
     /// document and is not reachable from any toctree.
     ///
@@ -6425,7 +6430,7 @@ impl BuildEnvironment {
     }
 
     /// # H8a: incremental rebuild — outdated detection
-
+    ///
     /// Determine which documents need (re-)reading.
     ///
     /// Mirrors `BuildEnvironment.get_outdated_files(config_changed)`,
@@ -6460,7 +6465,7 @@ impl BuildEnvironment {
     pub fn get_outdated_with_debug_logs(
         &self,
         config_changed: bool,
-    ) -> ((Vec<String>, Vec<String>, Vec<String>), Vec<String>) {
+    ) -> OutdatedDocDetails {
         let found = self.found_docs();
         let mut removed: Vec<String> = self
             .all_docs
@@ -6598,7 +6603,7 @@ impl BuildEnvironment {
     }
 
     /// # H8b: environment persistence
-
+    ///
     /// Snapshot the persistable subset of this environment. See
     /// [`EnvPersisted`] for exactly what is (and isn't) included.
     pub fn to_persisted(&self) -> EnvPersisted {
@@ -8855,7 +8860,7 @@ fn wrap_domain_function_signature(signature: &str, maximum: usize) -> Option<Str
 
 fn configured_c_attributes(
     config: &SphinxConfig,
-) -> Result<(Vec<String>, Vec<String>, Vec<String>), BuildError> {
+) -> Result<ConfiguredCAttributes, BuildError> {
     Ok((
         configured_c_attribute_names(config, "c_id_attributes")?,
         configured_c_attribute_names(config, "c_paren_attributes")?,
@@ -11101,7 +11106,7 @@ fn cpp_conditional_expression_parts(expression: &str) -> Option<(&str, &str, &st
             }
             if character == ':'
                 && !expression[..index].ends_with(':')
-                && expression[index + 1..].chars().next() != Some(':')
+                && !expression[index + 1..].starts_with(':')
                 && question.is_some()
             {
                 nested_questions = nested_questions.saturating_sub(1);
@@ -11954,12 +11959,12 @@ fn apply_python_docfield_transform(tree: &mut Doctree) {
                 cursor += character.len_utf8();
                 while cursor < text.len() {
                     let next = text[cursor..].chars().next().unwrap();
-                    if next.is_ascii_alphanumeric() || next == '_' {
-                        cursor += next.len_utf8();
-                    } else if next == '.'
+                    if next.is_ascii_alphanumeric()
+                        || next == '_'
+                        || (next == '.'
                         && text[cursor + next.len_utf8()..].chars().next().is_some_and(
                             |after_dot| after_dot.is_ascii_alphanumeric() || after_dot == '_',
-                        )
+                        ))
                     {
                         cursor += next.len_utf8();
                     } else {
@@ -12661,6 +12666,7 @@ fn extract_rust_source_snapshot(
         .insert("definition_end_line".into(), lines.len().max(1).to_string());
     snapshot.declarations.push(mod_decl);
 
+    #[allow(clippy::too_many_arguments)]
     fn visit_symbols(
         symbols: &[serde_json::Value],
         prefix: &str,
@@ -12820,7 +12826,7 @@ fn extract_rust_source_snapshot(
 }
 
 /// # inline tests
-
+///
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -14994,7 +15000,7 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
     }
 
     /// # H8a: get_outdated / remove_doc
-
+    ///
     fn make_env_with_tempdir() -> (tempfile::TempDir, BuildEnvironment) {
         let tmp = tempfile::TempDir::new().unwrap();
         let srcdir = tmp.path().join("src");
@@ -15383,7 +15389,7 @@ chapters:
 "#,
         );
 
-        assert_eq!(env.config.sphinx_compat(), true);
+        assert!(env.config.sphinx_compat());
         env.register_yaml_notebooks().unwrap();
 
         assert!(env.found_docs().contains("inside"));

@@ -766,7 +766,14 @@ mod tests {
         // Re-running with overwrite=false after modifying stub skips it (Ok(None)).
         std::fs::write(&path, "modified\n").unwrap();
         std::fs::write(tmpdir.path().join("keep.txt"), "keep").unwrap();
-        let kept = generate_stubs(&[entry.clone()], tmpdir.path(), "rst", false, true, &templates);
+        let kept = generate_stubs(
+            std::slice::from_ref(&entry),
+            tmpdir.path(),
+            "rst",
+            false,
+            true,
+            &templates,
+        );
         assert!(kept.is_empty());
         assert!(tmpdir.path().join("keep.txt").exists());
 

@@ -422,12 +422,12 @@ fn run_diff_command(arguments: &[String]) -> i32 {
                 &link_suffix,
             );
             if args.stat {
-                patch.and_then(|patch| {
+                patch.map(|patch| {
                     if patch == "No source content changes.\n" {
-                        Ok(patch)
+                        patch
                     } else {
                         let stat = diffstat::format_stat(&diffstat::parse(&patch));
-                        Ok(comment_stat(&stat) + patch.as_str())
+                        comment_stat(&stat) + patch.as_str()
                     }
                 })
             } else {

@@ -514,17 +514,19 @@ fn resolve_theme(
 /// sphinx13`) can be located, not just builtin/installed ones. Returns
 /// `None` if Python/Sphinx is unavailable or the theme can't be located —
 /// callers should fall back to the embedded placeholder theme in that case.
+pub type ResolvedThemeTemplates = (
+    Vec<std::path::PathBuf>,
+    BTreeMap<String, String>,
+    Vec<String>,
+    Vec<String>,
+);
+
 pub fn resolve_theme_templates(
     theme_name: &str,
     confdir: &Path,
     theme_path: &[String],
     registered_themes: &[(String, std::path::PathBuf)],
-) -> Option<(
-    Vec<std::path::PathBuf>,
-    BTreeMap<String, String>,
-    Vec<String>,
-    Vec<String>,
-)> {
+) -> Option<ResolvedThemeTemplates> {
     let theme_path_dirs = resolve_theme_path_dirs(confdir, theme_path);
     let theme = resolve_theme(theme_name, &theme_path_dirs, registered_themes, None)?;
     if theme.template_dirs.is_empty() {
@@ -1100,9 +1102,11 @@ importlib.metadata.entry_points = lambda *, group: [entry] if group == 'sphinx.h
     #[test]
     fn epub_context_omits_html_search_stemmer_data() {
         let cfg = SphinxConfig::new_defaults();
-        let mut theme = ResolvedTheme::default();
-        theme.search_language_stop_words = "[\"the\"]".into();
-        theme.search_language_stemming_code = "window.Stemmer = EnglishStemmer;".into();
+        let theme = ResolvedTheme {
+            search_language_stop_words: "[\"the\"]".into(),
+            search_language_stemming_code: "window.Stemmer = EnglishStemmer;".into(),
+            ..Default::default()
+        };
 
         let ctx = build_render_context(&cfg, &theme, "epub");
 

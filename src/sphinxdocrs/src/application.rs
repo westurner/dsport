@@ -178,6 +178,8 @@ pub fn is_native_builder(builder_name: &str) -> bool {
 
 // ── SphinxApp ─────────────────────────────────────────────────────────────────
 
+type OutdatedDocLists = (Vec<String>, Vec<String>, Vec<String>);
+
 /// Minimal Sphinx application.
 ///
 /// Mirrors `sphinx.application.Sphinx` for the pure-Rust build path.
@@ -799,7 +801,7 @@ impl SphinxApp {
 
     fn discover_outdated_docs(
         &mut self,
-    ) -> Result<(Vec<String>, Vec<String>, Vec<String>), AppError> {
+    ) -> Result<OutdatedDocLists, AppError> {
         self.env.borrow_mut().registered_roles =
             self.registry.borrow().roles.keys().cloned().collect();
         self.env.borrow_mut().find_files()?;

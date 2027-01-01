@@ -778,11 +778,13 @@ fn lean_file_matches_library_roots(file: &Path, src_dir: &Path, roots: &[String]
     })
 }
 
+type RecurseLeanLakeTreeResult = Result<Option<(Vec<PathBuf>, Vec<String>)>, ApidocError>;
+
 fn recurse_lean_lake_tree(
     manifest: &LakeManifest,
     excludes: &[regex::Regex],
     opts: &ApidocOptions,
-) -> Result<Option<(Vec<PathBuf>, Vec<String>)>, ApidocError> {
+) -> RecurseLeanLakeTreeResult {
     if manifest.libraries.is_empty() {
         return Ok(None);
     }

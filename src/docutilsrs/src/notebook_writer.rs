@@ -101,8 +101,10 @@ fn append_node(
             push_markdown(cells, format!("```\n{body}\n```\n"))?;
         }
         NodeKind::Raw { format } if options.raw_enabled => {
-            let mut metadata = CellMetadata::default();
-            metadata.format = Some(format.clone());
+            let metadata = CellMetadata {
+                format: Some(format.clone()),
+                ..CellMetadata::default()
+            };
             cells.push(Cell::Raw {
                 id: cell_id(cells.len())?,
                 metadata,

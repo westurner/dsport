@@ -582,6 +582,7 @@ fn enrich_toc_entries_with_sections(env: &BuildEnvironment, entries: &mut [TocEn
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_toc_groups(
     groups: &[TocGroup],
     fallback_entries: &[TocEntry],
@@ -637,6 +638,7 @@ fn render_toc_html(entries: &[TocEntry], base_uri: &str, path_style: PathStyle) 
     render_toc_html_with_options(entries, base_uri, path_style, 0, false, false, false, "")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_toc_html_with_options(
     entries: &[TocEntry],
     base_uri: &str,
@@ -660,6 +662,7 @@ fn render_toc_html_with_options(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_toc_html_at_depth(
     entries: &[TocEntry],
     base_uri: &str,
@@ -1637,6 +1640,7 @@ impl ThemeRenderer {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_page_with_template(
         &self,
         env: &BuildEnvironment,
@@ -2338,9 +2342,7 @@ fn build_global_context(
 }
 
 fn basename_or_url(path: &str) -> String {
-    if is_url(path) {
-        path.to_string()
-    } else if path.starts_with("_static/") {
+    if is_url(path) || path.starts_with("_static/") {
         path.to_string()
     } else {
         Path::new(path)

@@ -320,12 +320,10 @@ impl CPPDomain {
             "functionParam",
             "templateParam",
         ];
-        for &object_type in OBJECT_TYPES {
-            if self.lookup(&[object_type], target).is_some() {
-                return Some(object_type);
-            }
-        }
-        None
+        OBJECT_TYPES
+            .iter()
+            .find(|&&object_type| self.lookup(&[object_type], target).is_some())
+            .copied()
     }
 
     fn lookup_function(&self, target: &str) -> Option<(String, String)> {
@@ -785,10 +783,7 @@ fn cpp_normalize_unspecialized_template_args(
 
 fn strip_template_parameter_prefixes(target: &str) -> String {
     let mut target = target.trim();
-    loop {
-        let Some(rest) = target.strip_prefix("template") else {
-            break;
-        };
+    while let Some(rest) = target.strip_prefix("template") {
         let rest = rest.trim_start();
         let Some(rest) = rest.strip_prefix('<') else {
             break;

@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license = "BSD-2-Clause"
 description = "WASM-safe document indexing and search primitives"
+repository.workspace = true
+readme = "README.md"
+keywords = ["documentation", "indexing", "search"]
+categories = ["text-processing", "development-tools"]
 
 [lib]
 name = "docindexrs_core"

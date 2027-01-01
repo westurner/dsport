@@ -13,6 +13,8 @@ use super::{BuildError, BuildResult, Builder};
 use crate::config::ConfigVal;
 use crate::environment::BuildEnvironment;
 
+type LatexDocument = (String, String, String, String, String);
+
 /// Minimal LaTeX builder.
 ///
 /// Mirrors `sphinx.builders.latex.LaTeXBuilder` core path.
@@ -219,7 +221,7 @@ impl LatexBuilder {
 
     fn configured_documents(
         env: &BuildEnvironment,
-    ) -> Option<Vec<(String, String, String, String, String)>> {
+    ) -> Option<Vec<LatexDocument>> {
         let Some(ConfigVal::List(entries)) = env.config.get("latex_documents") else {
             return None;
         };

@@ -1224,6 +1224,7 @@ fn render_graphviz_nodes(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_inheritance_nodes<B: Builder>(
     tree: &mut Doctree,
     srcdir: &Path,
@@ -1526,6 +1527,7 @@ fn render_clickable_map(map_path: &Path, dot_code: &str) -> Result<Option<(Strin
     Ok(Some((id, map_lines.join("\n"))))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_graphviz_command(
     code: &str,
     dot: &str,
@@ -1820,22 +1822,22 @@ impl HtmlBuilder {
             let mut source_available = modules
                 .get(&module_name)
                 .is_some_and(|module| module.tags.contains_key(&object_name));
-            if !source_available && !modules.contains_key(&module_name) {
-                if let Ok((source, tags)) =
+            if !source_available
+                && !modules.contains_key(&module_name)
+                && let Ok((source, tags)) =
                     crate::autodoc_runtime::analyze_python_source_file(&module_name, &source_path)
-                    && tags.contains_key(&object_name)
-                {
-                    modules.insert(
-                        module_name.clone(),
-                        ViewCodeModule {
-                            source,
-                            lexer: "python",
-                            tags,
-                            used: HashMap::new(),
-                        },
-                    );
-                    source_available = true;
-                }
+                && tags.contains_key(&object_name)
+            {
+                modules.insert(
+                    module_name.clone(),
+                    ViewCodeModule {
+                        source,
+                        lexer: "python",
+                        tags,
+                        used: HashMap::new(),
+                    },
+                );
+                source_available = true;
             }
             if !source_available {
                 match crate::autodoc_runtime::resolve_python_object_source(
@@ -1909,6 +1911,7 @@ impl HtmlBuilder {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_viewcode_page(
         &self,
         page_docname: &str,

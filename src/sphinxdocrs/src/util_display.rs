@@ -26,7 +26,7 @@ pub fn status_iterator_lines(
 ) -> Vec<String> {
     match length {
         None => vec![format!("{prefix}{} \n", items.join(" "))],
-        Some(length) if length == 0 => vec![format!("{prefix}{} \n", items.join(" "))],
+        Some(0) => vec![format!("{prefix}{} \n", items.join(" "))],
         Some(length) => items
             .iter()
             .enumerate()

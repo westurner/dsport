@@ -58,7 +58,7 @@ pub fn scan_labels(source: &str) -> Vec<(String, Option<String>)> {
                 lines[j + 1].trim(),
                 lines[j + 2].trim(),
             )
-            && lines[j + 2].trim().chars().next() == Some(overline)
+            && lines[j + 2].trim().starts_with(overline)
             && is_section_underline(lines[j].trim(), title)
             && is_section_underline(underline, title)
         {
@@ -326,11 +326,9 @@ pub fn scan_rst_domain_objects(source: &str) -> Vec<(String, String)> {
             let signature = continuation.trim();
             let alias = if objtype == "directive" && signature.starts_with(".. ") {
                 bare_directive_name(signature)
-            } else if objtype == "directive"
+            } else if (objtype == "directive" || objtype == "role")
                 && !signature.chars().any(char::is_whitespace)
             {
-                signature
-            } else if objtype == "role" && !signature.chars().any(char::is_whitespace) {
                 signature
             } else {
                 break;

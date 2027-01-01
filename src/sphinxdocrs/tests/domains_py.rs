@@ -135,9 +135,8 @@ fn separate_parameter_and_return_type_fields_create_builtin_xrefs() {
     env.read_all().unwrap();
     let tree = env.get_doctree("api").unwrap();
     let int_xrefs = (0..tree.nodes_len())
-        .filter_map(|id| match &tree.node(id).kind {
-            NodeKind::Inline { classes } if classes == "xref py py-class" => Some(id),
-            _ => None,
+        .filter(|&id| {
+            matches!(&tree.node(id).kind, NodeKind::Inline { classes } if classes == "xref py py-class")
         })
         .collect::<Vec<_>>();
     assert_eq!(

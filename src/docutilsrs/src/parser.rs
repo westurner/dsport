@@ -256,10 +256,7 @@ fn normalize_target_placement(tree: &mut Doctree) {
                 continue;
             }
             let mut moved = Vec::new();
-            loop {
-                let Some(&child) = tree.node(first).children.last() else {
-                    break;
-                };
+            while let Some(&child) = tree.node(first).children.last() {
                 if matches!(&tree.node(child).kind, NodeKind::Target { refuri, .. } if refuri.is_empty())
                 {
                     moved.push(tree.node_mut(first).children.pop().unwrap());
@@ -418,22 +415,22 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
         }
     }
 
-    fn visit(
-        tree: &mut Doctree,
-        parent: NodeId,
-        reserved: &mut HashSet<String>,
-        ids_claimed_by_targets: &HashSet<String>,
-        targets_to_reidentify: &HashSet<NodeId>,
-        seen_sections: &mut HashSet<String>,
-        seen_targets: &mut HashSet<String>,
-        next_id: &mut u32,
+    struct VisitState<'a> {
+        reserved: &'a mut HashSet<String>,
+        ids_claimed_by_targets: &'a HashSet<String>,
+        targets_to_reidentify: &'a HashSet<NodeId>,
+        seen_sections: HashSet<String>,
+        seen_targets: HashSet<String>,
+        next_id: &'a mut u32,
         sphinx_compat: bool,
-    ) {
+    }
+
+    fn visit(tree: &mut Doctree, parent: NodeId, state: &mut VisitState<'_>) {
         match tree.node(parent).kind.clone() {
             NodeKind::Target {
                 anonymous: true, ..
-            } if sphinx_compat => {
-                let replacement = allocate_id(reserved, next_id);
+            } if state.sphinx_compat => {
+                let replacement = allocate_id(state.reserved, state.next_id);
                 if let NodeKind::Target { ids, .. } = &mut tree.node_mut(parent).kind {
                     *ids = replacement;
                 }
@@ -446,20 +443,20 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
             } => {
                 let duplicate = !ids.is_empty()
                     && !names.is_empty()
-                    && !seen_targets.insert(names.clone())
+                    && !state.seen_targets.insert(names.clone())
                     && !ids.starts_with("module-");
-                if duplicate || targets_to_reidentify.contains(&parent) {
-                    let replacement = allocate_id(reserved, next_id);
+                if duplicate || state.targets_to_reidentify.contains(&parent) {
+                    let replacement = allocate_id(state.reserved, state.next_id);
                     if let NodeKind::Target { ids, .. } = &mut tree.node_mut(parent).kind {
                         *ids = replacement;
                     }
                 }
             }
             NodeKind::Section { ids, names, .. } if !ids.is_empty() => {
-                let duplicate = !seen_sections.insert(ids.clone());
-                if duplicate || ids_claimed_by_targets.contains(&ids) {
-                    let replacement = allocate_id(reserved, next_id);
-                    let explicit_label = if sphinx_compat {
+                let duplicate = !state.seen_sections.insert(ids.clone());
+                if duplicate || state.ids_claimed_by_targets.contains(&ids) {
+                    let replacement = allocate_id(state.reserved, state.next_id);
+                    let explicit_label = if state.sphinx_compat {
                         tree.node(parent)
                             .children
                             .first()
@@ -503,13 +500,13 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
                 }
             }
             NodeKind::FootnoteReference { ids, .. } if ids.is_empty() => {
-                let replacement = allocate_id(reserved, next_id);
+                let replacement = allocate_id(state.reserved, state.next_id);
                 if let NodeKind::FootnoteReference { ids, .. } = &mut tree.node_mut(parent).kind {
                     *ids = replacement;
                 }
             }
             NodeKind::CitationReference { ids, .. } if ids.is_empty() => {
-                let replacement = allocate_id(reserved, next_id);
+                let replacement = allocate_id(state.reserved, state.next_id);
                 if let NodeKind::CitationReference { ids, .. } = &mut tree.node_mut(parent).kind {
                     *ids = replacement;
                 }
@@ -518,17 +515,7 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
         }
 
         for child in tree.node(parent).children.clone() {
-            visit(
-                tree,
-                child,
-                reserved,
-                ids_claimed_by_targets,
-                targets_to_reidentify,
-                seen_sections,
-                seen_targets,
-                next_id,
-                sphinx_compat,
-            );
+            visit(tree, child, state);
         }
     }
 
@@ -584,17 +571,18 @@ fn assign_generated_ids(tree: &mut Doctree, sphinx_compat: bool) {
     }
 
     let mut next_id = 1;
-    visit(
-        tree,
-        tree.root(),
-        &mut reserved,
-        &ids_claimed_by_targets,
-        &targets_to_reidentify,
-        &mut HashSet::new(),
-        &mut HashSet::new(),
-        &mut next_id,
-        sphinx_compat,
-    );
+    {
+        let mut state = VisitState {
+            reserved: &mut reserved,
+            ids_claimed_by_targets: &ids_claimed_by_targets,
+            targets_to_reidentify: &targets_to_reidentify,
+            seen_sections: HashSet::new(),
+            seen_targets: HashSet::new(),
+            next_id: &mut next_id,
+            sphinx_compat,
+        };
+        visit(tree, tree.root(), &mut state);
+    }
     visit_caption_ids(tree, tree.root(), &mut reserved, &mut next_id);
     if sphinx_compat {
         visit_sphinx_footnote_ids(tree, tree.root(), &mut reserved, &mut next_id);
@@ -2569,9 +2557,7 @@ fn parse_directive(
                 format!("{objtype} {}", name.replace(':', " "))
             };
             *i_ref += 1;
-            let aliases = if is_cpp_alias {
-                collect_signature_aliases(lines, i_ref, base_indent, &name)
-            } else if name == "confval" || objtype == "std" || objtype == "py" {
+            let aliases = if is_cpp_alias || name == "confval" || objtype == "std" || objtype == "py" {
                 collect_signature_aliases(lines, i_ref, base_indent, &name)
             } else {
                 Vec::new()
@@ -4366,10 +4352,10 @@ mod rich_paragraph_tests {
 
     #[test]
     fn indentation_helpers_handle_blank_and_short_lines() {
-        assert_eq!(at_indent("", 2), true);
-        assert_eq!(at_indent("x", 2), false);
-        assert_eq!(at_indent("x", 1), false);
-        assert_eq!(at_indent(" x", 1), true);
+        assert!(at_indent("", 2));
+        assert!(!at_indent("x", 2));
+        assert!(!at_indent("x", 1));
+        assert!(at_indent(" x", 1));
 
         let security = crate::cli::ParserOptions::default();
         let opts = BlockParseOpts {
@@ -7514,7 +7500,7 @@ fn try_match_role(text: &str, escaped: &[bool], start: usize) -> Option<(String,
     if text.as_bytes().get(start)? != &b':' {
         return None;
     }
-    if !valid_start_context(text, start) && text[..start].chars().next_back() != Some('-') {
+    if !valid_start_context(text, start) && !text[..start].ends_with('-') {
         return None;
     }
     let after = &text[start + 1..];

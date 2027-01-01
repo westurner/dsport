@@ -299,9 +299,11 @@ fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
 fn run_fake_live_check() -> Result<(), Box<dyn std::error::Error>> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h14/rust");
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h14/fake_lsp.py");
-    let mut settings = SourceDocsSettings::default();
-    settings.backend = SourceBackendMode::Lsp;
-    settings.lsp_sandbox = SourceSandboxMode::TrustedLocal;
+    let mut settings = SourceDocsSettings {
+        backend: SourceBackendMode::Lsp,
+        lsp_sandbox: SourceSandboxMode::TrustedLocal,
+        ..Default::default()
+    };
     settings.lsp_servers.insert(
         "rust".into(),
         vec![
@@ -347,9 +349,11 @@ fn run_live_check(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             .parent()
             .ok_or("source file has no workspace parent")?
     };
-    let mut settings = SourceDocsSettings::default();
-    settings.backend = SourceBackendMode::Lsp;
-    settings.lsp_sandbox = SourceSandboxMode::TrustedLocal;
+    let mut settings = SourceDocsSettings {
+        backend: SourceBackendMode::Lsp,
+        lsp_sandbox: SourceSandboxMode::TrustedLocal,
+        ..Default::default()
+    };
     let mut command = vec![executable.to_string()];
     command.extend(args.live_args.iter().cloned());
     settings.lsp_servers.insert(language.to_string(), command);

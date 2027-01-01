@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license = "BSD-2-Clause"
 description = "Command line interface for DocIndex"
+repository.workspace = true
+readme = "README.md"
+keywords = ["documentation", "indexing", "cli"]
+categories = ["command-line-utilities", "text-processing"]
 
 [[bin]]
 name = "docindex"

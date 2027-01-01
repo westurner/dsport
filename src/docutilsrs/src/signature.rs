@@ -731,18 +731,18 @@ mod tests {
 
     #[test]
     fn recognizes_only_top_level_type_separators() {
-        assert_eq!(contains_top_level_equal("Alias = int"), true);
-        assert_eq!(contains_top_level_equal("Pair<A = B>"), false);
-        assert_eq!(contains_top_level_equal("f(a = b)"), false);
-        assert_eq!(contains_top_level_equal("x[0 = 1]"), false);
-        assert_eq!(contains_top_level_equal("x{a = b}"), false);
-        assert_eq!(contains_top_level_equal(">>="), true);
+        assert!(contains_top_level_equal("Alias = int"));
+        assert!(!contains_top_level_equal("Pair<A = B>"));
+        assert!(!contains_top_level_equal("f(a = b)"));
+        assert!(!contains_top_level_equal("x[0 = 1]"));
+        assert!(!contains_top_level_equal("x{a = b}"));
+        assert!(contains_top_level_equal(">>="));
 
-        assert_eq!(has_top_level_whitespace("unsigned long"), true);
-        assert_eq!(has_top_level_whitespace("Pair<A B>"), false);
-        assert_eq!(has_top_level_whitespace("f(a b)"), false);
-        assert_eq!(has_top_level_whitespace("x[a b]"), false);
-        assert_eq!(has_top_level_whitespace("x{a b}"), false);
+        assert!(has_top_level_whitespace("unsigned long"));
+        assert!(!has_top_level_whitespace("Pair<A B>"));
+        assert!(!has_top_level_whitespace("f(a b)"));
+        assert!(!has_top_level_whitespace("x[a b]"));
+        assert!(!has_top_level_whitespace("x{a b}"));
     }
 
     #[test]

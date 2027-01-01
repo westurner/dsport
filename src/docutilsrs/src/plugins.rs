@@ -1835,9 +1835,11 @@ mod native_source_parser_tests {
                 ])
             },
         );
-        let mut options = ParserOptions::default();
-        options.file_insertion_enabled = false;
-        options.raw_enabled = false;
+        let mut options = ParserOptions {
+            file_insertion_enabled: false,
+            raw_enabled: false,
+            ..ParserOptions::default()
+        };
         let blocks = super::invoke_native_directive(
             "fixture-native-directive",
             "argument",

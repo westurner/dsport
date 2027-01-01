@@ -5202,7 +5202,7 @@ fn cpp_xref_consistency_fixture_matches_upstream_role_class_contracts() {
         roles
             .iter()
             .find(|(text, _, root, child)| {
-                text == "item" && root.contains(prefix) || text == "item" && child.contains(prefix)
+                text == "item" && (root.contains(prefix) || child.contains(prefix))
             })
             .unwrap_or_else(|| {
                 panic!(

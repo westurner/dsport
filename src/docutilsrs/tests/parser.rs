@@ -9,6 +9,8 @@ use docutilsrs::{
     parse_rst_with_options_and_docutils_links, pseudo_xml,
 };
 
+type ExpectedBlockKind = (&'static str, fn(&NodeKind) -> bool);
+
 #[test]
 fn empty_input_yields_only_document() {
     let tree = parse_rst("");
@@ -189,7 +191,7 @@ fn pending_classes_merge_into_the_following_classed_block() {
 
 #[test]
 fn paragraphs_stop_before_block_markers_without_blank_lines() {
-    let cases: [(&str, fn(&NodeKind) -> bool); 4] = [
+    let cases: [ExpectedBlockKind; 4] = [
         ("- item", |kind| matches!(kind, NodeKind::BulletList { .. })),
         ("1. item", |kind| {
             matches!(kind, NodeKind::EnumeratedList { .. })
@@ -563,7 +565,7 @@ fn definition_lists_support_classifiers_synonyms_and_missing_definitions() {
 
 #[test]
 fn definition_lists_stop_before_other_block_constructs() {
-    let cases: [(&str, fn(&NodeKind) -> bool); 4] = [
+    let cases: [ExpectedBlockKind; 4] = [
         ("- item", |kind| matches!(kind, NodeKind::BulletList { .. })),
         ("1. item", |kind| {
             matches!(kind, NodeKind::EnumeratedList { .. })
@@ -2146,8 +2148,10 @@ fn lean4_extended_directives_and_highlighting_render_cleanly() {
 
    theorem t : True := by sorry
 ";
-    let mut opts = docutilsrs::cli::Html5Options::default();
-    opts.highlight_object_signatures = true;
+    let opts = docutilsrs::cli::Html5Options {
+        highlight_object_signatures: true,
+        ..Default::default()
+    };
     let html = html5(
         &parse_rst(source),
         &opts,

@@ -1934,17 +1934,33 @@ mod tests {
     #[test]
     fn compact_list_options_disable_compaction() {
         let tree = Doctree::new_document("compact.rst");
-        let mut options = crate::cli::Html5Options::default();
+        let no_compact_lists = crate::cli::Html5Options {
+            no_compact_lists: Some(String::new()),
+            ..Default::default()
+        };
+        assert!(!is_compactable(
+            &tree,
+            tree.root(),
+            &no_compact_lists,
+            false
+        ));
 
-        options.no_compact_lists = Some(String::new());
-        assert!(!is_compactable(&tree, tree.root(), &options, false));
-
-        options.no_compact_lists = None;
-        options.no_compact_field_lists = Some(String::new());
-        assert!(!is_compactable(&tree, tree.root(), &options, true));
-
-        options.no_compact_field_lists = None;
-        assert!(is_compactable(&tree, tree.root(), &options, true));
+        let no_compact_field_lists = crate::cli::Html5Options {
+            no_compact_field_lists: Some(String::new()),
+            ..Default::default()
+        };
+        assert!(!is_compactable(
+            &tree,
+            tree.root(),
+            &no_compact_field_lists,
+            true
+        ));
+        assert!(is_compactable(
+            &tree,
+            tree.root(),
+            &crate::cli::Html5Options::default(),
+            true
+        ));
     }
 
     #[test]

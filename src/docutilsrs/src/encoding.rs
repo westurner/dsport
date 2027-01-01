@@ -65,7 +65,7 @@ pub fn decode_source(bytes: &[u8], encoding: &str) -> Result<String, SourceDecod
             "utf16le" => true,
             _ => !bytes.starts_with(&[0xfe, 0xff]),
         };
-        if bytes.len() % 2 != 0 {
+        if !bytes.len().is_multiple_of(2) {
             return Err(error(encoding, "odd number of bytes"));
         }
         let units: Vec<u16> = bytes
@@ -91,7 +91,7 @@ pub fn decode_source(bytes: &[u8], encoding: &str) -> Result<String, SourceDecod
             "utf32le" => true,
             _ => !bytes.starts_with(&[0, 0, 0xfe, 0xff]),
         };
-        if bytes.len() % 4 != 0 {
+        if !bytes.len().is_multiple_of(4) {
             return Err(error(encoding, "length is not a multiple of four bytes"));
         }
         let mut source = String::new();

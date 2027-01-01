@@ -29,6 +29,7 @@ exclude = [
     "src/minijinja",
     "src/MyST-Parser",
     "src/pygments",
+    "src/pulldown-cmark",
     "src/ai-sandbox",
     "src/ai-sandbox-review",
     "src/mxc",
@@ -40,6 +41,7 @@ exclude = [
 edition = "2024"
 license = "BSD-2-Clause"
 rust-version = "1.87"
+repository = "https://github.com/westurner/dsport"
 
 [workspace.dependencies]
 pyo3 = "0.29"

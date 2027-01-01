@@ -168,10 +168,8 @@ fn myst_missing_footnote_references_report_source_errors() {
     let tree = env.get_doctree("guide").unwrap();
     let normalize_smart_quotes = |message: &str| {
         message
-            .replace('\u{2018}', "'")
-            .replace('\u{2019}', "'")
-            .replace('\u{201c}', "\"")
-            .replace('\u{201d}', "\"")
+            .replace(['\u{2018}', '\u{2019}'], "'")
+            .replace(['\u{201c}', '\u{201d}'], "\"")
     };
     let missing_reference_errors: Vec<_> = system_message_entries(&tree)
         .into_iter()
@@ -234,7 +232,7 @@ fn myst_duplicate_footnote_definition_reports_warning() {
         .expect("duplicate footnote reporter warning");
     assert_eq!(line, Some(4));
     assert_eq!(
-        message.replace('\u{2018}', "'").replace('\u{2019}', "'"),
+        message.replace(['\u{2018}', '\u{2019}'], "'"),
         "Duplicate footnote definition found for label: 'a' [ref.footnote]"
     );
 }
@@ -390,10 +388,8 @@ fn myst_eval_rst_errors_survive_sphinx_read_path() {
     let tree = env.get_doctree("guide").unwrap();
     let normalize_smart_quotes = |message: &str| {
         message
-            .replace('\u{2018}', "'")
-            .replace('\u{2019}', "'")
-            .replace('\u{201c}', "\"")
-            .replace('\u{201d}', "\"")
+            .replace(['\u{2018}', '\u{2019}'], "'")
+            .replace(['\u{201c}', '\u{201d}'], "\"")
     };
     let (directive_message_line, directive_message) =
         system_message_text(&tree, "Unknown directive type").expect("eval-rst directive error");
@@ -589,10 +585,8 @@ fn myst_html_meta_invalid_attribute_emits_error() {
     assert_eq!(ty, "ERROR");
     let (_, message) = system_message_text(&tree, "Error parsing meta tag attribute").unwrap();
     let normalized = message
-        .replace('\u{2018}', "'")
-        .replace('\u{2019}', "'")
-        .replace('\u{201c}', "\"")
-        .replace('\u{201d}', "\"");
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['\u{201c}', '\u{201d}'], "\"");
     assert_eq!(
         normalized,
         "Error parsing meta tag attribute \"name noequals\": no '=' in noequals."
@@ -624,10 +618,8 @@ fn myst_directive_option_and_missing_content_diagnostics_survive_read_path() {
     let tree = env.get_doctree("guide").unwrap();
     let normalize_smart_quotes = |message: &str| {
         message
-            .replace('\u{2018}', "'")
-            .replace('\u{2019}', "'")
-            .replace('\u{201c}', "\"")
-            .replace('\u{201d}', "\"")
+            .replace(['\u{2018}', '\u{2019}'], "'")
+            .replace(['\u{201c}', '\u{201d}'], "\"")
     };
     let (option_line, option_warning) =
         system_message_text(&tree, "Invalid option value for").expect("invalid option warning");
@@ -673,10 +665,8 @@ fn myst_note_reports_unknown_role_in_directive_body() {
     assert_eq!(line, Some(7));
     assert_eq!(
         message
-            .replace('\u{2018}', "'")
-            .replace('\u{2019}', "'")
-            .replace('\u{201c}', "\"")
-            .replace('\u{201d}', "\""),
+            .replace(['\u{2018}', '\u{2019}'], "'")
+            .replace(['\u{201c}', '\u{201d}'], "\""),
         "Unknown interpreted text role \"unknown\". [myst.role_unknown]"
     );
 }
@@ -708,7 +698,7 @@ fn myst_class_directive_missing_argument_reports_error() {
         system_message_text(&tree, "argument(s) required").expect("directive argument error");
     assert_eq!(line, Some(2));
     assert_eq!(
-        message.replace('\u{2018}', "'").replace('\u{2019}', "'"),
+        message.replace(['\u{2018}', '\u{2019}'], "'"),
         "Directive 'class': 1 argument(s) required, 0 supplied"
     );
     let (_, level, kind) = system_message_kind(&tree, "argument(s) required").unwrap();
@@ -742,7 +732,7 @@ fn myst_date_directive_outside_substitution_reports_error() {
         system_message_text(&tree, "Invalid context").expect("date directive error");
     assert_eq!(line, Some(2));
     assert_eq!(
-        message.replace('\u{201c}', "\"").replace('\u{201d}', "\""),
+        message.replace(['\u{201c}', '\u{201d}'], "\""),
         "Invalid context: the \"date\" directive can only be used within a substitution definition."
     );
     let (_, level, kind) = system_message_kind(&tree, "Invalid context").unwrap();
@@ -932,7 +922,7 @@ fn myst_include_missing_argument_reports_an_error() {
         .expect("include argument error");
     assert_eq!(line, Some(1));
     assert_eq!(
-        message.replace('\u{2018}', "'").replace('\u{2019}', "'"),
+        message.replace(['\u{2018}', '\u{2019}'], "'"),
         "Directive 'include': 1 argument(s) required, 0 supplied"
     );
     assert_eq!(

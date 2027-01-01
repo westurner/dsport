@@ -856,12 +856,36 @@ pub(crate) fn local_toc_from_doctree(
                 current_module = ids.strip_prefix("module-").map(str::to_string);
                 continue;
             }
+            let mut object_type = "";
+            let mut has_c = false;
+            let mut has_cpp = false;
+            let mut has_py = false;
+            let mut has_confval = false;
+            let mut has_envvar = false;
+            let mut has_module = false;
+            let mut has_autoattribute = false;
+            let mut has_namespace_control = false;
+            if let docutilsrs::doctree::NodeKind::ObjectDescription { classes, .. } = &node.kind {
+                for class in classes.split_whitespace() {
+                    object_type = class;
+                    match class {
+                        "c" => has_c = true,
+                        "cpp" => has_cpp = true,
+                        "py" => has_py = true,
+                        "confval" => has_confval = true,
+                        "envvar" => has_envvar = true,
+                        "module" => has_module = true,
+                        "autoattribute" => has_autoattribute = true,
+                        "namespace-push" | "namespace-pop" => has_namespace_control = true,
+                        _ => {}
+                    }
+                }
+            }
             let entry = match &node.kind {
-                docutilsrs::doctree::NodeKind::ObjectDescription { classes, .. }
-                    if classes.split_whitespace().any(|class| class == "cpp")
-                        && classes
-                            .split_whitespace()
-                            .any(|class| matches!(class, "namespace-push" | "namespace-pop")) =>
+                docutilsrs::doctree::NodeKind::ObjectDescription { .. }
+                    if (has_cpp || has_c)
+                        && has_namespace_control
+                        && matches!(object_type, "namespace-push" | "namespace-pop") =>
                 {
                     entries.extend(sections(tree, id, docname, level, document_title));
                     continue;
@@ -912,11 +936,10 @@ pub(crate) fn local_toc_from_doctree(
                     })
                 }
                 docutilsrs::doctree::NodeKind::ObjectDescription {
-                    classes,
                     ids,
                     sig_text,
                     ..
-                } if classes.split_whitespace().any(|class| class == "confval") => {
+                } if has_confval => {
                     let title = sig_text.strip_prefix("confval ").unwrap_or(sig_text).trim();
                     Some(TocEntry {
                         docname: format!("{docname}#{ids}"),
@@ -934,21 +957,16 @@ pub(crate) fn local_toc_from_doctree(
                     && classes != "std event"
                     && classes != "describe"
                     && classes != "object"
-                    && !classes.split_whitespace().any(|class| class == "envvar")
-                    && !classes.split_whitespace().any(|class| class == "module") =>
+                    && !has_envvar
+                    && !has_module =>
                 {
-                    let title = if classes
-                        .split_whitespace()
-                        .any(|class| class == "autoattribute")
-                    {
+                    let title = if has_autoattribute {
                         current_module
                             .as_deref()
                             .and_then(|module| ids.strip_prefix(&format!("{module}.")))
                             .unwrap_or(ids)
                             .to_string()
-                    } else if classes.split_whitespace().any(|class| class == "py")
-                        && sig_text.starts_with("class ")
-                    {
+                    } else if has_py && sig_text.starts_with("class ") {
                         sig_text
                             .strip_prefix("class ")
                             .unwrap_or(sig_text)
@@ -959,7 +977,7 @@ pub(crate) fn local_toc_from_doctree(
                             .next()
                             .unwrap_or(sig_text)
                             .to_string()
-                    } else if classes.split_whitespace().any(|class| class == "py") {
+                    } else if has_py {
                         let name = sig_text
                             .split_once('(')
                             .map(|(name, _)| name.trim())
@@ -1007,7 +1025,7 @@ pub(crate) fn local_toc_from_doctree(
                         parent_class
                             .map(|class_name| format!("{class_name}.{member}"))
                             .unwrap_or(member)
-                    } else if classes.split_whitespace().any(|class| class == "cpp")
+                    } else if has_cpp
                         && let Some((directive, _)) = sig_text.split_once(' ')
                         && matches!(directive, "cpp:member" | "cpp:var")
                     {
@@ -1018,8 +1036,7 @@ pub(crate) fn local_toc_from_doctree(
                                 .unwrap_or(sig_text)
                                 .to_string()
                         })
-                    } else if classes.split_whitespace().any(|class| class == "c")
-                        && sig_text.starts_with("c:function ")
+                    } else if has_c && sig_text.starts_with("c:function ")
                     {
                         c_function_toc_title(sig_text).unwrap_or_else(|| {
                             sig_text

@@ -2,4 +2,4 @@
 source: src/sphinxdocrs/tests/parity.rs
 expression: rs_warns
 ---
-- "<PATH> WARNING: document isn't included in any toctree [toc.not_included]"
+[]

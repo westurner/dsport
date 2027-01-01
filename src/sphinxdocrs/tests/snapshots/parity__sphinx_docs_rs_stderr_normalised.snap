@@ -2,6 +2,4 @@
 source: src/sphinxdocrs/tests/parity.rs
 expression: normalised
 ---
-- "/workspaces/dsport/src/sphinx/doc/development/tutorials/examples/README.rst: WARNING: document isn't included in any toctree [toc.not_included]"
-- "/workspaces/dsport/src/sphinx/doc/usage/extensions/example_google.rst: WARNING: document isn't included in any toctree [toc.not_included]"
-- "/workspaces/dsport/src/sphinx/doc/usage/extensions/example_numpy.rst: WARNING: document isn't included in any toctree [toc.not_included]"
+[]

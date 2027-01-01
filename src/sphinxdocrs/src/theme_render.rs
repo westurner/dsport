@@ -931,6 +931,7 @@ pub(crate) fn local_toc_from_doctree(
                     ..
                 } if !ids.is_empty()
                     && classes != "std option"
+                    && classes != "std event"
                     && classes != "describe"
                     && classes != "object"
                     && !classes.split_whitespace().any(|class| class == "envvar")
@@ -2953,6 +2954,19 @@ mod tests {
         assert!(object_titles.contains(&"Example"), "got: {object_titles:?}");
         assert!(!object_titles.contains(&"MAKE"), "got: {object_titles:?}");
         assert!(!object_titles.contains(&"NO_COLOR"), "got: {object_titles:?}");
+    }
+
+    #[test]
+    fn local_toc_omits_standard_event_descriptions() {
+        let doctree = docutilsrs::parse_rst_with_options(
+            "Guide\n=====\n\n.. event:: app-started (app)\n\n   Emitted when the app starts.\n",
+            "guide",
+            docutilsrs::TitlePromotion::Preserve,
+        );
+        let entries = local_toc_from_doctree(Some(&doctree), "guide");
+
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].children.is_empty(), "got: {entries:?}");
     }
 
     #[test]

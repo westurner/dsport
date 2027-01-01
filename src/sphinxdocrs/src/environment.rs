@@ -2299,7 +2299,7 @@ impl BuildEnvironment {
         let qualified_source = qualify_rst_directive_options(&included_source);
         let source = qualified_source.as_deref().unwrap_or(&included_source);
         let primary_domain_source = self.config.get("primary_domain").and_then(|value| {
-            qualify_primary_domain_data_directives(source, value.as_str().unwrap_or_default())
+            qualify_primary_domain_directives(source, value.as_str().unwrap_or_default())
         });
         let source = primary_domain_source.as_deref().unwrap_or(source);
         let default_domain_source = qualify_cpp_default_domain(source);
@@ -7738,7 +7738,22 @@ fn qualify_rst_directive_options(source: &str) -> Option<String> {
     })
 }
 
-fn qualify_primary_domain_data_directives(source: &str, primary_domain: &str) -> Option<String> {
+fn qualify_primary_domain_directives(source: &str, primary_domain: &str) -> Option<String> {
+    const PYTHON_DIRECTIVES: &[&str] = &[
+        "attribute",
+        "class",
+        "classmethod",
+        "decorator",
+        "decoratormethod",
+        "exception",
+        "function",
+        "method",
+        "module",
+        "property",
+        "staticmethod",
+        "type",
+    ];
+
     if primary_domain != "py" {
         return None;
     }
@@ -7749,6 +7764,7 @@ fn qualify_primary_domain_data_directives(source: &str, primary_domain: &str) ->
     let mut output = Vec::with_capacity(source_lines.len());
     let mut changed = false;
     let mut alias_indent = None;
+    let mut default_domain = primary_domain.to_ascii_lowercase();
 
     for (line, scan_line) in source_lines.iter().zip(scan_lines) {
         let trimmed = scan_line.trim_start();
@@ -7766,10 +7782,27 @@ fn qualify_primary_domain_data_directives(source: &str, primary_domain: &str) ->
             }
             alias_indent = None;
         }
+        if let Some(domain) = trimmed.strip_prefix(".. default-domain::") {
+            default_domain = domain.trim().to_ascii_lowercase();
+            output.push((*line).to_string());
+            continue;
+        }
+        if default_domain != "py" {
+            output.push((*line).to_string());
+            continue;
+        }
         if let Some(args) = trimmed.strip_prefix(".. data::") {
             let prefix = &line[..line.len() - trimmed.len()];
             output.push(format!("{prefix}.. py:data::{args}"));
             alias_indent = Some(indent + ".. data:: ".len());
+            changed = true;
+        } else if let Some((directive, args)) = trimmed
+            .strip_prefix(".. ")
+            .and_then(|directive| directive.split_once("::"))
+            .filter(|(directive, _)| PYTHON_DIRECTIVES.contains(directive))
+        {
+            let prefix = &line[..line.len() - trimmed.len()];
+            output.push(format!("{prefix}.. py:{directive}::{args}"));
             changed = true;
         } else {
             output.push((*line).to_string());
@@ -17778,9 +17811,9 @@ options:
             vec![("hidden_doc".into(), None)]
         );
 
-        // qualify_primary_domain_data_directives
-        assert!(qualify_primary_domain_data_directives(".. data:: X\n", "cpp").is_none());
-        let qualified = qualify_primary_domain_data_directives(".. data:: X\n", "py").unwrap();
+        // qualify_primary_domain_directives
+        assert!(qualify_primary_domain_directives(".. data:: X\n", "cpp").is_none());
+        let qualified = qualify_primary_domain_directives(".. data:: X\n", "py").unwrap();
         assert!(qualified.contains(".. py:data:: X"));
 
         // literalinclude with :caption:, absolute path, and missing colon option.
@@ -17869,6 +17902,54 @@ options:
         assert!(cpp_encode_type("int (int)").is_some());
         assert!(cpp_encode_type("int (Cls::*mp)(double) const volatile").is_some());
         assert!(cpp_reference_candidates("ns::Cls::fn()").contains(&"ns::Cls::fn".to_string()));
+    }
+
+    #[test]
+    fn primary_domain_function_directives_are_qualified_for_python() {
+        let qualified = qualify_primary_domain_directives(
+            ".. function:: pathto(document)\n",
+            "py",
+        )
+        .expect("unqualified Python function directive should be rewritten");
+        assert!(qualified.contains(".. py:function:: pathto(document)"));
+        assert!(
+            qualify_primary_domain_directives(
+                ".. default-domain:: std\n\n.. function:: generic\n",
+                "py"
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn primary_domain_function_xrefs_resolve_to_local_python_objects() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let srcdir = temp.path().join("src");
+        let doctreedir = temp.path().join("doctrees");
+        std::fs::create_dir_all(&srcdir).unwrap();
+        std::fs::create_dir_all(&doctreedir).unwrap();
+        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        let mut env = BuildEnvironment::new(
+            crate::config::SphinxConfig::new_defaults(),
+            project,
+            &srcdir,
+            &doctreedir,
+        );
+        env.read_one_with_source(
+            "api",
+            "API\n===\n\n.. function:: pathto(document)\n\n   Return the path.\n\nUse :func:`pathto`.\n",
+        )
+        .unwrap();
+        let mut tree = env.get_doctree("api").unwrap();
+        env.resolve_xref_nodes(&mut tree, "api");
+
+        assert!(
+            (0..tree.nodes_len()).any(|id| matches!(
+                &tree.node(id).kind,
+                NodeKind::Reference { refuri, .. } if refuri == "#pathto"
+            )),
+            "the Python function role should resolve locally"
+        );
     }
 
     #[test]

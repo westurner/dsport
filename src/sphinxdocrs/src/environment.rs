@@ -2589,6 +2589,30 @@ impl BuildEnvironment {
             }
 
             if indent == 0
+                && let Some(target) = trimmed.strip_prefix(".. autodata::")
+            {
+                let target = target.trim();
+                let (module_name, object_name) = target
+                    .rsplit_once('.')
+                    .map(|(module_name, object_name)| {
+                        (module_name.to_string(), object_name.to_string())
+                    })
+                    .or_else(|| {
+                        current_module
+                            .as_ref()
+                            .map(|module_name| (module_name.clone(), target.to_string()))
+                    })
+                    .unwrap_or_default();
+                if !module_name.is_empty() && !object_name.is_empty() {
+                    let prefix = &line[..line.len() - trimmed.len()];
+                    output.push(format!("{prefix}.. py:data:: {module_name}.{object_name}"));
+                    changed = true;
+                    index += 1;
+                    continue;
+                }
+            }
+
+            if indent == 0
                 && let Some(target) = trimmed
                     .strip_prefix(".. autofunction::")
                     .or_else(|| trimmed.strip_prefix(".. py:autofunction::"))
@@ -14406,6 +14430,17 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
             .expect("autofunction target should ignore its explicit signature for lookup");
         assert!(expanded.contains(".. py:function:: pkg.run("), "{expanded}");
         assert!(expanded.contains("Run the named task."), "{expanded}");
+    }
+
+    #[test]
+    fn expand_autodata_qualifies_targets_from_currentmodule() {
+        let env = make_env();
+        let expanded = env
+            .expand_autodoc(".. currentmodule:: sphinx\n\n.. autodata:: version_info\n")
+            .expect("autodata should be rewritten to its Python-domain target");
+
+        assert!(expanded.contains(".. py:data:: sphinx.version_info"));
+        assert!(!expanded.contains(".. autodata::"));
     }
 
     #[test]

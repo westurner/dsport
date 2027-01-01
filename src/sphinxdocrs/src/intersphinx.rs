@@ -51,12 +51,10 @@ fn base_url_metadata_path(cache_file: &Path) -> PathBuf {
 fn read_cached_base_url(path: &Path) -> Result<Option<String>, String> {
     match std::fs::read_to_string(path) {
         Ok(value) if http_client::is_http_url(value.trim()) => Ok(Some(value.trim().to_owned())),
-        Ok(_) => {
-            Err(format!(
-                "invalid cached inventory base URL in {}",
-                path.display()
-            ))
-        }
+        Ok(_) => Err(format!(
+            "invalid cached inventory base URL in {}",
+            path.display()
+        )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!(
             "cannot read cached inventory base URL {}: {error}",
@@ -77,17 +75,14 @@ fn discover_cached_base_url(url: &str, configured_base_url: &str) -> String {
         .ok()
         .filter(|response| response.status < 400)
         .or_else(|| {
-            http_client::request_with_limit(
-                url,
-                http_client::Method::Get,
-                10,
-                52_428_800,
-            )
-            .ok()
-            .filter(|response| response.status < 400)
+            http_client::request_with_limit(url, http_client::Method::Get, 10, 52_428_800)
+                .ok()
+                .filter(|response| response.status < 400)
         });
     match response {
-        Some(response) => resolved_inventory_base_url(&response.final_url, configured_base_url, false),
+        Some(response) => {
+            resolved_inventory_base_url(&response.final_url, configured_base_url, false)
+        }
         None => {
             eprintln!(
                 "Warning: intersphinx: cannot resolve redirected inventory URL {url:?}; using configured base URL {configured_base_url:?}"
@@ -99,9 +94,7 @@ fn discover_cached_base_url(url: &str, configured_base_url: &str) -> String {
 
 fn write_cached_base_url(path: &Path, base_url: &str, name: &str) {
     if let Err(error) = std::fs::write(path, base_url) {
-        eprintln!(
-            "Warning: intersphinx: cannot cache inventory base URL for {name:?}: {error}"
-        );
+        eprintln!("Warning: intersphinx: cannot cache inventory base URL for {name:?}: {error}");
     }
 }
 
@@ -247,11 +240,8 @@ pub fn fetch_inventories(config: &SphinxConfig, doctreedir: &Path) -> Vec<InvCac
                     let _ = std::fs::remove_file(&tmp_file);
                     continue;
                 }
-                let resolved_base_url = resolved_inventory_base_url(
-                    &final_url,
-                    base_url,
-                    inv_url.is_some(),
-                );
+                let resolved_base_url =
+                    resolved_inventory_base_url(&final_url, base_url, inv_url.is_some());
                 write_cached_base_url(&base_url_file, &resolved_base_url, name);
                 results.push(InvCache {
                     name: name.clone(),
@@ -843,10 +833,7 @@ mod tests {
         let configured_base = format!("{}/old/", server.uri());
         let cfg = config_with_intersphinx(vec![(
             "readthedocs".into(),
-            ConfigVal::List(vec![
-                ConfigVal::Str(configured_base),
-                ConfigVal::Null,
-            ]),
+            ConfigVal::List(vec![ConfigVal::Str(configured_base), ConfigVal::Null]),
         )]);
         let tmp = TempDir::new().unwrap();
         let cache_dir = tmp.path().join("__intersphinx_cache__");

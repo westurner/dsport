@@ -84,6 +84,8 @@ pub enum MemberKind {
 pub struct MemberInfo {
     pub name: String,
     pub kind: MemberKind,
+    /// Whether this member is inherited from a base class.
+    pub inherited: bool,
     /// `str(inspect.signature(obj))`, when available (functions/methods only).
     pub signature: Option<String>,
     /// `inspect.getdoc(obj)` — already dedented, unlike `obj.__doc__`.
@@ -312,6 +314,7 @@ pub fn introspect_module(
                 members.push(MemberInfo {
                     name,
                     kind,
+                    inherited: false,
                     signature,
                     docstring: member_doc,
                 });
@@ -367,6 +370,7 @@ pub fn introspect_function(
             Ok(MemberInfo {
                 name: function_name.to_string(),
                 kind: MemberKind::Function,
+                inherited: false,
                 signature,
                 docstring,
             })
@@ -517,6 +521,10 @@ pub fn introspect_class(
                 .extract::<Option<String>>()?;
             let signature = signature_of(&inspect, &class);
 
+            let mut own_member_names = HashSet::new();
+            for key in class.getattr("__dict__")?.call_method0("keys")?.try_iter()? {
+                own_member_names.insert(key?.extract::<String>()?);
+            }
             let mut members = Vec::new();
             let member_pairs = inspect.call_method1("getmembers", (&class,))?;
             for pair in member_pairs.try_iter()? {
@@ -549,6 +557,7 @@ pub fn introspect_class(
                     .unwrap_or(None);
 
                 members.push(MemberInfo {
+                    inherited: !own_member_names.contains(&name),
                     name,
                     kind,
                     signature,

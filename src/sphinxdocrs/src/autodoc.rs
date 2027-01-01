@@ -24,12 +24,10 @@
 //! | `Documenter.filter_members` | [`select_members`] | `:members:`/`:undoc-members:`/`:private-members:`/`:special-members:`/`:exclude-members:`/`:member-order:` (**H9b**) |
 //! | runtime import | [`crate::autodoc_runtime`] | PyO3 + `inspect`, with `ruff_python_ast` fallback (**H9a**) |
 //!
-//! **Accepted deviations**: `:inherited-members:` is parsed into
-//! [`AutodocOptions`] but not yet expanded into a base class's own members
-//! (base-class member lookup needs either a whole-project symbol table for
-//! the static path, or `inspect.getmro` for the runtime path — both larger
-//! than this pass); overload sets (`@typing.overload`) render only the last
-//! definition, matching plain Python's own runtime shadowing rather than
+//! **Accepted deviations**: the static path does not resolve inherited
+//! members from other source files; runtime introspection honors
+//! `:inherited-members:`. Overload sets (`@typing.overload`) render only the
+//! last definition, matching plain Python's own runtime shadowing rather than
 //! upstream's specific multi-signature rendering; `autodoc_typehints =
 //! "description"` is treated the same as `"signature"` (inline), not moved
 //! into the body.
@@ -133,8 +131,8 @@ pub struct AutodocOptions {
     pub undoc_members: bool,
     pub private_members: MemberSelector,
     pub special_members: MemberSelector,
-    /// Parsed but not yet expanded — see the module-level accepted
-    /// deviation note.
+    /// Include members inherited from base classes when runtime introspection
+    /// is available.
     pub inherited_members: bool,
     pub exclude_members: HashSet<String>,
     pub member_order: MemberOrder,
@@ -1805,6 +1803,7 @@ fn render_class_from_runtime(
         .members
         .iter()
         .enumerate()
+        .filter(|(_, member)| options.inherited_members || !member.inherited)
         .map(|(source_order, member)| MemberCandidate {
             name: member.name.clone(),
             has_doc: member.docstring.is_some(),
@@ -1813,7 +1812,9 @@ fn render_class_from_runtime(
         })
         .collect::<Vec<_>>();
     for name in select_members(&candidates, options, None) {
-        let Some(member) = classinfo.members.iter().find(|member| member.name == name) else {
+        let Some(member) = classinfo.members.iter().find(|member| {
+            member.name == name && (options.inherited_members || !member.inherited)
+        }) else {
             continue;
         };
         let directive = match member.kind {
@@ -2253,6 +2254,42 @@ class EventManager:
         assert_eq!(rendered.matches(".. py:method:: connect(").count(), 2);
         assert_eq!(rendered.matches(":no-index:").count(), 1);
         assert!(rendered.contains("Register a Sphinx event."));
+    }
+
+    #[test]
+    fn document_class_auto_filters_inherited_members_unless_requested() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("stdlib-fallback.py");
+        std::fs::write(&path, "").unwrap();
+        let options = AutodocOptions {
+            members: MemberSelector::All,
+            ..AutodocOptions::default()
+        };
+        let rendered = document_class_auto(
+            &path,
+            "collections",
+            "Counter",
+            "collections.Counter",
+            &options,
+            &[],
+        )
+        .unwrap();
+        assert!(rendered.contains(".. py:method:: most_common("), "{rendered}");
+        assert!(!rendered.contains(".. py:method:: items("), "{rendered}");
+
+        let inherited = document_class_auto(
+            &path,
+            "collections",
+            "Counter",
+            "collections.Counter",
+            &AutodocOptions {
+                inherited_members: true,
+                ..options
+            },
+            &[],
+        )
+        .unwrap();
+        assert!(inherited.contains(".. py:method:: items("), "{inherited}");
     }
 
     #[test]

@@ -66,7 +66,12 @@ fn read_cached_base_url(path: &Path) -> Result<Option<String>, String> {
 fn inventory_url(base_url: &str, explicit_inventory_url: Option<&str>) -> String {
     explicit_inventory_url.map_or_else(
         || format!("{}/objects.inv", base_url.trim_end_matches('/')),
-        str::to_owned,
+        |explicit| {
+            url::Url::parse(explicit)
+                .or_else(|_| url::Url::parse(base_url).and_then(|base| base.join(explicit)))
+                .map(|url| url.to_string())
+                .unwrap_or_else(|_| explicit.to_owned())
+        },
     )
 }
 
@@ -701,6 +706,21 @@ mod tests {
         );
         raw.insert("intersphinx_mapping".into(), ConfigVal::Map(mapping));
         SphinxConfig::new(raw, HashMap::new())
+    }
+
+    #[test]
+    fn relative_inventory_url_resolves_against_base_url() {
+        assert_eq!(
+            inventory_url("https://docs.example.org/3/", Some("objects.inv")),
+            "https://docs.example.org/3/objects.inv"
+        );
+        assert_eq!(
+            inventory_url(
+                "https://docs.example.org/3/",
+                Some("https://cdn.example.org/python/objects.inv")
+            ),
+            "https://cdn.example.org/python/objects.inv"
+        );
     }
 
     #[test]

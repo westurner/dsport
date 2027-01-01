@@ -52,7 +52,7 @@ impl TocLinkIds {
                 NodeKind::ObjectDescription { classes, ids, .. }
                     if classes.split_whitespace().any(|class| class == "py")
                         && classes.split_whitespace().last() == Some("module")
-                        && !ids.is_empty() =>
+                        && ids.starts_with("module-") =>
                 {
                     Some(ids)
                 }

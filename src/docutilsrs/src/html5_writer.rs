@@ -35,16 +35,16 @@ impl TocLinkIds {
         let mut python_object_ids = HashMap::new();
         for id in 0..tree.nodes_len() {
             let generated_id = match &tree.node(id).kind {
-                NodeKind::Document { ids, .. }
-                | NodeKind::Section { ids, .. }
-                | NodeKind::Target { ids, .. }
-                | NodeKind::ObjectDescription { ids, .. }
-                | NodeKind::Problematic { ids, .. }
+                NodeKind::Citation { ids, .. }
+                | NodeKind::CitationReference { ids, .. }
+                | NodeKind::Document { ids, .. }
+                | NodeKind::Figure { ids, .. }
                 | NodeKind::Footnote { ids, .. }
                 | NodeKind::FootnoteReference { ids, .. }
-                | NodeKind::Citation { ids, .. }
-                | NodeKind::CitationReference { ids, .. }
-                | NodeKind::Figure { ids, .. }
+                | NodeKind::ObjectDescription { ids, .. }
+                | NodeKind::Problematic { ids, .. }
+                | NodeKind::Section { ids, .. }
+                | NodeKind::Target { ids, .. }
                 | NodeKind::SystemMessage { ids, .. } => Some(ids.as_str()),
                 NodeKind::LiteralBlock { ids: Some(ids), .. } => Some(ids.as_str()),
                 _ => None,

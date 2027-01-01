@@ -742,11 +742,19 @@ struct LspProcess {
     job: Option<WindowsJob>,
 }
 
+#[cfg(test)]
+static LSP_TEST_START_LOCK: Mutex<()> = Mutex::new(());
+
 impl LspProcess {
     fn start(
         mut config: LspServerConfig,
         execution: LspExecutionMode,
     ) -> Result<Self, AnalysisError> {
+        #[cfg(test)]
+        let _startup_guard = LSP_TEST_START_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
         if !cfg!(any(unix, windows)) {
             return Err(unavailable(
                 "platform",
@@ -2816,7 +2824,7 @@ mod tests {
             ],
             workspace_root: workspace.path().to_path_buf(),
             language: SourceLanguage::Rust,
-            request_timeout: Duration::from_secs(10),
+            request_timeout: Duration::from_secs(30),
             allow_fallback: false,
             environment: vec![("PATH".into(), std::env::var("PATH").unwrap_or_default())],
             server_environment: Vec::new(),

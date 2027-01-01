@@ -2532,7 +2532,10 @@ impl BuildEnvironment {
                     .or_else(|| trimmed.strip_prefix(".. autoexception::"))
             {
                 let target = target.trim();
-                let (module_name, class_name) = target
+                let signature_start = target.find('(').unwrap_or(target.len());
+                let target_name = target[..signature_start].trim();
+                let explicit_signature = target[signature_start..].trim();
+                let (module_name, class_name) = target_name
                     .rsplit_once('.')
                     .map(|(module_name, class_name)| {
                         (module_name.to_string(), class_name.to_string())
@@ -2540,15 +2543,15 @@ impl BuildEnvironment {
                     .or_else(|| {
                         current_module
                             .as_ref()
-                            .map(|module_name| (module_name.clone(), target.to_string()))
+                            .map(|module_name| (module_name.clone(), target_name.to_string()))
                     })
                     .unwrap_or_default();
-                let qualified_target = if target.contains('.') {
-                    target.to_string()
+                let qualified_target = if target_name.contains('.') {
+                    target_name.to_string()
                 } else if !module_name.is_empty() {
                     format!("{module_name}.{class_name}")
                 } else {
-                    target.to_string()
+                    target_name.to_string()
                 };
                 if !module_name.is_empty()
                     && !class_name.is_empty()
@@ -2579,6 +2582,20 @@ impl BuildEnvironment {
                         &options,
                         &[],
                     ) {
+                        let rendered = if explicit_signature.is_empty() {
+                            rendered
+                        } else {
+                            let line_end = rendered.find('\n').unwrap_or(rendered.len());
+                            let first_line = &rendered[..line_end];
+                            let directive = first_line
+                                .split_once("::")
+                                .map(|(directive, _)| directive)
+                                .unwrap_or(first_line);
+                            format!(
+                                "{directive}:: {qualified_target}{explicit_signature}{}",
+                                &rendered[line_end..]
+                            )
+                        };
                         output.extend(rendered.lines().map(str::to_owned));
                         output.push(String::new());
                         index = next;
@@ -2750,16 +2767,26 @@ impl BuildEnvironment {
                 .iter()
                 .find_map(|prefix| trimmed.strip_prefix(prefix));
             if let Some(name) = class_directive {
-                let qualified_prefix = format!("{module_name}.");
-                let class_name = name
-                    .trim()
-                    .strip_prefix(&qualified_prefix)
-                    .unwrap_or(name.trim())
+                let raw_name = name.trim();
+                let signature_start = raw_name.find('(').unwrap_or(raw_name.len());
+                let target_name = raw_name[..signature_start].trim();
+                let signature = raw_name[signature_start..].trim();
+                let module_prefix = format!("{module_name}.");
+                let class_name = target_name
+                    .strip_prefix(&module_prefix)
+                    .unwrap_or(target_name)
                     .to_string();
+                let qualified_class_name = if target_name.contains('.') || module_name.is_empty() {
+                    target_name.to_string()
+                } else {
+                    format!("{module_name}.{target_name}")
+                };
                 class_context = Some((indent, class_name.clone()));
                 if trimmed.starts_with(".. class::") && !module_name.is_empty() {
                     let prefix = &line[..line.len() - trimmed.len()];
-                    output.push(format!("{prefix}.. py:class:: {module_name}.{class_name}"));
+                    output.push(format!(
+                        "{prefix}.. py:class:: {qualified_class_name}{signature}"
+                    ));
                     changed = true;
                 } else {
                     output.push((*line).to_string());
@@ -2782,8 +2809,11 @@ impl BuildEnvironment {
                 let has_class_context = class_context.is_some();
                 let (class_name, member_signature) = if let Some((_, class_name)) = &class_context {
                     let qualified_prefix = format!("{class_name}.");
+                    let short_class = class_name.rsplit('.').next().unwrap_or(class_name);
+                    let short_prefix = format!("{short_class}.");
                     let member = signature
                         .strip_prefix(&qualified_prefix)
+                        .or_else(|| signature.strip_prefix(&short_prefix))
                         .unwrap_or(signature);
                     (class_name.clone(), member)
                 } else if let Some((class_name, member)) = signature.rsplit_once('.') {
@@ -13064,6 +13094,19 @@ mod tests {
     }
 
     #[test]
+    fn autoattribute_expansion_strips_class_signatures_from_member_context() {
+        let env = make_env();
+        let expanded = env
+            .expand_autoattribute_docs(
+                ".. module:: pkg.api\n\n.. autoclass:: Widget(Base)\n\n   .. automethod:: Widget.run\n",
+            )
+            .expect("autoclass members should be qualified");
+
+        assert!(expanded.contains(".. py:method:: run"), "{expanded}");
+        assert!(!expanded.contains(".. py:method:: Widget.run"), "{expanded}");
+    }
+
+    #[test]
     fn autoattribute_expansion_preserves_multiline_attribute_docs() {
         let env = make_env();
         let expanded = env
@@ -13185,6 +13228,32 @@ mod tests {
                         && sig_text.contains("add_object_type")
             )),
             "expanded source:\n{expanded}"
+        );
+    }
+
+    #[test]
+    fn autoclass_member_anchors_do_not_repeat_the_class_name() {
+        let (_temp, mut env) = make_env_with_tempdir();
+        let source = include_str!("../../sphinx/doc/extdev/logging.rst");
+        env.read_one_with_source("extdev/logging", source).unwrap();
+        let mut tree = env.get_doctree("extdev/logging").unwrap();
+        env.resolve_xref_nodes(&mut tree, "extdev/logging");
+        let html = docutilsrs::html5_writer::html5(
+            &tree,
+            &docutilsrs::cli::Html5Options {
+                sphinx_compat: true,
+                ..Default::default()
+            },
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+
+        assert!(
+            html.contains("id=\"sphinx.util.logging.SphinxLoggerAdapter.error\""),
+            "{html}"
+        );
+        assert!(
+            !html.contains("SphinxLoggerAdapter.SphinxLoggerAdapter.error"),
+            "{html}"
         );
     }
 
@@ -14441,6 +14510,31 @@ See :lean:thm:`Demo.Arithmetic.add_zero`, :lean:def:`Demo.Arithmetic.add`, :lean
 
         assert!(expanded.contains(".. py:data:: sphinx.version_info"));
         assert!(!expanded.contains(".. autodata::"));
+    }
+
+    #[test]
+    fn expand_autoclass_resolves_explicit_base_signatures() {
+        let workspace = tempfile::tempdir().unwrap();
+        let srcdir = workspace.path().join("doc");
+        std::fs::create_dir_all(&srcdir).unwrap();
+        std::fs::write(
+            workspace.path().join("pkg.py"),
+            "class Base:\n    pass\n\nclass Widget(Base):\n    \"\"\"Widget documentation.\"\"\"\n",
+        )
+        .unwrap();
+        let project = EnvProject::new(&srcdir, &[(".rst", "restructuredtext")]);
+        let env = BuildEnvironment::new(
+            SphinxConfig::new_defaults(),
+            project,
+            &srcdir,
+            workspace.path().join("doctrees"),
+        );
+
+        let expanded = env
+            .expand_autodoc(".. currentmodule:: pkg\n\n.. autoclass:: Widget(Base)\n")
+            .expect("autoclass should resolve its name separately from its signature");
+        assert!(expanded.contains(".. py:class:: pkg.Widget(Base)"), "{expanded}");
+        assert!(expanded.contains("Widget documentation."), "{expanded}");
     }
 
     #[test]

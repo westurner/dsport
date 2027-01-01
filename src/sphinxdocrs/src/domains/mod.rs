@@ -434,6 +434,26 @@ pub fn normalize_id(name: &str) -> String {
     out
 }
 
+/// Normalize a glossary term's generated anchor while preserving its source
+/// capitalization, as Sphinx does for terms such as `reStructuredText`.
+pub fn normalize_id_preserving_case(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut last_dash = true;
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
 // ── warning text ──────────────────────────────────────────────────────────────
 
 /// Format the "dangling xref" warning for an unresolved [`PendingXref`].
@@ -484,6 +504,18 @@ mod tests {
         assert_eq!(normalize_id("My Label!"), "my-label");
         assert_eq!(normalize_id("already-slug"), "already-slug");
         assert_eq!(normalize_id("  spaced  out "), "spaced-out");
+    }
+
+    #[test]
+    fn normalize_id_preserving_case_for_glossary_terms() {
+        assert_eq!(
+            normalize_id_preserving_case("reStructuredText"),
+            "reStructuredText"
+        );
+        assert_eq!(
+            normalize_id_preserving_case("Python Domain"),
+            "Python-Domain"
+        );
     }
 
     #[test]

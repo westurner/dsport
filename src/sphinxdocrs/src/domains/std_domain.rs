@@ -49,12 +49,13 @@ pub struct StdDomain {
 
 impl Default for StdDomain {
     fn default() -> Self {
-        // Mirrors `StandardDomain.initial_data`'s three virtual doc labels.
+        // Mirrors `StandardDomain.initial_data`'s virtual doc labels.
         let mut labels = Labels::new();
         let mut anonlabels = AnonLabels::new();
         for (name, docname, title) in [
             ("genindex", "genindex", "Index"),
             ("modindex", "py-modindex", "Module Index"),
+            ("py-modindex", "py-modindex", "Python Module Index"),
             ("search", "search", "Search Page"),
         ] {
             labels.insert(
@@ -420,6 +421,14 @@ mod tests {
             Some(&("genindex".to_string(), String::new(), "Index".to_string()))
         );
         assert!(domain.anonlabels.contains_key("search"));
+        assert_eq!(
+            domain.labels.get("py-modindex"),
+            Some(&(
+                "py-modindex".to_string(),
+                String::new(),
+                "Python Module Index".to_string()
+            ))
+        );
     }
 
     #[test]

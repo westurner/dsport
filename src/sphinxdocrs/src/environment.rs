@@ -4021,7 +4021,10 @@ impl BuildEnvironment {
 
         let glossary_scan_source = strip_opaque_literal_blocks(source);
         for term in scan::scan_glossary_terms(&glossary_scan_source) {
-            let labelid = format!("term-{}", crate::domains::normalize_id(&term));
+            let labelid = format!(
+                "term-{}",
+                crate::domains::normalize_id_preserving_case(&term)
+            );
             self.std_domain.note_term(term, docname, labelid);
         }
 

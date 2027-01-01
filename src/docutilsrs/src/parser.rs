@@ -4668,6 +4668,48 @@ mod rich_paragraph_tests {
     }
 
     #[test]
+    fn todo_admonitions_reserve_generated_ids_before_footnotes() {
+        let tree = parse_rst_for_sphinx(
+            "`Write the docs`__.\n\n.. __: https://example.test\n\nSource [#]_.\n\n.. todo:: First\n\n.. todo:: Second\n\n.. todo:: Third\n\n.. [#] Footnote.\n",
+            "index",
+            TitlePromotion::Preserve,
+            true,
+        );
+        fn collect_ids(
+            tree: &Doctree,
+            id: NodeId,
+            target_ids: &mut Vec<String>,
+            footnote_refids: &mut Vec<String>,
+            footnote_ids: &mut Vec<String>,
+        ) {
+            match &tree.node(id).kind {
+                NodeKind::Target { ids, anonymous: true, .. } if !ids.is_empty() => {
+                    target_ids.push(ids.clone());
+                }
+                NodeKind::FootnoteReference { refid, .. } => footnote_refids.push(refid.clone()),
+                NodeKind::Footnote { ids, .. } => footnote_ids.push(ids.clone()),
+                _ => {}
+            }
+            for child in &tree.node(id).children {
+                collect_ids(tree, *child, target_ids, footnote_refids, footnote_ids);
+            }
+        }
+
+        let (mut target_ids, mut footnote_refids, mut footnote_ids) =
+            (Vec::new(), Vec::new(), Vec::new());
+        collect_ids(
+            &tree,
+            tree.root(),
+            &mut target_ids,
+            &mut footnote_refids,
+            &mut footnote_ids,
+        );
+        assert_eq!(target_ids, ["id1", "id3", "id4", "id5"]);
+        assert_eq!(footnote_refids, ["id6"]);
+        assert_eq!(footnote_ids, ["id6"]);
+    }
+
+    #[test]
     fn rich_paragraph_emits_deep_inline_tree_without_recursion() {
         let mut children = vec![InlineBlock::Text("deep".to_string())];
         for _ in 0..10_000 {
@@ -5066,7 +5108,20 @@ fn emit_block(tree: &mut Doctree, parent: NodeId, ctx: &mut ParseCtx, block: Blo
                 classes,
                 children,
             } => {
+                let todo_admonition = ctx.sphinx_compat
+                    && classes.split_whitespace().any(|class| class == "todo");
                 let a = tree.append(parent, NodeKind::GenericAdmonition { title, classes });
+                if todo_admonition {
+                    tree.append(
+                        a,
+                        NodeKind::Target {
+                            ids: String::new(),
+                            names: String::new(),
+                            refuri: String::new(),
+                            anonymous: true,
+                        },
+                    );
+                }
                 for b in children.into_iter().rev() {
                     tasks.push((a, b));
                 }

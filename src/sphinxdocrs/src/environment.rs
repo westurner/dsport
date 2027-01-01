@@ -2405,6 +2405,7 @@ impl BuildEnvironment {
         }
 
         self.note_domain_data(docname, parse_source);
+        self.qualify_python_object_ids(&mut tree, docname);
         for mut snapshot in lean_snapshots.into_iter().chain(rust_snapshots) {
             if snapshot.language == SourceLanguage::Lean {
                 let (scanned_lean, _) = scan::scan_lean_domain_declarations(docname, parse_source);
@@ -2782,7 +2783,10 @@ impl BuildEnvironment {
                     format!("{module_name}.{target_name}")
                 };
                 class_context = Some((indent, class_name.clone()));
-                if trimmed.starts_with(".. class::") && !module_name.is_empty() {
+                if !module_name.is_empty()
+                    && (trimmed.starts_with(".. class::")
+                        || (trimmed.starts_with(".. py:class::") && !target_name.contains('.')))
+                {
                     let prefix = &line[..line.len() - trimmed.len()];
                     output.push(format!(
                         "{prefix}.. py:class:: {qualified_class_name}{signature}"
@@ -4152,6 +4156,45 @@ impl BuildEnvironment {
             self.pending_xrefs.remove(docname);
         } else {
             self.pending_xrefs.insert(docname.to_string(), xrefs);
+        }
+    }
+
+    fn qualify_python_object_ids(&self, tree: &mut Doctree, docname: &str) {
+        for node_id in 0..tree.nodes_len() {
+            let (objtype, id) = match &tree.node(node_id).kind {
+                NodeKind::ObjectDescription { classes, ids, .. }
+                    if classes.split_whitespace().any(|class| class == "py")
+                        && !ids.is_empty() =>
+                {
+                    (
+                        classes.split_whitespace().last().unwrap_or_default().to_string(),
+                        ids.clone(),
+                    )
+                }
+                _ => continue,
+            };
+            let target = id.strip_prefix('.').unwrap_or(&id);
+            let suffix = format!(".{target}");
+            let candidates = self
+                .py_domain
+                .objects
+                .iter()
+                .filter_map(|((kind, fullname), (target_docname, anchor, _))| {
+                    (kind == &objtype
+                        && target_docname == docname
+                        && (anchor == target
+                            || anchor.ends_with(&suffix)
+                            || fullname == target
+                            || fullname.ends_with(&suffix)))
+                    .then(|| anchor.clone())
+                })
+                .collect::<HashSet<_>>();
+            if candidates.len() == 1
+                && let Some(anchor) = candidates.into_iter().next()
+                && let NodeKind::ObjectDescription { ids, .. } = &mut tree.node_mut(node_id).kind
+            {
+                *ids = anchor;
+            }
         }
     }
 
@@ -13107,6 +13150,22 @@ mod tests {
     }
 
     #[test]
+    fn autoattribute_expansion_qualifies_python_classes_from_currentmodule() {
+        let env = make_env();
+        let expanded = env
+            .expand_autoattribute_docs(
+                ".. module:: pkg.api\n\n.. py:class:: Widget(Base)\n\n   .. automethod:: Widget.run\n",
+            )
+            .expect("the Python class should be qualified from currentmodule");
+
+        assert!(
+            expanded.contains(".. py:class:: pkg.api.Widget(Base)"),
+            "{expanded}"
+        );
+        assert!(expanded.contains(".. py:method:: run"), "{expanded}");
+    }
+
+    #[test]
     fn autoattribute_expansion_preserves_multiline_attribute_docs() {
         let env = make_env();
         let expanded = env
@@ -13253,6 +13312,28 @@ mod tests {
         );
         assert!(
             !html.contains("SphinxLoggerAdapter.SphinxLoggerAdapter.error"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn no_index_python_class_members_keep_canonical_anchors() {
+        let (_temp, mut env) = make_env_with_tempdir();
+        let source = include_str!("../../sphinx/doc/extdev/appapi.rst");
+        env.read_one_with_source("extdev/appapi", source).unwrap();
+        let mut tree = env.get_doctree("extdev/appapi").unwrap();
+        env.resolve_xref_nodes(&mut tree, "extdev/appapi");
+        let html = docutilsrs::html5_writer::html5(
+            &tree,
+            &docutilsrs::cli::Html5Options {
+                sphinx_compat: true,
+                ..Default::default()
+            },
+            &docutilsrs::cli::CommonOptions::default(),
+        );
+
+        assert!(
+            html.contains("id=\"sphinx.application.Sphinx.emit\""),
             "{html}"
         );
     }

@@ -979,9 +979,6 @@ pub fn scan_domain_objects(
                 following.is_empty() || following.starts_with(':')
             })
             .any(|following| matches!(following.trim(), ":no-index:" | ":noindex:"));
-        if has_no_index {
-            continue;
-        }
         let has_no_index_entry = lines
             .iter()
             .skip(line_index + 1)
@@ -1008,7 +1005,7 @@ pub fn scan_domain_objects(
                 class_stack.clear();
             } else if !args.is_empty() {
                 current_module = Some(args.to_string());
-                if ty == "module" {
+                if ty == "module" && !has_no_index {
                     out.push(ScannedObject {
                         objtype: "module".to_string(),
                         fullname: args.to_string(),
@@ -1022,6 +1019,16 @@ pub fn scan_domain_objects(
         if class_context_types.contains(&ty) {
             if !args.is_empty() {
                 class_stack.push((own_indent, args.to_string()));
+            }
+            continue;
+        }
+
+        if has_no_index {
+            if container_object_types.contains(&ty) {
+                let (local_name, _) = signature_of(ty, args);
+                if !local_name.is_empty() {
+                    class_stack.push((own_indent, local_name));
+                }
             }
             continue;
         }
@@ -1733,6 +1740,48 @@ Example::
                 .filter(|object| object.fullname == "sphinx.events.EventManager.connect")
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn scan_domain_objects_keeps_no_index_class_context_for_members() {
+        use super::super::py_domain::py_signature_of;
+
+        let src = "\
+.. py:module:: pkg
+
+.. py:class:: Widget
+   :no-index:
+
+   .. py:method:: run()
+";
+        let objects = scan_domain_objects(
+            src,
+            "py",
+            &["module", "currentmodule"],
+            &["currentclass"],
+            &["class", "exception"],
+            &[
+                "function",
+                "method",
+                "classmethod",
+                "staticmethod",
+                "attribute",
+                "data",
+            ],
+            py_signature_of,
+        );
+
+        assert!(
+            !objects
+                .iter()
+                .any(|object| object.objtype == "class" && object.fullname == "pkg.Widget")
+        );
+        assert!(
+            objects
+                .iter()
+                .any(|object| object.objtype == "method" && object.fullname == "pkg.Widget.run"),
+            "{objects:?}"
         );
     }
 

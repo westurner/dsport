@@ -2293,6 +2293,53 @@ class EventManager:
     }
 
     #[test]
+    fn document_class_auto_ignores_builtin_value_type_docstrings() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../sphinx/sphinx/domains/_index.py");
+        let rendered = document_class_auto(
+            &path,
+            "sphinx.domains._index",
+            "Index",
+            "sphinx.domains.Index",
+            &AutodocOptions {
+                members: MemberSelector::All,
+                ..AutodocOptions::default()
+            },
+            &[],
+        )
+        .unwrap();
+
+        assert!(
+            !rendered.contains(".. py:attribute:: shortname"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn document_class_auto_uses_source_comments_for_attribute_docs() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../sphinx/sphinx/util/docutils.py");
+        let rendered = document_class_auto(
+            &path,
+            "sphinx.util.docutils",
+            "SphinxRole",
+            "sphinx.util.docutils.SphinxRole",
+            &AutodocOptions {
+                members: MemberSelector::All,
+                ..AutodocOptions::default()
+            },
+            &[],
+        )
+        .unwrap();
+
+        assert!(rendered.contains(".. py:attribute:: content"), "{rendered}");
+        assert!(
+            rendered.contains("directive content for customisation"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
     fn private_toplevel_names_skipped() {
         let src = "\
 def _hidden():

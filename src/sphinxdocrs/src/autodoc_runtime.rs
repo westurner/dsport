@@ -306,10 +306,14 @@ pub fn introspect_module(
                 let Some(kind) = kind else { continue };
 
                 let signature = signature_of(&inspect, &obj);
-                let member_doc = inspect
-                    .call_method1("getdoc", (&obj,))?
-                    .extract::<Option<String>>()
-                    .unwrap_or(None);
+                let member_doc = if kind == MemberKind::Attribute {
+                    None
+                } else {
+                    inspect
+                        .call_method1("getdoc", (&obj,))?
+                        .extract::<Option<String>>()
+                        .unwrap_or(None)
+                };
 
                 members.push(MemberInfo {
                     name,
@@ -525,6 +529,7 @@ pub fn introspect_class(
             for key in class.getattr("__dict__")?.call_method0("keys")?.try_iter()? {
                 own_member_names.insert(key?.extract::<String>()?);
             }
+            let mut observed_member_names = HashSet::new();
             let mut members = Vec::new();
             let member_pairs = inspect.call_method1("getmembers", (&class,))?;
             for pair in member_pairs.try_iter()? {
@@ -551,11 +556,16 @@ pub fn introspect_class(
                 } else {
                     None
                 };
-                let member_doc = inspect
-                    .call_method1("getdoc", (&obj,))?
-                    .extract::<Option<String>>()
-                    .unwrap_or(None);
+                let member_doc = if kind == MemberKind::Attribute {
+                    source_attribute_doc(py, &class, &name)?
+                } else {
+                    inspect
+                        .call_method1("getdoc", (&obj,))?
+                        .extract::<Option<String>>()
+                        .unwrap_or(None)
+                };
 
+                observed_member_names.insert(name.clone());
                 members.push(MemberInfo {
                     inherited: !own_member_names.contains(&name),
                     name,
@@ -563,6 +573,25 @@ pub fn introspect_class(
                     signature,
                     docstring: member_doc,
                 });
+            }
+
+            if own_member_names.contains("__annotations__") {
+                for key in class
+                    .getattr("__annotations__")?
+                    .call_method0("keys")?
+                    .try_iter()?
+                {
+                    let name: String = key?.extract()?;
+                    if observed_member_names.insert(name.clone()) {
+                        members.push(MemberInfo {
+                            name: name.clone(),
+                            kind: MemberKind::Attribute,
+                            inherited: false,
+                            signature: None,
+                            docstring: source_attribute_doc(py, &class, &name)?,
+                        });
+                    }
+                }
             }
 
             Ok(ClassIntrospection {
@@ -590,28 +619,35 @@ pub fn attribute_doc(
             install_mock_imports_unlocked(py, mock_imports)?;
             let module = py.import(module_name)?;
             let class = module.getattr(class_name)?;
-            let analyzer_type = py.import("sphinx.pycode")?.getattr("ModuleAnalyzer")?;
-
-            for base in class.getattr("__mro__")?.try_iter()? {
-                let base = base?;
-                let base_module: String = base.getattr("__module__")?.extract()?;
-                let base_name: String = base.getattr("__name__")?.extract()?;
-                let Ok(analyzer) = analyzer_type.call_method1("for_module", (&base_module,)) else {
-                    continue;
-                };
-                let docs = analyzer.call_method0("find_attr_docs")?;
-                let lines = docs.call_method1("get", ((base_name, attribute_name),))?;
-                if !lines.is_none() {
-                    let text = lines.extract::<Vec<String>>()?.join("\n");
-                    let text = text.trim();
-                    if !text.is_empty() {
-                        return Ok(Some(text.to_string()));
-                    }
-                }
-            }
-            Ok(None)
+            source_attribute_doc(py, &class, attribute_name)
         })
     })
+}
+
+fn source_attribute_doc(
+    py: Python<'_>,
+    class: &Bound<'_, PyAny>,
+    attribute_name: &str,
+) -> PyResult<Option<String>> {
+    let analyzer_type = py.import("sphinx.pycode")?.getattr("ModuleAnalyzer")?;
+    for base in class.getattr("__mro__")?.try_iter()? {
+        let base = base?;
+        let base_module: String = base.getattr("__module__")?.extract()?;
+        let base_name: String = base.getattr("__name__")?.extract()?;
+        let Ok(analyzer) = analyzer_type.call_method1("for_module", (&base_module,)) else {
+            continue;
+        };
+        let docs = analyzer.call_method0("find_attr_docs")?;
+        let lines = docs.call_method1("get", ((base_name, attribute_name),))?;
+        if !lines.is_none() {
+            let text = lines.extract::<Vec<String>>()?.join("\n");
+            let text = text.trim();
+            if !text.is_empty() {
+                return Ok(Some(text.to_string()));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Return a deterministic literal value for simple class attributes.

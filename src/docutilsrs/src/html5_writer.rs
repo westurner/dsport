@@ -23,6 +23,7 @@ struct ContentsLinkContext<'a> {
     contents_node: NodeId,
     ids: &'a mut TocLinkIds,
     allocate_ids: bool,
+    backlinks: bool,
 }
 
 impl TocLinkIds {
@@ -63,9 +64,15 @@ impl TocLinkIds {
         contents_node: NodeId,
         target: &str,
         allocate: bool,
+        backlinks: bool,
     ) -> Option<String> {
         let key = (contents_node, target.to_owned());
         if let Some(id) = self.links.get(&key) {
+            if backlinks {
+                self.backrefs
+                    .entry(target.to_owned())
+                    .or_insert_with(|| id.clone());
+            }
             return Some(id.clone());
         }
         if !allocate {
@@ -74,9 +81,11 @@ impl TocLinkIds {
         let id = format!("id{}", self.next_id);
         self.next_id = self.next_id.saturating_add(1);
         self.links.insert(key, id.clone());
-        self.backrefs
-            .entry(target.to_owned())
-            .or_insert_with(|| id.clone());
+        if backlinks {
+            self.backrefs
+                .entry(target.to_owned())
+                .or_insert_with(|| id.clone());
+        }
         Some(id)
     }
 }
@@ -393,7 +402,12 @@ fn render_contents_list(
         let target = ids.split_whitespace().next().unwrap_or(ids);
         if let Some(link_id) = links
             .ids
-            .link_id(links.contents_node, target, links.allocate_ids)
+            .link_id(
+                links.contents_node,
+                target,
+                links.allocate_ids,
+                links.backlinks,
+            )
         {
             let _ = write!(
                 out,
@@ -437,11 +451,14 @@ fn render_contents(
     let mut output_classes = Vec::new();
     let mut depth = 0;
     let mut target_id = "contents".to_string();
+    let mut backlinks = true;
     for class in classes.split_whitespace() {
         if let Some(value) = class.strip_prefix("sphinxdocrs-contents-depth-") {
             depth = value.parse().unwrap_or(0);
         } else if let Some(value) = class.strip_prefix("sphinxdocrs-contents-id-") {
             target_id = value.to_string();
+        } else if class == "sphinxdocrs-contents-backlinks-none" {
+            backlinks = false;
         } else {
             output_classes.push(class);
         }
@@ -482,6 +499,7 @@ fn render_contents(
         contents_node: id,
         ids: toc_link_ids,
         allocate_ids,
+        backlinks,
     };
     if !render_contents_list(
         tree,
@@ -2022,6 +2040,26 @@ mod tests {
         assert!(rendered.contains(
             "<a class=\"toc-backref\" href=\"#id1\" role=\"doc-backlink\">Section</a>"
         ));
+    }
+
+    #[test]
+    fn local_contents_respects_disabled_backlinks() {
+        let tree = crate::parse_rst_for_sphinx(
+            "Guide\n=====\n\n.. contents::\n   :local:\n   :backlinks: none\n\nSection\n-------\n\nBody.\n",
+            "index",
+            crate::parser::TitlePromotion::Preserve,
+            true,
+        );
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(rendered.contains(
+            "<a class=\"reference internal\" href=\"#section\" id=\"id1\">Section</a>"
+        ));
+        assert!(!rendered.contains("class=\"toc-backref\""), "{rendered}");
     }
 
     #[test]

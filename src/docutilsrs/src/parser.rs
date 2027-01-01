@@ -2738,6 +2738,12 @@ fn parse_directive(
                         .flatten()
                 })
                 .unwrap_or(0);
+            let backlinks_none = content
+                .iter()
+                .filter_map(|line| field_marker(line.trim()))
+                .any(|(key, value)| {
+                    key == "backlinks" && value.trim().eq_ignore_ascii_case("none")
+                });
             let custom_classes = content
                 .iter()
                 .filter_map(|line| field_marker(line.trim()))
@@ -2761,6 +2767,9 @@ fn parse_directive(
             classes.extend(custom_classes.split_whitespace().map(str::to_string));
             classes.push(format!("sphinxdocrs-contents-depth-{depth}"));
             classes.push(format!("sphinxdocrs-contents-id-{title_id}"));
+            if backlinks_none {
+                classes.push("sphinxdocrs-contents-backlinks-none".to_string());
+            }
             *i_ref = content_index;
             Block::Container {
                 classes: classes.join(" "),

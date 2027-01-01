@@ -40,3 +40,6 @@
 [submodule "src/runtimed"]
 	path = src/runtimed
 	url = https://github.com/westurner/runtimed
+[submodule "src/hdt"]
+	path = src/hdt
+	url = https://github.com/westurner/hdt

@@ -1019,6 +1019,16 @@ pub(crate) fn local_toc_from_doctree(
                                         )
                                     }
                                     _ => None,
+                                })
+                                .or_else(|| {
+                                    if !matches!(
+                                        object_type,
+                                        "method" | "classmethod" | "staticmethod" | "property"
+                                    ) {
+                                        return None;
+                                    }
+                                    let (owner, _) = name.rsplit_once('.')?;
+                                    Some(owner.rsplit('.').next().unwrap_or(owner).to_string())
                                 });
                         let member = if sig_text.contains('(') {
                             format!("{short_name}()")
@@ -3007,6 +3017,25 @@ mod tests {
         assert_eq!(
             entries[0].children[0].children[0].docname,
             "extdev/eventapi#add"
+        );
+    }
+
+    #[test]
+    fn local_toc_qualifies_fully_qualified_python_methods_without_parent_class() {
+        let doctree = docutilsrs::parse_rst_with_options(
+            "Web Support API\n===============\n\n.. py:module:: sphinxcontrib.websupport\n\n.. py:method:: WebSupport.build()\n",
+            "usage/advanced/websupport/api",
+            docutilsrs::TitlePromotion::Preserve,
+        );
+        let entries = local_toc_from_doctree(
+            Some(&doctree),
+            "usage/advanced/websupport/api",
+        );
+
+        assert_eq!(
+            entries[0].children[0].title,
+            "WebSupport.build()",
+            "{entries:?}"
         );
     }
 

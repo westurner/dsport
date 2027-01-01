@@ -351,6 +351,12 @@ pub fn default_settings() -> HashMap<String, String> {
 
 /// # BuildEnvironment
 
+#[derive(Debug, Clone)]
+struct ExternalInventory {
+    name: String,
+    inventory: crate::intersphinx::Inventory,
+}
+
 /// Global build environment — the central accumulator for a Sphinx build.
 ///
 /// Mirrors `sphinx.environment.BuildEnvironment`.
@@ -504,7 +510,7 @@ pub struct BuildEnvironment {
     /// Parsed external **Intersphinx** inventories loaded on first lookup.
     /// - https://www.sphinx-doc.org/en/master/usage/extensions/intersphinx.html
     /// - https://docs.readthedocs.com/platform/stable/guides/intersphinx.html
-    external_inventories: std::sync::OnceLock<Vec<crate::intersphinx::Inventory>>,
+    external_inventories: std::sync::OnceLock<Vec<ExternalInventory>>,
 
     /// # Source snapshots
     /// Source-analysis snapshots retained for incremental invalidation and
@@ -4285,22 +4291,21 @@ impl BuildEnvironment {
             mappings
                 .iter()
                 .find(|(name, _, _)| name == project)
-                .map(|(_, base_url, _)| (target, base_url.as_str()))
+                .map(|(name, _, _)| (target, name.as_str()))
         });
-        let (target, project_base_url) = project_target
-            .map(|(label, base_url)| (label, Some(base_url)))
+        let (target, project_name) = project_target
+            .map(|(label, name)| (label, Some(name)))
             .unwrap_or((target, None));
         let inventories = self.external_inventories.get_or_init(|| {
-            let base_urls = mappings
-                .iter()
-                .map(|(name, base_url, _)| (name.clone(), base_url.clone()))
-                .collect::<HashMap<_, _>>();
             crate::intersphinx::fetch_inventories(&self.config, &self.doctreedir)
                 .into_iter()
                 .filter_map(|cached| {
-                    let base_url = base_urls.get(&cached.name)?;
-                    match crate::intersphinx::Inventory::load_file(&cached.path, base_url) {
-                        Ok(inventory) => Some(inventory),
+                    match crate::intersphinx::Inventory::load_file(&cached.path, &cached.base_url)
+                    {
+                        Ok(inventory) => Some(ExternalInventory {
+                            name: cached.name,
+                            inventory,
+                        }),
                         Err(error) => {
                             eprintln!(
                                 "Warning: intersphinx: cannot parse cached inventory {}: {error}",
@@ -4319,12 +4324,15 @@ impl BuildEnvironment {
                 "cpp" => Some("cpp:"),
                 _ => None,
             };
-            return inventories.iter().find_map(|inventory| {
-                inventory.iter().find_map(|(item_type, name, item)| {
+            return inventories
+                .iter()
+                .filter(|inventory| project_name.is_none_or(|name| inventory.name == name))
+                .find_map(|inventory| {
+                    inventory.inventory.iter().find_map(|(item_type, name, item)| {
                     (name == target && prefix.is_none_or(|prefix| item_type.starts_with(prefix)))
                         .then_some(item)
-                })
-            });
+                    })
+                });
         }
         let item_types = match domain {
             "std" if reftype == "ref" => vec!["std:label"],
@@ -4367,9 +4375,14 @@ impl BuildEnvironment {
                     "struct" => "c:struct",
                     "union" => "c:union",
                     _ => {
-                        return inventories.iter().find_map(|inventory| {
-                            inventory.get(&format!("{domain}:{reftype}"), target)
-                        });
+                        return inventories
+                            .iter()
+                            .filter(|inventory| {
+                                project_name.is_none_or(|name| inventory.name == name)
+                            })
+                            .find_map(|inventory| {
+                                inventory.inventory.get(&format!("{domain}:{reftype}"), target)
+                            });
                     }
                 }],
             },
@@ -4418,35 +4431,41 @@ impl BuildEnvironment {
                 ],
                 "member" | "var" => vec!["cpp:member", "cpp:functionParam", "cpp:templateParam"],
                 _ => {
-                    return inventories.iter().find_map(|inventory| {
-                        inventory.get(&format!("{domain}:{reftype}"), target)
-                    });
+                    return inventories
+                        .iter()
+                        .filter(|inventory| {
+                            project_name.is_none_or(|name| inventory.name == name)
+                        })
+                        .find_map(|inventory| {
+                            inventory.inventory.get(&format!("{domain}:{reftype}"), target)
+                        });
                 }
             },
             _ => {
                 return inventories
                     .iter()
-                    .find_map(|inventory| inventory.get(&format!("{domain}:{reftype}"), target));
+                    .filter(|inventory| project_name.is_none_or(|name| inventory.name == name))
+                    .find_map(|inventory| {
+                        inventory.inventory.get(&format!("{domain}:{reftype}"), target)
+                    });
             }
         };
         let short_name = target.rsplit('.').next().unwrap_or(target);
-        for inventory in inventories {
+        for cached in inventories
+            .iter()
+            .filter(|inventory| project_name.is_none_or(|name| inventory.name == name))
+        {
+            let inventory = &cached.inventory;
             for item_type in &item_types {
                 if let Some(item) = inventory.get(item_type, target) {
-                    if project_base_url.is_none_or(|base_url| item.uri.starts_with(base_url)) {
-                        return Some(item);
-                    }
+                    return Some(item);
                 }
                 if item_type == &"std:label" {
                     let mut matches = inventory
                         .objects_of_type(item_type)
                         .into_iter()
                         .flat_map(|objects| objects.iter())
-                        .filter(|(name, item)| {
-                            name.eq_ignore_ascii_case(target)
-                                && project_base_url
-                                    .is_none_or(|base_url| item.uri.starts_with(base_url))
-                        });
+                        .filter(|(name, _)| name.eq_ignore_ascii_case(target));
                     if let Some((_, item)) = matches.next() {
                         return Some(item);
                     }

@@ -31,13 +31,99 @@ use std::path::{Path, PathBuf};
 use crate::config::SphinxConfig;
 use crate::http_client;
 
-/// Inventory cache entry: project name and the on-disk path.
+/// Inventory cache entry: project name, file path, and resolved base URL.
 #[derive(Debug, Clone)]
 pub struct InvCache {
     /// Project name (key from `intersphinx_mapping`).
     pub name: String,
     /// Absolute path to the cached `objects.inv` file.
     pub path: PathBuf,
+    /// Base URL used to resolve relative locations in the inventory.
+    pub base_url: String,
+}
+
+fn base_url_metadata_path(cache_file: &Path) -> PathBuf {
+    let mut path = cache_file.as_os_str().to_os_string();
+    path.push(".base-url");
+    PathBuf::from(path)
+}
+
+fn read_cached_base_url(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(value) if http_client::is_http_url(value.trim()) => Ok(Some(value.trim().to_owned())),
+        Ok(_) => {
+            Err(format!(
+                "invalid cached inventory base URL in {}",
+                path.display()
+            ))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!(
+            "cannot read cached inventory base URL {}: {error}",
+            path.display()
+        )),
+    }
+}
+
+fn inventory_url(base_url: &str, explicit_inventory_url: Option<&str>) -> String {
+    explicit_inventory_url.map_or_else(
+        || format!("{}/objects.inv", base_url.trim_end_matches('/')),
+        str::to_owned,
+    )
+}
+
+fn discover_cached_base_url(url: &str, configured_base_url: &str) -> String {
+    let response = http_client::request(url, http_client::Method::Head, 10)
+        .ok()
+        .filter(|response| response.status < 400)
+        .or_else(|| {
+            http_client::request_with_limit(
+                url,
+                http_client::Method::Get,
+                10,
+                52_428_800,
+            )
+            .ok()
+            .filter(|response| response.status < 400)
+        });
+    match response {
+        Some(response) => resolved_inventory_base_url(&response.final_url, configured_base_url, false),
+        None => {
+            eprintln!(
+                "Warning: intersphinx: cannot resolve redirected inventory URL {url:?}; using configured base URL {configured_base_url:?}"
+            );
+            configured_base_url.to_owned()
+        }
+    }
+}
+
+fn write_cached_base_url(path: &Path, base_url: &str, name: &str) {
+    if let Err(error) = std::fs::write(path, base_url) {
+        eprintln!(
+            "Warning: intersphinx: cannot cache inventory base URL for {name:?}: {error}"
+        );
+    }
+}
+
+fn resolved_inventory_base_url(
+    final_url: &str,
+    configured_base_url: &str,
+    explicit_inventory_url: bool,
+) -> String {
+    if explicit_inventory_url {
+        return configured_base_url.to_owned();
+    }
+    let final_url = final_url
+        .split('?')
+        .next()
+        .unwrap_or(final_url)
+        .split('#')
+        .next()
+        .unwrap_or(final_url);
+    final_url
+        .rfind('/')
+        .map(|slash| format!("{}/", &final_url[..slash]))
+        .unwrap_or_else(|| configured_base_url.to_owned())
 }
 
 /// Fetch all `intersphinx_mapping` inventories and cache them under
@@ -46,7 +132,9 @@ pub struct InvCache {
 /// Mirrors the cache-population step in
 /// `sphinx.ext.intersphinx._load.load_mappings`.
 ///
-/// - Skips entries whose cache file already exists (no re-download).
+/// - Reuses existing cache files and their recorded base URLs.
+/// - Probes legacy cache entries without base URL metadata to account for
+///   redirects before reusing them.
 /// - Emits a `Warning:` message to stderr and continues when a download fails.
 /// - Returns only the successfully cached entries.
 ///
@@ -91,30 +179,14 @@ pub fn fetch_inventories(config: &SphinxConfig, doctreedir: &Path) -> Vec<InvCac
         };
 
         let cache_file = cache_dir.join(format!("{safe_name}_objects.inv"));
+        let base_url_file = base_url_metadata_path(&cache_file);
+        let url = inventory_url(base_url, inv_url.as_deref());
 
         // Defense in depth: confirm the resolved path is still inside cache_dir.
         if !cache_file.starts_with(&cache_dir) {
             eprintln!("Warning: intersphinx: refusing to write outside cache dir for {name:?}");
             continue;
         }
-
-        // Already cached — reuse without a network request.
-        if cache_file.exists() {
-            results.push(InvCache {
-                name: name.clone(),
-                path: cache_file,
-            });
-            continue;
-        }
-
-        // Resolve the inventory URL: explicit `inv_url` or `<base>/objects.inv`.
-        let url = match inv_url {
-            Some(u) => u.clone(),
-            None => {
-                let base = base_url.trim_end_matches('/');
-                format!("{base}/objects.inv")
-            }
-        };
 
         // ── Security: only allow http(s) inventory URLs ──────────────────────
         // Prevents the HTTP backend from being coerced into reading local
@@ -124,6 +196,34 @@ pub fn fetch_inventories(config: &SphinxConfig, doctreedir: &Path) -> Vec<InvCac
             eprintln!(
                 "Warning: intersphinx: refusing non-http(s) inventory URL {url:?} for {name:?}"
             );
+            continue;
+        }
+
+        // Already cached — reuse without a network request.
+        if cache_file.exists() {
+            let cached_base_url = read_cached_base_url(&base_url_file);
+            let needs_metadata = !matches!(&cached_base_url, Ok(Some(_)));
+            let resolved_base_url = match cached_base_url {
+                Ok(Some(base_url)) => base_url,
+                Ok(None) if inv_url.is_none() => discover_cached_base_url(&url, base_url),
+                Err(error) => {
+                    eprintln!("Warning: intersphinx: {error}");
+                    if inv_url.is_none() {
+                        discover_cached_base_url(&url, base_url)
+                    } else {
+                        base_url.clone()
+                    }
+                }
+                Ok(None) => base_url.clone(),
+            };
+            if needs_metadata {
+                write_cached_base_url(&base_url_file, &resolved_base_url, name);
+            }
+            results.push(InvCache {
+                name: name.clone(),
+                path: cache_file,
+                base_url: resolved_base_url,
+            });
             continue;
         }
 
@@ -140,16 +240,23 @@ pub fn fetch_inventories(config: &SphinxConfig, doctreedir: &Path) -> Vec<InvCac
         // `SPHINXDOCRS_HTTP_CLIENT=reqwest`): restricted schemes, bounded
         // redirects, a 30s time limit, and a 50 MiB size cap (anti disk-fill).
         match http_client::download_to_file(&url, &tmp_file, 30, 52_428_800) {
-            Ok(()) => {
+            Ok(final_url) => {
                 // Atomically move the completed download into place.
                 if let Err(e) = std::fs::rename(&tmp_file, &cache_file) {
                     eprintln!("Warning: intersphinx: cannot finalize cache file for {name:?}: {e}");
                     let _ = std::fs::remove_file(&tmp_file);
                     continue;
                 }
+                let resolved_base_url = resolved_inventory_base_url(
+                    &final_url,
+                    base_url,
+                    inv_url.is_some(),
+                );
+                write_cached_base_url(&base_url_file, &resolved_base_url, name);
                 results.push(InvCache {
                     name: name.clone(),
                     path: cache_file,
+                    base_url: resolved_base_url,
                 });
             }
             Err(e) => {
@@ -556,6 +663,8 @@ mod tests {
     use crate::config::{ConfigVal, SphinxConfig};
     use std::collections::HashMap;
     use tempfile::TempDir;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test]
     fn inventory_writer_only_abbreviates_direct_fragment_anchors() {
@@ -645,10 +754,11 @@ mod tests {
 
     #[test]
     fn reuses_existing_cache_file() {
+        let configured_base = "http://127.0.0.1:0/";
         let cfg = config_with_intersphinx(vec![(
             "mypkg".into(),
             ConfigVal::List(vec![
-                ConfigVal::Str("http://127.0.0.1:0/".into()),
+                ConfigVal::Str(configured_base.into()),
                 ConfigVal::Null,
             ]),
         )]);
@@ -657,11 +767,105 @@ mod tests {
         std::fs::create_dir_all(&cache_dir).unwrap();
         let cache_file = cache_dir.join("mypkg_objects.inv");
         std::fs::write(&cache_file, b"cached content").unwrap();
+        std::fs::write(base_url_metadata_path(&cache_file), configured_base).unwrap();
 
         let result = fetch_inventories(&cfg, tmp.path());
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].name, "mypkg");
         assert_eq!(result[0].path, cache_file);
+        assert_eq!(result[0].base_url, configured_base);
+    }
+
+    #[tokio::test]
+    async fn uses_redirected_inventory_url_as_relative_link_base() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/old/objects.inv"))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("Location", "/canonical/objects.inv"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/canonical/objects.inv"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("inventory"))
+            .mount(&server)
+            .await;
+
+        let _guard = crate::http_client::HTTP_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let configured_base = format!("{}/old/", server.uri());
+        let make_config = |base_url| {
+            config_with_intersphinx(vec![(
+                "readthedocs".into(),
+                ConfigVal::List(vec![ConfigVal::Str(base_url), ConfigVal::Null]),
+            )])
+        };
+        let tmp = TempDir::new().unwrap();
+        let doctreedir = tmp.path().to_path_buf();
+        let config = make_config(configured_base.clone());
+        let first = std::thread::spawn(move || fetch_inventories(&config, &doctreedir))
+            .join()
+            .unwrap();
+        let expected_base = format!("{}/canonical/", server.uri());
+
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].base_url, expected_base);
+
+        let doctreedir = tmp.path().to_path_buf();
+        let config = make_config(configured_base);
+        let cached = std::thread::spawn(move || fetch_inventories(&config, &doctreedir))
+            .join()
+            .unwrap();
+        assert_eq!(cached[0].base_url, expected_base);
+    }
+
+    #[tokio::test]
+    async fn legacy_cache_discovers_redirected_inventory_base_url() {
+        let server = MockServer::start().await;
+        Mock::given(method("HEAD"))
+            .and(path("/old/objects.inv"))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("Location", "/canonical/objects.inv"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("HEAD"))
+            .and(path("/canonical/objects.inv"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let _guard = crate::http_client::HTTP_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let configured_base = format!("{}/old/", server.uri());
+        let cfg = config_with_intersphinx(vec![(
+            "readthedocs".into(),
+            ConfigVal::List(vec![
+                ConfigVal::Str(configured_base),
+                ConfigVal::Null,
+            ]),
+        )]);
+        let tmp = TempDir::new().unwrap();
+        let cache_dir = tmp.path().join("__intersphinx_cache__");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        let cache_file = cache_dir.join("readthedocs_objects.inv");
+        std::fs::write(&cache_file, b"cached inventory").unwrap();
+
+        let doctreedir = tmp.path().to_path_buf();
+        let inventories = std::thread::spawn(move || fetch_inventories(&cfg, &doctreedir))
+            .join()
+            .unwrap();
+        let expected_base = format!("{}/canonical/", server.uri());
+
+        assert_eq!(inventories.len(), 1);
+        assert_eq!(inventories[0].base_url, expected_base);
+        assert_eq!(
+            std::fs::read_to_string(base_url_metadata_path(&cache_file)).unwrap(),
+            expected_base
+        );
     }
 
     #[test]

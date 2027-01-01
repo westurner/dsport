@@ -128,7 +128,7 @@ pub fn request_with_limit(
     }
 }
 
-/// Download `uri` to `dest`, following redirects, via the active backend.
+/// Download `uri` to `dest`, following redirects, and return the final URL.
 ///
 /// Used by [`crate::intersphinx`] to fetch `objects.inv` payloads. Returns an
 /// error (and does not create `dest`) on any failure, including an HTTP
@@ -138,7 +138,7 @@ pub fn download_to_file(
     dest: &Path,
     timeout_secs: u32,
     max_bytes: u64,
-) -> Result<(), RequestError> {
+) -> Result<String, RequestError> {
     if !is_http_url(uri) {
         return Err(RequestError(format!("unsupported scheme in {uri:?}")));
     }
@@ -176,7 +176,7 @@ fn reqwest_download_dispatch(
     dest: &Path,
     timeout_secs: u32,
     max_bytes: u64,
-) -> Result<(), RequestError> {
+) -> Result<String, RequestError> {
     reqwest_download(uri, dest, timeout_secs, max_bytes)
 }
 
@@ -186,7 +186,7 @@ fn reqwest_download_dispatch(
     dest: &Path,
     timeout_secs: u32,
     max_bytes: u64,
-) -> Result<(), RequestError> {
+) -> Result<String, RequestError> {
     let _ = (uri, dest, timeout_secs, max_bytes);
     unreachable!("Backend::Reqwest selected without the http-reqwest feature")
 }
@@ -317,7 +317,7 @@ fn curl_download(
     dest: &Path,
     timeout_secs: u32,
     max_bytes: u64,
-) -> Result<(), RequestError> {
+) -> Result<String, RequestError> {
     curl_download_with_program("curl", uri, dest, timeout_secs, max_bytes)
 }
 
@@ -327,11 +327,11 @@ fn curl_download_with_program(
     dest: &Path,
     timeout_secs: u32,
     max_bytes: u64,
-) -> Result<(), RequestError> {
+) -> Result<String, RequestError> {
     let dest_str = dest
         .to_str()
         .ok_or_else(|| RequestError("destination path is not valid UTF-8".into()))?;
-    let status = Command::new(program)
+    let output = Command::new(program)
         .args([
             "--silent",
             "--fail",
@@ -346,17 +346,27 @@ fn curl_download_with_program(
             &timeout_secs.to_string(),
             "--max-filesize",
             &max_bytes.to_string(),
+            "-w",
+            &format!("\n{URL_MARKER}%{{url_effective}}\n"),
             "-o",
             dest_str,
             "--",
             uri,
         ])
-        .status();
-    match status {
-        Ok(s) if s.success() => Ok(()),
-        Ok(s) => Err(RequestError(format!(
-            "curl exited {}",
-            s.code().unwrap_or(-1)
+        .output();
+    match output {
+        Ok(output) if output.status.success() => {
+            let final_url = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .find_map(|line| line.strip_prefix(URL_MARKER))
+                .map(str::to_owned)
+                .unwrap_or_else(|| uri.to_owned());
+            Ok(final_url)
+        }
+        Ok(output) => Err(RequestError(format!(
+            "curl exited {}: {}",
+            output.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&output.stderr).trim()
         ))),
         Err(e) => Err(RequestError(format!("failed to run curl: {e}"))),
     }
@@ -417,15 +427,16 @@ fn reqwest_download(
     dest: &Path,
     timeout_secs: u32,
     max_bytes: u64,
-) -> Result<(), RequestError> {
+) -> Result<String, RequestError> {
     let resp = reqwest_request(uri, Method::Get, timeout_secs, max_bytes)?;
     if resp.status >= 400 {
         return Err(RequestError(format!("HTTP status {}", resp.status)));
     }
+    let final_url = resp.final_url;
     let body = resp.body.unwrap_or_default();
     std::fs::write(dest, &body)
         .map_err(|e| RequestError(format!("failed to write {}: {e}", dest.display())))?;
-    Ok(())
+    Ok(final_url)
 }
 
 #[cfg(test)]

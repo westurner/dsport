@@ -9,13 +9,96 @@
 
 use crate::doctree::{Doctree, Node, NodeId, NodeKind, SignatureReference};
 use crate::signature::{SignatureDisplay, SignatureReplacement, domain_signature_text};
+use std::collections::HashMap;
 use std::fmt::Write as _;
+
+#[derive(Default)]
+struct TocLinkIds {
+    next_id: u32,
+    links: HashMap<(NodeId, String), String>,
+    backrefs: HashMap<String, String>,
+}
+
+struct ContentsLinkContext<'a> {
+    contents_node: NodeId,
+    ids: &'a mut TocLinkIds,
+    allocate_ids: bool,
+}
+
+impl TocLinkIds {
+    fn for_tree(tree: &Doctree) -> Self {
+        let mut last_id = 0;
+        for id in 0..tree.nodes_len() {
+            let generated_id = match &tree.node(id).kind {
+                NodeKind::Document { ids, .. }
+                | NodeKind::Section { ids, .. }
+                | NodeKind::Target { ids, .. }
+                | NodeKind::ObjectDescription { ids, .. }
+                | NodeKind::Problematic { ids, .. }
+                | NodeKind::Footnote { ids, .. }
+                | NodeKind::FootnoteReference { ids, .. }
+                | NodeKind::Citation { ids, .. }
+                | NodeKind::CitationReference { ids, .. }
+                | NodeKind::Figure { ids, .. }
+                | NodeKind::SystemMessage { ids, .. } => Some(ids.as_str()),
+                NodeKind::LiteralBlock { ids: Some(ids), .. } => Some(ids.as_str()),
+                _ => None,
+            };
+            if let Some(number) = generated_id
+                .and_then(|value| value.strip_prefix("id"))
+                .and_then(|value| value.parse::<u32>().ok())
+            {
+                last_id = last_id.max(number);
+            }
+        }
+        Self {
+            next_id: last_id.saturating_add(1).max(1),
+            links: HashMap::new(),
+            backrefs: HashMap::new(),
+        }
+    }
+
+    fn link_id(
+        &mut self,
+        contents_node: NodeId,
+        target: &str,
+        allocate: bool,
+    ) -> Option<String> {
+        let key = (contents_node, target.to_owned());
+        if let Some(id) = self.links.get(&key) {
+            return Some(id.clone());
+        }
+        if !allocate {
+            return None;
+        }
+        let id = format!("id{}", self.next_id);
+        self.next_id = self.next_id.saturating_add(1);
+        self.links.insert(key, id.clone());
+        self.backrefs
+            .entry(target.to_owned())
+            .or_insert_with(|| id.clone());
+        Some(id)
+    }
+}
+
+fn collect_toc_link_ids(tree: &Doctree) -> TocLinkIds {
+    let mut ids = TocLinkIds::for_tree(tree);
+    for id in 0..tree.nodes_len() {
+        if let NodeKind::Container { classes } = &tree.node(id).kind
+            && classes.split_whitespace().any(|class| class == "contents")
+        {
+            let _ = render_contents(tree, id, classes, &mut ids, true);
+        }
+    }
+    ids
+}
 
 pub fn html5(
     tree: &Doctree,
     options: &crate::cli::Html5Options,
     common: &crate::cli::CommonOptions,
 ) -> String {
+    let mut toc_link_ids = collect_toc_link_ids(tree);
     let mut out = String::new();
     let root = tree.root();
     let mut tasks: Vec<Task> = Vec::new();
@@ -25,7 +108,7 @@ pub fn html5(
     while let Some(task) = tasks.pop() {
         match task {
             Task::Append(s) => out.push_str(&s),
-            Task::Enter(id) => emit_enter(tree, id, &mut out, options, &mut tasks),
+            Task::Enter(id) => emit_enter(tree, id, &mut out, options, &mut toc_link_ids, &mut tasks),
         }
     }
 
@@ -290,6 +373,7 @@ fn render_contents_list(
     level: usize,
     depth: usize,
     out: &mut String,
+    links: &mut ContentsLinkContext<'_>,
 ) -> bool {
     let sections = tree
         .node(parent)
@@ -307,15 +391,35 @@ fn render_contents_list(
     out.push_str("<ul class=\"simple\">\n");
     for (id, ids, title) in sections {
         let target = ids.split_whitespace().next().unwrap_or(ids);
-        let _ = write!(
-            out,
-            "<li><p><a class=\"reference internal\" href=\"#{}\">{}</a></p>",
-            escape(target),
-            escape(&title)
-        );
+        if let Some(link_id) = links
+            .ids
+            .link_id(links.contents_node, target, links.allocate_ids)
+        {
+            let _ = write!(
+                out,
+                "<li><p><a class=\"reference internal\" href=\"#{}\" id=\"{}\">{}</a></p>",
+                escape(target),
+                escape(&link_id),
+                escape(&title)
+            );
+        } else {
+            let _ = write!(
+                out,
+                "<li><p><a class=\"reference internal\" href=\"#{}\">{}</a></p>",
+                escape(target),
+                escape(&title)
+            );
+        }
         if depth == 0 || level < depth {
             let _ = writeln!(out);
-            render_contents_list(tree, id, level + 1, depth, out);
+            render_contents_list(
+                tree,
+                id,
+                level + 1,
+                depth,
+                out,
+                links,
+            );
         }
         out.push_str("</li>\n");
     }
@@ -323,7 +427,13 @@ fn render_contents_list(
     true
 }
 
-fn render_contents(tree: &Doctree, id: NodeId, classes: &str) -> String {
+fn render_contents(
+    tree: &Doctree,
+    id: NodeId,
+    classes: &str,
+    toc_link_ids: &mut TocLinkIds,
+    allocate_ids: bool,
+) -> String {
     let mut output_classes = Vec::new();
     let mut depth = 0;
     let mut target_id = "contents".to_string();
@@ -338,7 +448,7 @@ fn render_contents(tree: &Doctree, id: NodeId, classes: &str) -> String {
     }
 
     let mut root = tree.root();
-    if output_classes.iter().any(|class| *class == "local") {
+    if output_classes.contains(&"local") {
         let mut ancestor = tree.node(id).parent;
         while let Some(parent) = ancestor {
             if matches!(
@@ -368,7 +478,19 @@ fn render_contents(tree: &Doctree, id: NodeId, classes: &str) -> String {
     }
 
     let mut list = String::new();
-    if !render_contents_list(tree, root, 1, depth, &mut list) {
+    let mut links = ContentsLinkContext {
+        contents_node: id,
+        ids: toc_link_ids,
+        allocate_ids,
+    };
+    if !render_contents_list(
+        tree,
+        root,
+        1,
+        depth,
+        &mut list,
+        &mut links,
+    ) {
         return String::new();
     }
 
@@ -412,6 +534,7 @@ fn emit_enter(
     id: NodeId,
     out: &mut String,
     options: &crate::cli::Html5Options,
+    toc_link_ids: &mut TocLinkIds,
     tasks: &mut Vec<Task>,
 ) {
     let node = tree.node(id);
@@ -535,7 +658,7 @@ fn emit_enter(
             // `.. container:: classes` — real docutils/Sphinx markup:
             // `<div class="{classes} docutils container">`.
             if classes.split_whitespace().any(|class| class == "contents") {
-                out.push_str(&render_contents(tree, id, classes));
+                out.push_str(&render_contents(tree, id, classes, toc_link_ids, false));
             } else if classes == "c-alias-list" {
                 out.push_str("<dl>");
                 schedule(node, "</dl>", tasks);
@@ -1244,21 +1367,33 @@ fn emit_enter(
         NodeKind::Title => {
             let level = heading_level(tree, id);
             let tag = format!("h{level}");
-            let close = if options.no_section_self_link.is_some() {
-                format!("</{tag}>\n")
-            } else {
-                tree.node(id)
-                    .parent
-                    .and_then(|parent| match &tree.node(parent).kind {
-                        NodeKind::Section { ids, .. } if !ids.is_empty() => Some(format!(
-                            "<a class=\"headerlink\" href=\"#{}\" title=\"Link to this heading\">¶</a></{tag}>\n",
-                            escape(ids)
-                        )),
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| format!("</{tag}>\n"))
-            };
+            let section_id = tree.node(id).parent.and_then(|parent| {
+                match &tree.node(parent).kind {
+                    NodeKind::Section { ids, .. } => ids.split_whitespace().next(),
+                    _ => None,
+                }
+            });
+            let toc_backref = section_id.and_then(|target| toc_link_ids.backrefs.get(target));
             let _ = write!(out, "<{tag}>");
+            let mut close = String::new();
+            if let Some(toc_backref) = toc_backref {
+                let _ = write!(
+                    out,
+                    "<a class=\"toc-backref\" href=\"#{}\" role=\"doc-backlink\">",
+                    escape(toc_backref)
+                );
+                close.push_str("</a>");
+            }
+            if options.no_section_self_link.is_none()
+                && let Some(section_id) = section_id
+            {
+                let _ = write!(
+                    close,
+                    "<a class=\"headerlink\" href=\"#{}\" title=\"Link to this heading\">¶</a>",
+                    escape(section_id)
+                );
+            }
+            let _ = writeln!(close, "</{tag}>");
             schedule(node, close, tasks);
         }
         NodeKind::TitleReference => wrap(node, "cite", out, tasks),
@@ -1860,6 +1995,28 @@ mod tests {
         ));
         assert!(rendered.contains("<span>plain</span>"));
         assert!(rendered.contains("<strong class=\"command\">command</strong>"));
+    }
+
+    #[test]
+    fn local_contents_adds_link_ids_and_heading_backrefs() {
+        let tree = crate::parse_rst_for_sphinx(
+            "Guide\n=====\n\n.. contents::\n   :local:\n\nSection\n-------\n\nBody.\n",
+            "index",
+            crate::parser::TitlePromotion::Preserve,
+            true,
+        );
+        let rendered = html5(
+            &tree,
+            &crate::cli::Html5Options::default(),
+            &crate::cli::CommonOptions::default(),
+        );
+
+        assert!(rendered.contains(
+            "<a class=\"reference internal\" href=\"#section\" id=\"id1\">Section</a>"
+        ));
+        assert!(rendered.contains(
+            "<a class=\"toc-backref\" href=\"#id1\" role=\"doc-backlink\">Section</a>"
+        ));
     }
 
     #[test]

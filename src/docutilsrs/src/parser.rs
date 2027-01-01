@@ -2239,6 +2239,16 @@ fn resolve_rst_include_path(
     Ok(candidate)
 }
 
+fn append_option_continuation(value: &mut Option<String>, continuation: &str) {
+    let Some(value) = value else {
+        return;
+    };
+    if !value.is_empty() {
+        value.push(' ');
+    }
+    value.push_str(continuation.trim());
+}
+
 fn parse_directive(
     lines: &[&str],
     i_ref: &mut usize,
@@ -2913,6 +2923,7 @@ fn parse_directive(
             let mut align = None;
             let mut target = None;
             let mut classes = None;
+            let mut last_option: Option<String> = None;
             // Skip blank lines before options.
             let mut j = *i_ref;
             while j < lines.len() && lines[j].trim().is_empty() {
@@ -2932,7 +2943,7 @@ fn parse_directive(
                             break;
                         }
                         let stripped = &l[ind..];
-                        if let Some((k, v)) = field_marker(stripped) {
+                        if let Some((k, v)) = field_marker(stripped.trim_start()) {
                             match k.as_str() {
                                 "alt" => alt = Some(v.to_string()),
                                 "width" => width = Some(v.to_string()),
@@ -2941,6 +2952,33 @@ fn parse_directive(
                                 "target" => target = Some(v.trim().to_string()),
                                 "class" => classes = Some(v.trim().to_string()),
                                 _ => {}
+                            }
+                            last_option = Some(k);
+                            j += 1;
+                        } else if leading_spaces(l).is_some_and(|line_indent| line_indent > ind) {
+                            let continuation = stripped.trim();
+                            if continuation.is_empty() {
+                                j += 1;
+                                continue;
+                            }
+                            match last_option.as_deref() {
+                                Some("alt") => append_option_continuation(&mut alt, continuation),
+                                Some("width") => {
+                                    append_option_continuation(&mut width, continuation)
+                                }
+                                Some("height") => {
+                                    append_option_continuation(&mut height, continuation)
+                                }
+                                Some("align") => {
+                                    append_option_continuation(&mut align, continuation)
+                                }
+                                Some("target") => {
+                                    append_option_continuation(&mut target, continuation)
+                                }
+                                Some("class") => {
+                                    append_option_continuation(&mut classes, continuation)
+                                }
+                                _ => break,
                             }
                             j += 1;
                         } else {
@@ -4649,6 +4687,67 @@ mod rich_paragraph_tests {
     fn inline_literal_preserves_backslashes() {
         let input = "``\\addto\\captions``";
         assert_eq!(preprocess_escapes(input).text, input);
+    }
+
+    #[test]
+    fn figure_alt_option_collects_indented_continuation_lines() {
+        let tree = parse_rst_for_sphinx(
+            ".. figure:: image.png\n   :alt: HTML result of documenting a Python function\n         with cross-references\n\n   Figure caption.\n",
+            "index",
+            TitlePromotion::Preserve,
+            true,
+        );
+        let alt = (0..tree.nodes_len()).find_map(|id| match &tree.node(id).kind {
+            NodeKind::Image { alt, .. } => alt.clone(),
+            _ => None,
+        });
+
+        assert_eq!(
+            alt.as_deref(),
+            Some("HTML result of documenting a Python function with cross-references")
+        );
+        assert!(
+            (0..tree.nodes_len()).any(|id| matches!(&tree.node(id).kind, NodeKind::Caption))
+        );
+    }
+
+    #[test]
+    fn cve_role_uses_cve_org_and_preserves_fragments() {
+        let tree = parse_rst("See :cve:`2020-10735#details`.\n");
+        let reference = (0..tree.nodes_len())
+            .find_map(|id| match &tree.node(id).kind {
+                NodeKind::Reference { name, refuri, .. } if refuri.contains("CVERecord") => {
+                    Some((name.as_str(), refuri.as_str()))
+                }
+                _ => None,
+            })
+            .expect("CVE role should create an external reference");
+        assert_eq!(reference.0, "CVE 2020-10735");
+        assert_eq!(
+            reference.1,
+            "https://www.cve.org/CVERecord?id=CVE-2020-10735#details"
+        );
+    }
+
+    #[test]
+    fn docutils_external_roles_use_their_configured_pages() {
+        let tree = parse_rst(
+            "See :dupage:`ref <roles>`, :duref:`ref <paragraphs>`, :dudir:`directives`, and :durole:`emphasis`.\n",
+        );
+        let uris: Vec<_> = (0..tree.nodes_len())
+            .filter_map(|id| match &tree.node(id).kind {
+                NodeKind::Reference { refuri, .. } => Some(refuri.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(uris.contains(&"https://docutils.sourceforge.io/docs/ref/rst/roles.html"));
+        assert!(
+            uris.contains(&"https://docutils.sourceforge.io/docs/ref/rst/restructuredtext.html#paragraphs")
+        );
+        assert!(
+            uris.contains(&"https://docutils.sourceforge.io/docs/ref/rst/directives.html#directives")
+        );
+        assert!(uris.contains(&"https://docutils.sourceforge.io/docs/ref/rst/roles.html#emphasis"));
     }
 
     #[test]
@@ -7065,18 +7164,26 @@ fn emit_role(
             push_text(tree, n, content);
         }
         "dudir" | "dupage" | "duref" | "durole" => {
-            let page = match canonical.as_str() {
-                "dudir" => "directives",
-                "durole" => "roles",
-                _ => "restructuredtext",
-            };
             let (title, target) = split_phrase_title(content);
             let display_text = match title {
                 Some(title) if show_docutils_links => format!("{title} <{target}>"),
                 Some(title) => title,
                 None => target.clone(),
             };
-            let uri = format!("https://docutils.sourceforge.io/docs/ref/rst/{page}.html#{target}");
+            let uri = match canonical.as_str() {
+                "dupage" => {
+                    format!("https://docutils.sourceforge.io/docs/ref/rst/{target}.html")
+                }
+                "dudir" => format!(
+                    "https://docutils.sourceforge.io/docs/ref/rst/directives.html#{target}"
+                ),
+                "durole" => {
+                    format!("https://docutils.sourceforge.io/docs/ref/rst/roles.html#{target}")
+                }
+                _ => format!(
+                    "https://docutils.sourceforge.io/docs/ref/rst/restructuredtext.html#{target}"
+                ),
+            };
             let n = tree.append(
                 parent,
                 NodeKind::Reference {
@@ -7089,22 +7196,34 @@ fn emit_role(
             push_text(tree, n, &display_text);
         }
         "cve" => {
-            let id = if content.to_ascii_uppercase().starts_with("CVE-") {
-                content.to_ascii_uppercase()
-            } else {
-                format!("CVE-{content}")
-            };
-            let uri = format!("https://cve.mitre.org/cgi-bin/cvename.cgi?name={id}");
+            let (explicit_title, link_target) = split_phrase_title(content);
+            let (number, fragment) = link_target
+                .split_once('#')
+                .map_or((link_target.as_str(), None), |(number, fragment)| {
+                    (number, Some(fragment))
+                });
+            let number = number.trim_start_matches("CVE-").trim_start_matches("cve-");
+            let mut uri = format!("https://www.cve.org/CVERecord?id=CVE-{number}");
+            if let Some(fragment) = fragment {
+                uri.push('#');
+                uri.push_str(fragment);
+            }
             let n = tree.append(
                 parent,
                 NodeKind::Reference {
-                    name: id.clone(),
+                    name: explicit_title
+                        .clone()
+                        .unwrap_or_else(|| format!("CVE {number}")),
                     refuri: uri,
                     anonymous: false,
                     classes: "reference external cve".to_string(),
                 },
             );
-            push_text(tree, n, &id);
+            push_text(
+                tree,
+                n,
+                &explicit_title.unwrap_or_else(|| format!("CVE {number}")),
+            );
         }
         "cwe" => {
             let num = content

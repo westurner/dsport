@@ -5362,11 +5362,8 @@ fn parser_diagnostic_detection_ignores_code_examples() {
     ));
 }
 
-/// Compare visible text on source-backed HTML pages, rather than only checking
-/// that Python and Rust emitted the same filenames. This deliberately ignores
-/// markup layout, generated scripts, and the API pages whose contents depend
-/// on unported autodoc/viewcode/websupport directives, but enforces a minimum
-/// aggregate content overlap on the remaining documentation.
+/// Compare visible text, links, and anchors for every HTML page backed by an
+/// RST source. Markup layout and generated scripts are intentionally ignored.
 #[rstest]
 fn sphinx_docs_supported_html_content_parity(sphinx_docs_build_shared: &SphinxDocsBuildShared) {
     if !sphinx_docs_build_shared.py_built || !sphinx_docs_build_shared.rs_built {
@@ -5388,6 +5385,8 @@ fn sphinx_docs_supported_html_content_parity(sphinx_docs_build_shared: &SphinxDo
     let mut rust_anchors = std::collections::BTreeMap::new();
     let mut low_pages = Vec::new();
     let mut checked_pages = 0usize;
+    let mut source_backed_pages = 0usize;
+    let mut missing_rust_pages = Vec::new();
     let mut parser_errors = Vec::new();
 
     for path in file_tree_paths(&sphinx_docs_build_shared.rs_out)
@@ -5412,10 +5411,12 @@ fn sphinx_docs_supported_html_content_parity(sphinx_docs_build_shared: &SphinxDo
         if !src.join(format!("{docname}.rst")).is_file() {
             continue;
         }
+        source_backed_pages += 1;
         let python_html = std::fs::read_to_string(sphinx_docs_build_shared.py_out.join(&path))
             .unwrap_or_else(|error| panic!("read Python HTML {path}: {error}"));
         let rust_path = sphinx_docs_build_shared.rs_out.join(&path);
         if !rust_path.is_file() {
+            missing_rust_pages.push(path);
             continue;
         }
         let rust_html = std::fs::read_to_string(&rust_path)
@@ -5448,6 +5449,15 @@ fn sphinx_docs_supported_html_content_parity(sphinx_docs_build_shared: &SphinxDo
     }
 
     assert!(
+        missing_rust_pages.is_empty(),
+        "Rust HTML is missing for source-backed Python pages:\n{}",
+        missing_rust_pages.join("\n")
+    );
+    assert_eq!(
+        checked_pages, source_backed_pages,
+        "every source-backed Python page must be checked"
+    );
+    assert!(
         parser_errors.is_empty(),
         "Rust HTML contains unresolved reStructuredText diagnostics:\n{}",
         parser_errors.join("\n")
@@ -5456,8 +5466,8 @@ fn sphinx_docs_supported_html_content_parity(sphinx_docs_build_shared: &SphinxDo
     let link_overlap = visible_text_overlap(&python_links, &rust_links);
     let anchor_overlap = visible_text_overlap(&python_anchors, &rust_anchors);
     assert!(
-        checked_pages >= 100 && overlap >= 1.00 && link_overlap >= 1.00 && anchor_overlap >= 1.00,
-        "HTML parity too low across {checked_pages} supported source pages: \
+        checked_pages > 0 && overlap >= 1.00 && link_overlap >= 1.00 && anchor_overlap >= 1.00,
+        "HTML parity too low across {checked_pages} source-backed pages: \
          visible text {:.1}%, links {:.1}%, anchors {:.1}%; \
          pages below 100% overlap:\n{}",
         overlap * 100.0,

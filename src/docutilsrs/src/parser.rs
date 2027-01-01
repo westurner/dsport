@@ -1124,14 +1124,6 @@ fn parse_blocks_with_opts(
             if !at_indent(l, base_indent) {
                 break;
             }
-            let after = &l[base_indent..];
-            if bullet_marker(after).is_some()
-                || enum_marker(after).is_some()
-                || is_explicit_start(after)
-                || field_marker(after).is_some()
-            {
-                break;
-            }
             buf.push(l);
             i += 1;
         }
@@ -4654,6 +4646,28 @@ mod rich_paragraph_tests {
     }
 
     #[test]
+    fn inline_literal_preserves_backslashes() {
+        let input = "``\\addto\\captions``";
+        assert_eq!(preprocess_escapes(input).text, input);
+    }
+
+    #[test]
+    fn enumerator_on_wrapped_paragraph_line_is_not_a_nested_list() {
+        let tree = parse_rst("* A long paragraph (Feb.\n  2014) and earlier.\n");
+        fn contains_enumerated_list(tree: &Doctree, id: NodeId) -> bool {
+            matches!(&tree.node(id).kind, NodeKind::EnumeratedList { .. })
+                || tree
+                    .node(id)
+                    .children
+                    .iter()
+                    .any(|child| contains_enumerated_list(tree, *child))
+        }
+
+        assert!(collect_text(&tree, tree.root()).contains("2014) and earlier"));
+        assert!(!contains_enumerated_list(&tree, tree.root()));
+    }
+
+    #[test]
     fn rich_paragraph_emits_deep_inline_tree_without_recursion() {
         let mut children = vec![InlineBlock::Text("deep".to_string())];
         for _ in 0..10_000 {
@@ -6560,8 +6574,23 @@ fn preprocess_escapes(input: &str) -> Escaped {
     let mut text = String::with_capacity(input.len());
     let mut escaped: Vec<bool> = Vec::with_capacity(input.len());
     let mut chars = input.chars().peekable();
+    let mut in_literal = false;
     while let Some(c) = chars.next() {
+        if c == '`' && chars.peek() == Some(&'`') {
+            chars.next();
+            text.push_str("``");
+            escaped.extend([false, false]);
+            in_literal = !in_literal;
+            continue;
+        }
         if c == '\\' {
+            if in_literal {
+                text.push(c);
+                while escaped.len() < text.len() {
+                    escaped.push(false);
+                }
+                continue;
+            }
             match chars.peek().copied() {
                 Some(nc) if nc.is_whitespace() => {
                     chars.next();

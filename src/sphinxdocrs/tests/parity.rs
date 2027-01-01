@@ -5085,23 +5085,11 @@ fn sphinx_docs_html_pages_match(sphinx_docs_build_shared: &SphinxDocsBuildShared
     );
 }
 
-fn visible_html_token_counts(html: &str) -> std::collections::BTreeMap<String, usize> {
-    static SCRIPT_STYLE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static HTML_TAG: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+fn decode_html_entities(value: &str) -> String {
     static HTML_ENTITY: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static WORD_TOKEN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-
-    let without_code = SCRIPT_STYLE
-        .get_or_init(|| {
-            regex::Regex::new(r"(?is)<(?:script|style)\b[^>]*>.*?</(?:script|style)\s*>").unwrap()
-        })
-        .replace_all(html, " ");
-    let without_tags = HTML_TAG
-        .get_or_init(|| regex::Regex::new(r"(?s)<!--.*?-->|<[^>]*>").unwrap())
-        .replace_all(&without_code, " ");
-    let decoded = HTML_ENTITY
+    HTML_ENTITY
         .get_or_init(|| regex::Regex::new(r"&(#x[0-9a-fA-F]+|#\d+|[A-Za-z]+);").unwrap())
-        .replace_all(&without_tags, |captures: &regex::Captures<'_>| {
+        .replace_all(value, |captures: &regex::Captures<'_>| {
             let entity = &captures[1];
             let character = if let Some(hex) = entity.strip_prefix("#x") {
                 u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
@@ -5129,8 +5117,24 @@ fn visible_html_token_counts(html: &str) -> std::collections::BTreeMap<String, u
                 }
             };
             character.map_or_else(|| captures[0].to_string(), |c| c.to_string())
-        });
-    let mut normalized = decoded.into_owned().to_lowercase();
+        })
+        .into_owned()
+}
+
+fn visible_html_token_counts(html: &str) -> std::collections::BTreeMap<String, usize> {
+    static SCRIPT_STYLE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static HTML_TAG: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static WORD_TOKEN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+
+    let without_code = SCRIPT_STYLE
+        .get_or_init(|| {
+            regex::Regex::new(r"(?is)<(?:script|style)\b[^>]*>.*?</(?:script|style)\s*>").unwrap()
+        })
+        .replace_all(html, " ");
+    let without_tags = HTML_TAG
+        .get_or_init(|| regex::Regex::new(r"(?s)<!--.*?-->|<[^>]*>").unwrap())
+        .replace_all(&without_code, " ");
+    let mut normalized = decode_html_entities(&without_tags).to_lowercase();
     for (from, to) in [
         ("’", "'"),
         ("‘", "'"),
@@ -5159,7 +5163,8 @@ fn html_link_counts(html: &str) -> std::collections::BTreeMap<String, usize> {
     let link = LINK.get_or_init(|| regex::Regex::new(r#"<a\b[^>]*\bhref="([^"]+)""#).unwrap());
     let version = VERSION.get_or_init(|| regex::Regex::new(r"\?v=[0-9a-f]{6,}$").unwrap());
     for captures in link.captures_iter(html) {
-        let href = version.replace(&captures[1], "?v=<hash>").into_owned();
+        let decoded_href = decode_html_entities(&captures[1]);
+        let href = version.replace(&decoded_href, "?v=<hash>").into_owned();
         *counts.entry(href).or_insert(0) += 1;
     }
     counts
@@ -5172,18 +5177,32 @@ fn html_anchor_counts(html: &str) -> std::collections::BTreeMap<String, usize> {
     let anchor = ANCHOR
         .get_or_init(|| regex::Regex::new(r#"<(section|dt|h[1-6])\b[^>]*\bid="([^"]+)""#).unwrap());
     for captures in anchor.captures_iter(html) {
-        *counts
-            .entry(format!("{}#{}", &captures[1], &captures[2]))
-            .or_insert(0) += 1;
+        let id = decode_html_entities(&captures[2]);
+        *counts.entry(format!("{}#{id}", &captures[1])).or_insert(0) += 1;
     }
     let root = CONTENT_ROOT
         .get_or_init(|| regex::Regex::new(r#"<html\b[^>]*\bdata-content_root="([^"]+)""#).unwrap());
     for captures in root.captures_iter(html) {
         *counts
-            .entry(format!("content_root:{}", &captures[1]))
+            .entry(format!(
+                "content_root:{}",
+                decode_html_entities(&captures[1])
+            ))
             .or_insert(0) += 1;
     }
     counts
+}
+
+#[test]
+fn html_link_and_anchor_counts_decode_character_references() {
+    assert_eq!(
+        html_link_counts("<a href=\"#c.Data.&#64;data\">item</a>"),
+        html_link_counts("<a href=\"#c.Data.@data\">item</a>")
+    );
+    assert_eq!(
+        html_anchor_counts("<dt id=\"c.Data.&#64;data\"></dt>"),
+        html_anchor_counts("<dt id=\"c.Data.@data\"></dt>")
+    );
 }
 
 fn html_page_title(html: &str) -> &str {
@@ -5354,12 +5373,6 @@ fn sphinx_docs_supported_html_content_parity(sphinx_docs_build_shared: &SphinxDo
         return;
     }
 
-    const KNOWN_CONTENT_GAPS: &[&str] = &[
-        "extdev/",
-        "usage/advanced/websupport/",
-        "usage/extensions/example_google.html",
-        "usage/extensions/example_numpy.html",
-    ];
     let src = sphinx_doc_src();
     let py_pages: std::collections::BTreeSet<_> = file_tree_paths(&sphinx_docs_build_shared.py_out)
         .into_iter()
@@ -5395,9 +5408,6 @@ fn sphinx_docs_supported_html_content_parity(sphinx_docs_build_shared: &SphinxDo
     }
 
     for path in py_pages {
-        if KNOWN_CONTENT_GAPS.iter().any(|gap| path.starts_with(gap)) {
-            continue;
-        }
         let docname = path.strip_suffix(".html").unwrap_or(&path);
         if !src.join(format!("{docname}.rst")).is_file() {
             continue;

@@ -63,6 +63,74 @@ use crate::source_docs::{
     source_input_hash,
 };
 
+fn collect_doctree_text(tree: &Doctree, id: NodeId, text: &mut String) {
+    let node = tree.node(id);
+    if let NodeKind::Text(value) = &node.kind {
+        text.push_str(value);
+        return;
+    }
+    for child in &node.children {
+        collect_doctree_text(tree, *child, text);
+    }
+}
+
+fn take_sphinx_docinfo_fields(tree: &mut Doctree) -> HashMap<String, String> {
+    let mut metadata = HashMap::new();
+    let root = tree.root();
+    let children = tree.node(root).children.clone();
+    let mut removed_fields = false;
+
+    for child in children {
+        match &tree.node(child).kind {
+            NodeKind::Title
+            | NodeKind::Subtitle { .. }
+            | NodeKind::Target { .. }
+            | NodeKind::Comment
+            | NodeKind::Docinfo => continue,
+            NodeKind::FieldList => {}
+            _ => break,
+        }
+
+        if !matches!(&tree.node(child).kind, NodeKind::FieldList) {
+            continue;
+        }
+        for field in tree.node(child).children.clone() {
+            if !matches!(&tree.node(field).kind, NodeKind::Field) {
+                continue;
+            }
+            let parts = tree.node(field).children.clone();
+            if parts.len() < 2 {
+                continue;
+            }
+            let mut name = String::new();
+            collect_doctree_text(tree, parts[0], &mut name);
+            let name = name.trim().to_ascii_lowercase();
+            if !matches!(name.as_str(), "orphan" | "tocdepth") {
+                continue;
+            }
+            let mut value = String::new();
+            collect_doctree_text(tree, parts[1], &mut value);
+            let value = value.trim();
+            let value = if name == "orphan" && value.is_empty() {
+                "true"
+            } else {
+                value
+            };
+            metadata.insert(name, value.to_owned());
+            tree.detach(field);
+            removed_fields = true;
+        }
+        if tree.node(child).children.is_empty() {
+            tree.detach(child);
+        }
+    }
+
+    if removed_fields {
+        docutilsrs::transforms::promote_docinfo(tree);
+    }
+    metadata
+}
+
 #[cfg(feature = "csl-citeproc")]
 fn is_bibtex_placeholder(kind: &NodeKind) -> bool {
     matches!(
@@ -2248,6 +2316,10 @@ impl BuildEnvironment {
         let parse_source = highlighted_source.as_deref().unwrap_or(source);
         let (mut tree, myst_includes) =
             self.parse_source_with_dependencies(docname, parse_source)?;
+        self.metadata
+            .entry(docname.to_owned())
+            .or_default()
+            .extend(take_sphinx_docinfo_fields(&mut tree));
         if self.config.strip_signature_backslash() {
             self.domain_warnings
                 .extend(signature_expression_fallback_warnings(docname, &tree));
@@ -12586,6 +12658,24 @@ mod tests {
         let config = SphinxConfig::new_defaults();
         let project = EnvProject::new("/tmp/src", &[(".rst", "restructuredtext")]);
         BuildEnvironment::new(config, project, "/tmp/src", "/tmp/doctrees")
+    }
+
+    #[test]
+    fn sphinx_docinfo_fields_are_removed_from_rendered_content() {
+        let env = make_env();
+        let mut tree = env
+            .parse_source("guide", ":orphan:\n:tocdepth: 2\n\nGuide\n=====\n\nBody.\n")
+            .unwrap();
+        let metadata = take_sphinx_docinfo_fields(&mut tree);
+
+        assert_eq!(metadata.get("orphan").map(String::as_str), Some("true"));
+        assert_eq!(metadata.get("tocdepth").map(String::as_str), Some("2"));
+        assert!(
+            tree.node(tree.root())
+                .children
+                .iter()
+                .all(|id| !matches!(&tree.node(*id).kind, NodeKind::FieldList))
+        );
     }
 
     #[test]

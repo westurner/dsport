@@ -6,7 +6,8 @@ Keep the strict all-source-page gate in
 [`tests/parity.rs`](../sphinxdocrs/tests/parity.rs): every Python-built HTML page
 backed by an RST source must have a Rust counterpart, with 100% overlap for
 visible text, links, and heading/anchor IDs, and no unresolved parser
-diagnostics. Do not add a page allowlist or lower any threshold.
+diagnostics. Require at least 100 pages and check every source-backed page.
+Do not add a page allowlist or lower any threshold.
 
 The final strict run checked 155 source-backed pages and reported 99.9%
 visible-text, 99.8% link, and 99.8% heading/anchor overlap. It still fails:

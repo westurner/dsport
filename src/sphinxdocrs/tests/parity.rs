@@ -5453,6 +5453,10 @@ fn sphinx_docs_supported_html_content_parity(sphinx_docs_build_shared: &SphinxDo
         "Rust HTML is missing for source-backed Python pages:\n{}",
         missing_rust_pages.join("\n")
     );
+    assert!(
+        checked_pages >= 100,
+        "expected to check at least 100 source-backed pages, checked {checked_pages}"
+    );
     assert_eq!(
         checked_pages, source_backed_pages,
         "every source-backed Python page must be checked"
@@ -5466,7 +5470,7 @@ fn sphinx_docs_supported_html_content_parity(sphinx_docs_build_shared: &SphinxDo
     let link_overlap = visible_text_overlap(&python_links, &rust_links);
     let anchor_overlap = visible_text_overlap(&python_anchors, &rust_anchors);
     assert!(
-        checked_pages > 0 && overlap >= 1.00 && link_overlap >= 1.00 && anchor_overlap >= 1.00,
+        overlap >= 1.00 && link_overlap >= 1.00 && anchor_overlap >= 1.00,
         "HTML parity too low across {checked_pages} source-backed pages: \
          visible text {:.1}%, links {:.1}%, anchors {:.1}%; \
          pages below 100% overlap:\n{}",

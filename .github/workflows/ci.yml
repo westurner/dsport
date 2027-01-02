@@ -76,7 +76,10 @@ jobs:
       run:
         working-directory: src
     steps:
-      - run: sudo apt-get install graphviz
+      - name: apt-get install -y graphviz
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y graphviz
       - run: git config --global core.checkRoundtrip false
         working-directory: .
       - uses: actions/checkout@v7

@@ -72,9 +72,9 @@ jobs:
       CARGO_NET_RETRY: 10
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
-    defaults:
-      run:
-        working-directory: src
+    # defaults:
+    #   run:
+    #     working-directory: src
     steps:
       - name: apt-get install -y graphviz
         run: |

@@ -130,7 +130,7 @@ fn render_block_recursive(tree: &Doctree, id: NodeId, depth: usize, blocks: &mut
             for &c in &node.children {
                 render_block(tree, c, depth, &mut inner);
             }
-            let title = format!("{}{}:", &kind[..1].to_uppercase(), &kind[1..]);
+            let title = format!("{}{}:", kind[..1].to_uppercase(), &kind[1..]);
             blocks.push(title);
             blocks.extend(inner.into_iter().map(|b| indent_lines(&b, INDENT_STEP)));
         }
